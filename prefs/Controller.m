@@ -124,19 +124,20 @@ static BOOL MangoVideoApp(NSString *bid){
  return [@[@"com.ss.iphone.ugc.Aweme",@"com.xingin.discover",@"com.zhiliaoapp.musically",@"com.jiangjia.gif",@"com.kuaishou.nebula",@"com.smile.gifmaker",@"com.tencent.weishi"] containsObject:bid?:@""];
 }
 static NSDictionary *MangoSettings(NSString *bid){
- NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(MangoVideoApp(bid)?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
+ NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(MangoVideoApp(bid)?4:0),@"modeExplicit":@NO,@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
  id saved=bid.length?MangoStoredApps()[bid]:nil;
  if([saved isKindOfClass:NSDictionary.class]){
   if(!saved[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id val=saved[key];if([val isKindOfClass:NSNumber.class]&&isfinite([val doubleValue]))d[key]=val;}
  }
+ if(MangoVideoApp(bid)&&[d[@"mode"] integerValue]==1&&![d[@"modeExplicit"] boolValue])d[@"mode"]=@4;
  if([d[@"sensitivity"] doubleValue]==1.0||[d[@"sensitivity"] doubleValue]==1.8)d[@"sensitivity"]=@3.0;
  return d;
 }
 static void MangoSave(NSString *bid,NSString *key,NSNumber *value){
  if(!bid.length||!key.length||!value)return;
  NSMutableDictionary *all=[MangoStoredApps() mutableCopy];
- NSMutableDictionary *d=[MangoSettings(bid) mutableCopy];d[key]=value;all[bid]=d;MangoWrite(@"Apps",all);
+ NSMutableDictionary *d=[MangoSettings(bid) mutableCopy];d[key]=value;if([key isEqualToString:@"mode"])d[@"modeExplicit"]=@YES;all[bid]=d;MangoWrite(@"Apps",all);
 }
 
 
@@ -271,7 +272,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta7.7", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta7.8", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     static NSString *const imageData = @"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";
     NSData *data = [[NSData alloc] initWithBase64EncodedString:imageData options:0];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithData:data];
@@ -353,7 +354,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  return section==0?@"全局控制":section==1?@"应用管理":section==2?[NSString stringWithFormat:@"应用列表 · %lu",(unsigned long)self.mangoResults.count]:@"关于插件";
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section{
- if(self.mangoBid.length&&section==1)return @"轻滑或使用侧边按钮启动，触摸停止。智能视频识别仅支持可识别的播放器；无法识别时按设定间隔翻页。";
+ if(self.mangoBid.length&&section==1)return @"轻滑或使用侧边按钮启动，触摸停止。看完再滑仅在识别到播放结束时翻页；无法识别时保持等待，不提前跳过。";
  if(!self.mangoBid.length&&section==0)return @"关闭总开关后，不再启动自动滚动（以应用成功读取配置为准）。若已勾选却未生效，请打开应用侧边按钮复制诊断信息。";
  if(!self.mangoBid.length&&section==1)return @"全选或取消全选作用于全部已显示的合规应用（不受搜索条件限制），保留各应用的滚动参数。隐藏系统应用和白色占位图标不进入列表；手机设置为正常系统应用。";
  if(!self.mangoBid.length&&section==3)return @"独立运行 · 无需联网授权。智能视频模式仍需实机验证。";
@@ -366,7 +367,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  if(!self.mangoBid.length){
   if(p.section==0){c.textLabel.text=@"启用自动滚动";c.detailTextLabel.text=@"全局开关";c.imageView.image=[UIImage systemImageNamed:@"power"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();id enabled=MangoRead(@"Enabled");sw.on=[enabled isKindOfClass:NSNumber.class]?[enabled boolValue]:YES;[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==1){c.textLabel.text=@[@"全选应用",@"取消全选",@"手动添加应用"][p.row];c.detailTextLabel.text=p.row==2?@"输入 Bundle ID":p.row==0?@"启用全部合规应用":@"关闭全部合规应用";c.imageView.image=[UIImage systemImageNamed:@[@"checkmark.circle.fill",@"minus.circle",@"plus.circle.fill"][p.row]];}
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta7.7",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta7.8",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.row<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
    MangoAppSwitch *sw=[MangoAppSwitch new];sw.mangoBundleID=bid;sw.onTintColor=MangoAccent();sw.on=[MangoSettings(bid)[@"enabled"] boolValue];[sw addTarget:self action:@selector(mangoAppToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;
@@ -379,7 +380,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  NSArray *symbols=@[@"power",@"rectangle.stack",@"speedometer",@"timer",@"hand.draw"];
  c.textLabel.text=titles[p.row];c.imageView.image=[UIImage systemImageNamed:symbols[p.row]];
  if(p.row==0){UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();sw.on=[d[@"enabled"] boolValue];[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
- else if(p.row==1)c.detailTextLabel.text=@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频识别"][MAX(0,MIN(4,[d[@"mode"] integerValue]))];
+ else if(p.row==1)c.detailTextLabel.text=@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"看完再滑"][MAX(0,MIN(4,[d[@"mode"] integerValue]))];
  else if(p.row==2)c.detailTextLabel.text=[NSString stringWithFormat:@"%@ pt/s",d[@"speed"]];
  else if(p.row==3)c.detailTextLabel.text=[NSString stringWithFormat:@"%@ 秒",d[@"interval"]];
  else c.detailTextLabel.text=[d[@"sensitivity"] description];
@@ -412,7 +413,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  NSString *bid=[self.mangoBid copy];__weak typeof(self) weakSelf=self;
  if(p.row==1){
   UIAlertController *a=[UIAlertController alertControllerWithTitle:@"滚动模式" message:nil preferredStyle:UIAlertControllerStyleAlert];
-  NSArray *names=@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频识别"];
+  NSArray *names=@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"看完再滑"];
   for(NSInteger j=0;j<5;j++)[a addAction:[UIAlertAction actionWithTitle:names[j] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){MangoSave(bid,@"mode",@(j));[weakSelf.mangoTable reloadData];}]];
   [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];return;
  }

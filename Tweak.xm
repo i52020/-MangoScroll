@@ -60,7 +60,7 @@ static __weak UIScrollView *active;
 static CADisplayLink *mangoDisplayLink;
 static CGFloat direction, speed, interval;
 static NSInteger mode;
-static CFTimeInterval last, nextPage, startedAt, stalledSince, lastVideoSeen;
+static CFTimeInterval last, nextPage, startedAt, stalledSince;
 static CGFloat lastPageTarget;
 static NSInteger pageFailures;
 static BOOL horizontal;
@@ -78,32 +78,62 @@ static NSString *mangoGestureStatus=@"尚未检测滑动";
 static char installed;
 static __weak AVPlayer *observedPlayer;
 static __weak AVPlayerItem *observedItem;
-static BOOL videoEnded, videoSeen;
+static BOOL videoEnded;
 static double previousProgress;
 static CFTimeInterval lastProgressCheck;
-static void resetVideo(void){observedPlayer=nil; observedItem=nil; videoEnded=NO; videoSeen=NO; previousProgress=-1; lastProgressCheck=0;lastVideoSeen=0;}
-static void findPlayers(UIView *view, NSMutableSet<AVPlayer *> *players, NSUInteger depth){
- if(depth>24 || view.hidden || view.alpha<0.01 || !view.window)return;
- CGRect r=[view convertRect:view.bounds toView:view.window];
- if(!CGRectIntersectsRect(r,view.window.bounds))return;
- if([view.layer isKindOfClass:AVPlayerLayer.class]){AVPlayer *p=((AVPlayerLayer *)view.layer).player;if(p.currentItem)[players addObject:p];}
- for(CALayer *layer in view.layer.sublayers)if([layer isKindOfClass:AVPlayerLayer.class]){AVPlayer *p=((AVPlayerLayer *)layer).player;if(p.currentItem)[players addObject:p];}
- for(UIView *child in view.subviews)findPlayers(child,players,depth+1);
+static __weak AVPlayerItem *mangoConsumedItem;
+static CFTimeInterval mangoVideoCooldown;
+static NSString *mangoVideoStatus=@"尚未读取视频时长";
+static UIView *MangoPageView(UIWindow *w);
+static void resetVideo(void){
+ observedPlayer=nil;observedItem=nil;videoEnded=NO;previousProgress=-1;lastProgressCheck=0;
 }
-static BOOL readyForVideoPage(UIScrollView *v, CFTimeInterval now){
- if(now-lastProgressCheck<0.20)return NO;lastProgressCheck=now;
- NSMutableSet<AVPlayer *> *players=[NSMutableSet set];findPlayers(v,players,0);
- AVPlayer *p=players.count==1?players.anyObject:nil;
- if(!p){return now>=nextPage && (!videoSeen || now-lastVideoSeen>=MAX(2.0,MIN(5.0,(double)interval)));}
+static void MangoFindVideoLayers(CALayer *layer,CALayer *root,CGRect viewport,NSMutableSet<AVPlayer *> *players,NSUInteger depth,NSUInteger *count){
+ if(!layer||depth>30||(*count)++>=2200||layer.hidden||layer.opacity<.01)return;
+ CGRect rect=[layer convertRect:layer.bounds toLayer:root];
+ CGRect visible=CGRectIntersection(rect,viewport);
+ if(layer.masksToBounds&&(CGRectIsNull(visible)||CGRectIsEmpty(visible)))return;
+ if([layer isKindOfClass:AVPlayerLayer.class]){
+  CGFloat area=rect.size.width*rect.size.height,visibleArea=visible.size.width*visible.size.height;
+  AVPlayer *p=((AVPlayerLayer *)layer).player;
+  if(p.currentItem&&isfinite(area)&&isfinite(visibleArea)&&area>0&&visibleArea>=area*.55&&visibleArea>=viewport.size.width*viewport.size.height*.12)[players addObject:p];
+ }
+ for(CALayer *child in layer.sublayers)MangoFindVideoLayers(child,root,viewport,players,depth+1,count);
+}
+static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
+ if(now<mangoVideoCooldown||now-lastProgressCheck<.15)return NO;
+ lastProgressCheck=now;
+ UIWindow *w=v.window;UIView *page=MangoPageView(w);
+ if(!w||!page)return NO;
+ NSMutableSet<AVPlayer *> *players=[NSMutableSet set];
+ NSUInteger count=0;
+ MangoFindVideoLayers(page.layer,w.layer,w.bounds,players,0,&count);
+ AVPlayer *p=nil;
+ if(players.count==1)p=players.anyObject;
+ else if(players.count>1){
+  // Never guess between several playing/preloaded videos.
+  NSMutableArray<AVPlayer *> *playing=[NSMutableArray array];
+  for(AVPlayer *candidate in players)if(candidate.rate>0)[playing addObject:candidate];
+  if(playing.count==1)p=playing.firstObject;
+  else if(playing.count==0&&observedPlayer&&[players containsObject:observedPlayer]&&videoEnded)p=observedPlayer;
+ }
+ if(!p){mangoVideoStatus=@"未识别到唯一可见播放器，等待中";return NO;}
  AVPlayerItem *item=p.currentItem;
- if(p!=observedPlayer || item!=observedItem){observedPlayer=p;observedItem=item;videoEnded=NO;previousProgress=-1;}
- double duration=CMTimeGetSeconds(item.duration), progress=CMTimeGetSeconds(p.currentTime);
- if(!isfinite(duration)||duration<=0||!isfinite(progress))return now>=nextPage && (!videoSeen || now-lastVideoSeen>=5.0);
- videoSeen=YES;lastVideoSeen=now;
- BOOL ended=videoEnded || (previousProgress>=0 && previousProgress>=duration-0.35 && progress<0.5 && p.rate>0) || (p.rate>0 && progress>=duration-0.12);
- previousProgress=progress;return ended;
+ if(!item||item==mangoConsumedItem){mangoVideoStatus=@"等待下一条视频";return NO;}
+ if(p!=observedPlayer||item!=observedItem){observedPlayer=p;observedItem=item;videoEnded=NO;previousProgress=-1;}
+ double duration=CMTimeGetSeconds(item.duration),progress=CMTimeGetSeconds(p.currentTime);
+ // Completion notification is authoritative even if duration is indefinite.
+ if(videoEnded){mangoVideoStatus=@"已收到播放完成信号";return YES;}
+ if(!isfinite(duration)||duration<=0||!isfinite(progress)||progress<0){
+  mangoVideoStatus=@"时长暂不可读，等待播放结束";return NO;
+ }
+ mangoVideoStatus=[NSString stringWithFormat:@"已播放 %.1f / %.1f 秒",progress,duration];
+ BOOL reached=progress>=duration;
+ BOOL looped=previousProgress>=MAX(0.0,duration-.25)&&previousProgress>progress&&progress<=.25&&duration>=1&&p.rate>0;
+ previousProgress=progress;
+ return reached||looped;
 }
-static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; resetVideo(); }
+static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0; resetVideo(); }
 static NSDictionary *config(void){
  CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
  id legacyApps=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),(__bridge CFStringRef)Domain));
@@ -117,11 +147,13 @@ static NSDictionary *config(void){
  BOOL video=[@[@"com.ss.iphone.ugc.Aweme",@"com.xingin.discover",@"com.zhiliaoapp.musically",@"com.jiangjia.gif",@"com.kuaishou.nebula",@"com.smile.gifmaker",@"com.tencent.weishi"] containsObject:bid?:@""];
  BOOL hasSelection=[stored isKindOfClass:NSDictionary.class];
  BOOL knownConfig=snapshot!=nil||[legacyApps isKindOfClass:NSDictionary.class]||[legacyEnabled isKindOfClass:NSNumber.class];
- NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
+ NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?4:0),@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
  if(hasSelection){
   if(!stored[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
  }
+ // Migrate the old default timed video mode. Explicit selections made in the new settings are retained.
+ if(video&&[d[@"mode"] integerValue]==1&&![stored[@"modeExplicit"] boolValue])d[@"mode"]=@4;
  BOOL globalOff=[enabled isKindOfClass:NSNumber.class]&&![enabled boolValue];
  if(!hasSelection&&mangoSessionOptIn&&!globalOff)d[@"enabled"]=@YES;
  if(globalOff)d[@"enabled"]=@NO;
@@ -174,7 +206,14 @@ static BOOL MangoVisibleOnPage(UIView *v){
  }
  return CGRectIntersectsRect(visible,v.window.bounds);
 }
+static BOOL MangoQuickPanelView(UIView *v){
+ Class cls=NSClassFromString(@"MangoQuickPanel");
+ if(!cls)return NO;
+ for(UIResponder *r=v;r;r=r.nextResponder)if([r isKindOfClass:cls])return YES;
+ return NO;
+}
 static BOOL MangoBlockedTouch(UIView *v){
+ if(MangoQuickPanelView(v))return YES;
  for(UIView *p=v;p;p=p.superview){
   if(MangoOwnPanel(p)||[p isKindOfClass:UITextField.class]||
    ([p isKindOfClass:UITextView.class]&&((UITextView *)p).editable)||
@@ -309,6 +348,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
    if(fabs(current-lastPageTarget)>MAX(12.0,(horizontal?v.bounds.size.width:v.bounds.size.height)*0.35))pageFailures++;else pageFailures=0;
    if(pageFailures>=2){stop();return;}
   }
+  if(mode==4){mangoConsumedItem=observedItem;mangoVideoCooldown=s.timestamp+.8;}
   if(MangoAdvanceCollection(v,horizontal,direction)){lastPageTarget=NAN;nextPage=s.timestamp+interval;resetVideo();return;}
   CGFloat step=horizontal?v.bounds.size.width-i.left-i.right:v.bounds.size.height-i.top-i.bottom;
   if(step<1){stop();return;}
@@ -361,7 +401,10 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  CGPoint end=[g locationInView:v.window],d=CGPointMake(end.x-mangoTouchOrigin.x,end.y-mangoTouchOrigin.y);
  [self requestStart:v translation:d velocity:[g velocityInView:v.window] generation:gestureGeneration];
 }
-- (void)videoEnd:(NSNotification *)n{if(active && mode==4 && n.object==observedItem)videoEnded=YES;}
+- (void)videoEnd:(NSNotification *)n{
+ id item=n.object;
+ dispatch_async(dispatch_get_main_queue(),^{if(active&&mode==4&&item==observedItem)videoEnded=YES;});
+}
 - (void)inactive:(NSNotification *)n{stop();}
 @end
 static MangoScrollDriver *driver;
@@ -453,6 +496,105 @@ static BOOL MangoDesktopVisible(void){
 }
 
 // Retain the tested in-app glass button, use an independent touch-through window only on the desktop.
+
+// Lightweight, adaptive glass card, presented by the current app rather than a separate key window.
+@interface MangoQuickPanel : UIViewController
+@property(nonatomic) NSInteger chosenMode;
+@property(nonatomic) double seconds;
+@property(nonatomic,copy) NSString *diagnostics;
+@property(nonatomic,copy) void (^launch)(NSInteger);
+@property(nonatomic,strong) UIVisualEffectView *glassCard;
+@property(nonatomic,strong) UISegmentedControl *choices;
+@property(nonatomic,strong) UILabel *hint;
+@end
+@implementation MangoQuickPanel
+- (UILabel *)label:(NSString *)text size:(CGFloat)size bold:(BOOL)bold{
+ UILabel *label=[UILabel new];label.text=text;label.numberOfLines=0;
+ label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:size weight:bold?UIFontWeightSemibold:UIFontWeightRegular];
+ label.textColor=bold?UIColor.labelColor:UIColor.secondaryLabelColor;return label;
+}
+- (void)viewDidLoad{
+ [super viewDidLoad];
+ self.view.backgroundColor=[UIColor colorWithWhite:0 alpha:.25];
+ self.glassCard=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+ self.glassCard.layer.cornerRadius=30;self.glassCard.layer.cornerCurve=kCACornerCurveContinuous;
+ self.glassCard.clipsToBounds=YES;self.glassCard.layer.borderWidth=1;
+ self.glassCard.layer.borderColor=[UIColor colorWithWhite:1 alpha:.6].CGColor;
+ [self.view addSubview:self.glassCard];
+ UIView *tint=[UIView new];tint.backgroundColor=[UIColor colorWithRed:.94 green:.72 blue:.88 alpha:.15];tint.userInteractionEnabled=NO;
+ tint.translatesAutoresizingMaskIntoConstraints=NO;[self.glassCard.contentView addSubview:tint];
+ [NSLayoutConstraint activateConstraints:@[
+ [tint.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],
+ [tint.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],
+ [tint.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],
+ [tint.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor]]];
+ UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;
+ scroll.showsVerticalScrollIndicator=NO;scroll.alwaysBounceVertical=NO;
+ [self.glassCard.contentView addSubview:scroll];
+ UILabel *icon=[self label:@"🥭" size:36 bold:NO];
+ UILabel *title=[self label:@"芒果自动滑动" size:21 bold:YES];
+ title.userInteractionEnabled=YES;
+ [title addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyInfo:)]];
+ UILabel *subtitle=[self label:@"轻轻一滑，慢慢看" size:13 bold:NO];
+ self.choices=[[UISegmentedControl alloc]initWithItems:@[@"连续滑动",@"定时翻页",@"看完再滑"]];
+ self.choices.selectedSegmentTintColor=[UIColor colorWithRed:.97 green:.73 blue:.86 alpha:.85];
+ [self.choices setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
+ self.choices.selectedSegmentIndex=self.chosenMode==4?2:self.chosenMode==1?1:0;
+ [self.choices addTarget:self action:@selector(changeMode) forControlEvents:UIControlEventValueChanged];
+ [self.choices.heightAnchor constraintEqualToConstant:36].active=YES;
+ self.hint=[self label:@"" size:13 bold:NO];[self updateHint];
+ UIButton *start=[UIButton buttonWithType:UIButtonTypeSystem];
+ [start setTitle:@"开始滑动" forState:UIControlStateNormal];
+ [start setTitleColor:[UIColor colorWithRed:.29 green:.14 blue:.25 alpha:1] forState:UIControlStateNormal];
+ start.titleLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+ start.backgroundColor=[UIColor colorWithRed:1 green:.77 blue:.87 alpha:1];start.layer.cornerRadius=22;
+ [start.heightAnchor constraintEqualToConstant:48].active=YES;
+ [start addTarget:self action:@selector(start) forControlEvents:UIControlEventTouchUpInside];
+ UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];[close setTitle:@"关闭" forState:UIControlStateNormal];
+ [close setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateNormal];
+ close.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+ [close.heightAnchor constraintEqualToConstant:36].active=YES;
+ [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+ UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[icon,title,subtitle,self.choices,self.hint,start,close]];
+ stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;stack.spacing=10;
+ [stack setCustomSpacing:3 afterView:icon];[stack setCustomSpacing:14 afterView:subtitle];
+ [stack setCustomSpacing:14 afterView:self.hint];[stack setCustomSpacing:2 afterView:start];
+ [scroll addSubview:stack];
+ [NSLayoutConstraint activateConstraints:@[
+ [scroll.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],
+ [scroll.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],
+ [scroll.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],
+ [scroll.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor],
+ [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:18],
+ [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-18],
+ [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:18],
+ [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-12],
+ [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36]]];
+}
+- (void)viewDidLayoutSubviews{
+ [super viewDidLayoutSubviews];
+ CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
+ CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(360,safe.size.height-24));
+ self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
+}
+- (void)updateHint{
+ if(self.chosenMode==4)self.hint.text=@"等待视频播放完毕，不提前跳过";
+ else if(self.chosenMode==1)self.hint.text=[NSString stringWithFormat:@"每 %.0f 秒翻一页 · 间隔在设置中调整",self.seconds];
+ else self.hint.text=@"适合阅读和聊天记录 · 触摸即可暂停";
+}
+- (void)changeMode{
+ self.chosenMode=self.choices.selectedSegmentIndex==2?4:self.choices.selectedSegmentIndex==1?1:0;[self updateHint];
+}
+- (void)copyInfo:(UILongPressGestureRecognizer *)g{
+ if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=self.diagnostics?:@"";self.hint.text=@"诊断信息已复制";}
+}
+- (void)start{
+ void (^launch)(NSInteger)=self.launch;NSInteger m=self.chosenMode;
+ [self dismissViewControllerAnimated:YES completion:^{if(launch)launch(m);}];
+}
+- (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
+@end
+
 @interface MangoEdge : NSObject
 @property(nonatomic,strong) UIButton *button;
 @property(nonatomic,strong) MangoOverlayWindow *desktopWindow;
@@ -510,7 +652,8 @@ static BOOL MangoDesktopVisible(void){
  NSDictionary *c=config();UIWindow *w=MangoContentWindow();
  if(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue]){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
  if(!w)return; // Preserve the current button through temporary key-window transitions.
- if(MangoPanelVisible(MangoPageView(w),0)){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
+ UIView *page=MangoPageView(w);
+ if(MangoPanelVisible(page,0)||MangoQuickPanelView(page)){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
  [self ensureButton];
  if(self.button.superview!=w){[w addSubview:self.button];[self place:w];}
  else if(self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateChanged && self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateBegan)[self place:w];
@@ -551,40 +694,21 @@ static BOOL MangoDesktopVisible(void){
  }
  UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
  while(vc.presentedViewController)vc=vc.presentedViewController;
- if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(MangoPageView(window),0))return;
- stop();NSDictionary *c=config();
- NSString *msg=[NSString stringWithFormat:@"1.1beta7.7 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
- msg=[msg stringByAppendingFormat:@"\n手势诊断：%@",mangoGestureStatus];
- UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滑动" message:msg preferredStyle:UIAlertControllerStyleAlert];
+ if(!vc||[vc isKindOfClass:UIAlertController.class]||[vc isKindOfClass:MangoQuickPanel.class]||MangoPanelVisible(MangoPageView(window),0))return;
+ NSDictionary *c=config();NSString *videoInfo=mangoVideoStatus;
+ stop();
+ MangoQuickPanel *panel=[MangoQuickPanel new];panel.modalPresentationStyle=UIModalPresentationOverFullScreen;
+ panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+ NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
+ panel.seconds=[c[@"interval"] doubleValue];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta7.8 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
- if([c[@"selectionMissing"] boolValue]&&![c[@"enabled"] boolValue]){
-  [a addAction:[UIAlertAction actionWithTitle:@"本次运行启用并启动" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-   mangoSessionOptIn=YES;
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf mangoStartFromWindow:weakWindow direction:1];});
-  }]];
- }else if([c[@"enabled"] boolValue]){
-  for(NSNumber *sign in @[@1,@(-1)]){
-   [a addAction:[UIAlertAction actionWithTitle:sign.integerValue>0?@"开始向前滚动":@"开始反向滚动" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf mangoStartFromWindow:weakWindow direction:sign.doubleValue];});
-   }]];
-  }
- }
- [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.keyboardType=UIKeyboardTypeDecimalPad;f.text=[c[@"interval"] description];f.placeholder=@"翻页间隔（秒）";}];
- __weak UIAlertController *weakAlert=a;
- for(NSNumber *m in @[@0,@1,@2,@4]){
-  NSString *title=@[@"连续滚动并启动",@"定时翻页并启动",@"智能滚动并启动",@"原生模式",@"智能视频并启动"][m.integerValue];
-  [a addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-   mangoSessionMode=m.integerValue;
-   if([c[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
-   double n=weakAlert.textFields.firstObject.text.doubleValue;
-   if(isfinite(n)&&n>=2&&n<=4000)mangoSessionInterval=n;
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf mangoStartFromWindow:weakWindow direction:1];});
-  }]];
- }
- [a addAction:[UIAlertAction actionWithTitle:@"跟随系统设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){mangoSessionMode=-1;mangoSessionInterval=0;mangoSessionOptIn=NO;}]];
- [a addAction:[UIAlertAction actionWithTitle:@"复制诊断信息" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){UIPasteboard.generalPasteboard.string=msg;}]];
- [a addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
- [vc presentViewController:a animated:YES completion:nil];
+ panel.launch=^(NSInteger m){
+  NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
+  mangoSessionMode=m;
+  [weakSelf mangoStartFromWindow:weakWindow direction:1];
+ };
+ [vc presentViewController:panel animated:YES completion:nil];
 }
 
 @end
