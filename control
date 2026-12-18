@@ -1,8 +1,8 @@
 Package: com.mango.scroll
-Name: MangoScroll
-Version: 0.1.0~beta7-3
+Name: 芒果自动滑动
+Version: 0.1.0~beta7-4
 Architecture: iphoneos-arm64
-Description: Mango automatic scrolling on a light swipe.
+Description: Mango 为大家开发了自动滑动的插件
 Maintainer: Mango
 Author: Mango; original UIScroller by Dega
 Section: Tweaks
