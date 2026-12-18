@@ -38,5 +38,5 @@ Increases default gesture sensitivity from 1.0 to 1.8 and expands the adjustable
 ## Beta7.3
 Ultra-sensitive gesture mode is the default (3.0); the adjustable range is 0.5–5.0. Ultra mode accepts directional movement of 2 pt, or 1.5 pt at sensitivity 4.5 and above, without an upper speed or travel-distance restriction. Existing single-touch, enabled-app, editable-field, and duplicate-trigger protections remain. Older default sensitivity values migrate to 3.0. Device testing is necessary to assess unintended activation.
 
-## 0.1beta7.4
+## 0.2beta7.5
 Chinese display name: 芒果自动滑动. Package description: Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统. Replaces the in-app button's content-window attachment with a separate non-key touch-through overlay window. The glass-style mango button has a persistent per-process edge position. The SpringBoard-only desktop branch shows a compact edge tab when a visible unlocked home screen is positively identified, expands on tap, and retracts after four seconds. No scrolling hooks are installed in SpringBoard. The desktop detection uses guarded private selectors and a visible-home-view fallback; compatibility and stability require device validation. The package does not claim iOS 26 native Liquid Glass APIs on iOS 16/17.
