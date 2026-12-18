@@ -55,3 +55,6 @@ Replaces the long in-app alert with a compact adaptive pastel glass card: contin
 
 ### 1.1beta7.9
 General nested-page compatibility: resolve touched controller from responder ancestry, remove strict root-navigation-leaf membership, observe application and window touch dispatch with a shared nesting guard, recover touch target after UIKit dispatch, and use continuous scrolling on explicitly identified chat/message controllers in video apps. Actual third-party custom controllers and playback still require device validation.
+
+### 1.1beta8.0
+Targeted follow-up to on-device 1.1beta7.9 testing: Settings native table pan events can start scrolling independently of raw touch filtering; attach to visible Settings controllers on appearance and avoid treating retained background preference controllers as foreground. Video detection searches the actual window and observes public AVPlayer playback/item methods, records completion notifications by item, and supports an unambiguous active video AVPlayer without a visible AVPlayerLayer. No fixed-timer fallback in wait-for-end mode. Proprietary non-AVPlayer engines remain unsupported until validated. Existing UI and working apps retain their previous scrolling logic.
