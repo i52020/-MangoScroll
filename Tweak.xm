@@ -32,14 +32,19 @@ static NSDictionary *MangoSharedSnapshot(NSString *domain){
  NSDictionary *best=MangoValidSnapshot(direct)?:MangoValidSnapshot(normal);
  NSDictionary *other=MangoValidSnapshot(normal);
  if(other&&[other[@"Revision"] doubleValue]>[best[@"Revision"] doubleValue])best=other;
+ NSDictionary *disk=[NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.mango.scroll.settings.plist"];
+ NSDictionary *diskSnapshot=MangoValidSnapshot(disk[@"MangoSnapshot"]);
+ if(diskSnapshot&&(!best||[diskSnapshot[@"Revision"] doubleValue]>[best[@"Revision"] doubleValue]))best=diskSnapshot;
  NSString *path=MangoMirrorPath();
  NSDictionary *mirror=path?MangoValidSnapshot([NSDictionary dictionaryWithContentsOfFile:path]):nil;
  if(mirror&&(!best||[mirror[@"Revision"] doubleValue]>[best[@"Revision"] doubleValue]))best=mirror;
  if(best)return best;
  id apps=CFBridgingRelease(CFPreferencesCopyValue(CFSTR("Apps"),app,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));
  if(![apps isKindOfClass:NSDictionary.class])apps=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),app));
+ if(![apps isKindOfClass:NSDictionary.class])apps=disk[@"Apps"];
  id enabled=CFBridgingRelease(CFPreferencesCopyValue(CFSTR("Enabled"),app,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));
  if(![enabled isKindOfClass:NSNumber.class])enabled=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Enabled"),app));
+ if(![enabled isKindOfClass:NSNumber.class])enabled=disk[@"Enabled"];
  if(![apps isKindOfClass:NSDictionary.class]&&![enabled isKindOfClass:NSNumber.class])return nil;
  return @{@"Apps":[apps isKindOfClass:NSDictionary.class]?apps:@{},@"Enabled":[enabled isKindOfClass:NSNumber.class]?enabled:@YES,@"Revision":@0};
 }
