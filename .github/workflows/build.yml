@@ -42,6 +42,7 @@ jobs:
             [ -d "$sdk" ] || continue
             ln -s "$sdk" "$THEOS/sdks/$(basename "$sdk")"
           done
+          test -f "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/Preferences.framework/Preferences.tbd"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           xcodebuild -version
           git -C "$THEOS" rev-parse HEAD
@@ -53,7 +54,7 @@ jobs:
           SCHEME: ${{ matrix.scheme }}
         run: |
           set -euo pipefail
-          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$SCHEME" -j"$(sysctl -n hw.ncpu)"
+          make clean package TARGET=iphone:clang:16.5:16.0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$SCHEME" -j"$(sysctl -n hw.ncpu)"
       - name: Verify DEB
         env:
           EXPECTED_ARCH: ${{ matrix.architecture }}
