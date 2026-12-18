@@ -64,3 +64,6 @@ Allows the tweak's own Settings table to scroll, retaining editable-control and 
 
 ### 1.1beta8.2
 User-provided pastel scroll icon for Preferences entry and settings header. Preserves Mango emoji glass floating button; automatically collapses after four seconds in apps and on home screen, tap to expand then tap to open. Keyboard notification and layout guide avoidance, including drag and no-space hiding. Cross-process overlay ownership via Darwin notify state and optional shared-file exclusive lock; foreground/touch handoff, one instance per process, fail closed if ownership unavailable. Actual cross-process notification permissions, custom split-screen behavior and floating keyboard geometry must be verified on device.
+
+### 1.1beta8.3
+Fixes 8.2 icon-path compile error. Telegram/Swiftgram adapter recognizes the hidden ListViewScroller and its borrowed pan recognizer on the visible host, based on Telegram-iOS Display/Source/ListView.swift and ListViewScroller.swift. Only the identified engine bypasses hidden-view rejection; chat scrolls continuously, without synthetic taps. A touch during automatic scrolling stops the driver and cancels its page animation; the same touch cannot restart it. A fresh swipe can restart. Telegram installed binaries and fork variants still need real-device confirmation.

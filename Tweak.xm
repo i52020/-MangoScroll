@@ -79,6 +79,11 @@ static __weak UIView *mangoTouchView;
 static __weak UIWindow *mangoTouchWindow;
 static __weak UIView *mangoTouchPage;
 static BOOL mangoGestureAllowed;
+static BOOL mangoStopTouch;
+static __weak UITouch *mangoLastBeganTouch;
+static NSTimeInterval mangoLastBeganTimestamp=-1;
+static NSMapTable<UIPanGestureRecognizer *,UIScrollView *> *mangoPanOwners;
+static NSMapTable<UIPanGestureRecognizer *,NSNumber *> *mangoNativeGenerations;
 static NSUInteger mangoDispatchDepth;
 static __weak UIView *mangoActivePage;
 static NSString *mangoGestureStatus=@"尚未检测滑动";
@@ -337,6 +342,35 @@ static BOOL MangoVisibleOnPage(UIView *v){
  }
  return CGRectIntersectsRect(visible,v.window.bounds);
 }
+// Telegram and its forks borrow a hidden ListViewScroller's pan recognizer
+// onto the visible ListView host. Validate the actual host rather than its hidden engine.
+static BOOL MangoTelegramProcess(void){
+ NSString *bid=NSBundle.mainBundle.bundleIdentifier.lowercaseString;
+ return [bid containsString:@"telegram"]||[bid containsString:@"telegraph"]||[bid containsString:@"swiftgram"];
+}
+static BOOL MangoTelegramScroller(UIScrollView *v){
+ if(!v||!MangoTelegramProcess())return NO;
+ NSString *name=NSStringFromClass(v.class);
+ return [name isEqualToString:@"ListViewScroller"]||[name hasSuffix:@".ListViewScroller"]||[name hasSuffix:@"ListViewScroller"];
+}
+static UIView *MangoScrollHost(UIScrollView *v){
+ if(MangoTelegramScroller(v)){
+  UIView *host=v.panGestureRecognizer.view;
+  if(host&&host!=v&&host.window==v.window)return host;
+  return v.superview;
+ }
+ return v;
+}
+static UIScrollView *MangoPanOwner(UIPanGestureRecognizer *g){
+ UIScrollView *v=[mangoPanOwners objectForKey:g];
+ if(v&&v.panGestureRecognizer==g)return v;
+ if([g.view isKindOfClass:UIScrollView.class]&&((UIScrollView *)g.view).panGestureRecognizer==g)return (UIScrollView *)g.view;
+ // A Telegram scroller is a direct child of its visible gesture host.
+ if(MangoTelegramProcess())for(UIView *child in g.view.subviews){
+  if([child isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)child)&&((UIScrollView *)child).panGestureRecognizer==g)return (UIScrollView *)child;
+ }
+ return nil;
+}
 static BOOL MangoQuickPanelView(UIView *v){
  Class cls=NSClassFromString(@"MangoQuickPanel");
  if(!cls)return NO;
@@ -356,7 +390,13 @@ static BOOL MangoBlockedTouch(UIView *v){
 }
 // Restrict selection to visible native scrolling surfaces, including read-only UITextView and WKWebView scroll views.
 static BOOL usable(UIScrollView *v, BOOL axisX){
- if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60||!MangoVisibleOnPage(v)||MangoQuickPanelView(v))return NO;
+ if(!v||!v.window||!v.scrollEnabled||MangoQuickPanelView(v))return NO;
+ BOOL tg=MangoTelegramScroller(v);
+ UIView *host=MangoScrollHost(v);
+ if(!host||host.window!=v.window||!MangoVisibleOnPage(host)||host.bounds.size.width<60||host.bounds.size.height<60)return NO;
+ if(tg){
+  if(axisX||v.panGestureRecognizer.view!=host||!v.panGestureRecognizer.enabled)return NO;
+ }else if(v.hidden||v.alpha<.01||v.bounds.size.width<60||v.bounds.size.height<60)return NO;
  // In Mango's own configuration pages allow only the actual list, never editors.
  if(MangoOwnPanel(v)&&![v isKindOfClass:UITableView.class])return NO;
  if([v isKindOfClass:UITextView.class]&&(((UITextView *)v).editable||v.isFirstResponder))return NO;
@@ -365,15 +405,25 @@ static BOOL usable(UIScrollView *v, BOOL axisX){
  return isfinite(range)&&range>2;
 }
 static UIScrollView *scrollAncestor(UIView *view, BOOL axisX, BOOL allowPaging){
- for(UIView *v=view;v;v=v.superview)if([v isKindOfClass:UIScrollView.class]){
+ for(UIView *v=view;v;v=v.superview){
+  if(!axisX&&MangoTelegramProcess())for(UIGestureRecognizer *g in v.gestureRecognizers){
+   if(![g isKindOfClass:UIPanGestureRecognizer.class])continue;
+   UIScrollView *owner=MangoPanOwner((UIPanGestureRecognizer *)g);
+   if(MangoTelegramScroller(owner)&&usable(owner,NO))return owner;
+  }
+  if([v isKindOfClass:UIScrollView.class]){
   UIScrollView *candidate=(UIScrollView *)v;
   if(usable(candidate,axisX)&&(allowPaging||!candidate.pagingEnabled))return candidate;
+  }
  }
  return nil;
 }
 static void findSurface(UIView *view, BOOL axisX, BOOL allowPaging, NSUInteger depth, UIScrollView *__strong *best, CGFloat *score){
- if(!view||depth>30||view.hidden||view.alpha<0.01||!view.window)return;
- CGRect visible=CGRectIntersection([view convertRect:view.bounds toView:view.window],view.window.bounds);
+ if(!view||depth>30||!view.window)return;
+ BOOL tg=[view isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)view);
+ if(!tg&&(view.hidden||view.alpha<.01))return;
+ UIView *host=tg?MangoScrollHost((UIScrollView *)view):view;
+ CGRect visible=CGRectIntersection([host convertRect:host.bounds toView:view.window],view.window.bounds);
  if(CGRectIsNull(visible)||CGRectIsEmpty(visible))return;
  if([view isKindOfClass:UIScrollView.class]){
   UIScrollView *v=(UIScrollView *)view;
@@ -462,8 +512,8 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4||!usable(v,axisX))return NO;
- stop();active=v;mangoActivePage=MangoTouchedPage(v,v.window);horizontal=axisX;direction=sign;
- if(MangoOwnPanel(v)|| (m==4&&MangoChatSurface(v)))m=0;
+ stop();active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
+ if(MangoOwnPanel(v)||MangoTelegramScroller(v)|| (m==4&&MangoChatSurface(v)))m=0;
  mode=(v.pagingEnabled&&m!=4)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(velocity)/150)));
@@ -477,7 +527,11 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
  if(candidate)axisX=!usable(candidate,NO);
  if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
- if(!candidate&&MangoIsSettings()){CGFloat score=0;findSurface(window,NO,YES,0,&candidate,&score);}
+ if(!candidate&&(MangoIsSettings()||MangoTelegramProcess())){
+  UIView *hit=[window hitTest:CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds)) withEvent:nil];
+  candidate=scrollAncestor(hit,NO,YES);
+  if(!candidate){CGFloat score=0;findSurface(window,NO,YES,0,&candidate,&score);}
+ }
  if(!candidate){CGFloat score=0;axisX=YES;findSurface(page,YES,YES,0,&candidate,&score);}
  return [self startIn:candidate axisX:axisX direction:sign velocity:150];
 }
@@ -524,7 +578,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  else stalledSince=0;
 }
 - (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
- if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed)return;
+ if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed||mangoStopTouch)return;
  UIWindow *window=mangoTouchWindow;UIView *page=mangoTouchPage;
  if(!window||!page||page.window!=window||!MangoVisibleOnPage(page)||MangoQuickPanelView(page))return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
@@ -545,14 +599,38 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  lastTouchedScroll=candidate;
  __weak UIScrollView *weakView=candidate;
  dispatch_async(dispatch_get_main_queue(),^{
-  if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed)return;
+  if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed||mangoStopTouch)return;
   if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity]){mangoStartedGeneration=generation;mangoGestureStatus=[NSString stringWithFormat:@"已启动：%@",NSStringFromClass(weakView.class)];}
   else mangoGestureStatus=@"容器已识别，但启动未成功";
  });
 }
 - (void)pan:(UIPanGestureRecognizer *)g{
- if(![g.view isKindOfClass:UIScrollView.class])return;
- UIScrollView *v=(UIScrollView *)g.view;
+ UIScrollView *v=MangoPanOwner(g);
+ if(!v||mangoStopTouch)return;
+ if(MangoTelegramScroller(v)){
+  if(g.state==UIGestureRecognizerStateBegan){
+   if(!usable(v,NO)||MangoQuickPanelView(MangoScrollHost(v)))return;
+   if(!mangoNativeGenerations)mangoNativeGenerations=[NSMapTable weakToStrongObjectsMapTable];
+   [mangoNativeGenerations setObject:@(gestureGeneration) forKey:g];
+  }else if(g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
+   [mangoNativeGenerations removeObjectForKey:g];
+  }else if(g.state==UIGestureRecognizerStateEnded){
+   NSNumber *token=[mangoNativeGenerations objectForKey:g];[mangoNativeGenerations removeObjectForKey:g];
+   if(!token)return;
+   CGPoint d=[g translationInView:MangoScrollHost(v)],vel=[g velocityInView:MangoScrollHost(v)];
+   if(!isfinite(d.y)||!isfinite(vel.y)||fabs(d.y)<2||fabs(d.y)<fabs(d.x))return;
+   NSUInteger generation=token.unsignedIntegerValue;
+   __weak UIScrollView *weak=v;
+   dispatch_async(dispatch_get_main_queue(),^{
+    UIScrollView *sv=weak;
+    if(mangoStopTouch||generation!=gestureGeneration||generation==mangoStartedGeneration||!usable(sv,NO))return;
+    if([self startIn:sv axisX:NO direction:d.y<0?1:-1 velocity:vel.y]){
+     mangoStartedGeneration=generation;lastTouchedScroll=sv;mangoGestureStatus=@"Telegram 原生消息列表已启动";
+    }
+   });
+  }
+  return;
+ }
  if(MangoIsSettings()){
   // Settings' native table recognizer is authoritative; controls in rows may prevent raw touch tracking.
   if(g.state==UIGestureRecognizerStateBegan){
@@ -568,7 +646,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
    __weak UIScrollView *weak=v;
    dispatch_async(dispatch_get_main_queue(),^{
     UIScrollView *sv=weak;
-    if(generation!=gestureGeneration||generation==mangoStartedGeneration||!usable(sv,NO)||MangoQuickPanelView(MangoPageView(sv.window)))return;
+    if(mangoStopTouch||generation!=gestureGeneration||generation==mangoStartedGeneration||!usable(sv,NO)||MangoQuickPanelView(MangoPageView(sv.window)))return;
     if([self startIn:sv axisX:NO direction:d.y<0?1:-1 velocity:vel.y]){
      mangoStartedGeneration=generation;lastTouchedScroll=sv;
      mangoGestureStatus=[NSString stringWithFormat:@"设置原生列表已启动：%@",NSStringFromClass(sv.class)];
@@ -1085,7 +1163,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.2 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.3 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
@@ -1098,12 +1176,20 @@ static BOOL MangoRectValid(CGRect r){
 @end
 static MangoEdge *edge;
 static void MangoInstallPan(UIScrollView *view){
- if(!view||!view.window||!driver||objc_getAssociatedObject(view,&installed))return;
- [view.panGestureRecognizer addTarget:driver action:@selector(pan:)];
+ if(!view||!view.window||!driver)return;
+ UIPanGestureRecognizer *pan=view.panGestureRecognizer;
+ if(MangoTelegramScroller(view)){
+  if(!mangoPanOwners)mangoPanOwners=[NSMapTable weakToWeakObjectsMapTable];
+  [mangoPanOwners setObject:view forKey:pan];
+ }
+ if(objc_getAssociatedObject(view,&installed))return;
+ [pan addTarget:driver action:@selector(pan:)];
  objc_setAssociatedObject(view,&installed,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *count){
- if(!view||depth>32||(*count)++>=1800||view.hidden||view.alpha<.01||!view.window)return;
+ if(!view||depth>32||(*count)++>=1800||!view.window)return;
+ BOOL tg=[view isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)view);
+ if(!tg&&(view.hidden||view.alpha<.01))return;
  if([view isKindOfClass:UIScrollView.class])MangoInstallPan((UIScrollView *)view);
  for(UIView *child in view.subviews)MangoInstallSettingsPans(child,depth+1,count);
 }
@@ -1126,15 +1212,38 @@ static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *c
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated{
  %orig;
- if(MangoIsSettings()){
+ if(MangoIsSettings()||MangoTelegramProcess()){
   UIView *view=self.viewIfLoaded;
   if(view.window){NSUInteger count=0;MangoInstallSettingsPans(view,0,&count);}
  }
 }
 %end
 // Both dispatch entry points share one observation pass per synchronous event.
+static void MangoStopForTouch(void){
+ UIScrollView *v=active;
+ // Cancel only an animation started by Mango's own paging engine, at its displayed offset.
+ BOOL paging=v&&mangoDisplayLink&&(mode==1||mode==4)&&(isfinite(lastPageTarget)||(nextPage>startedAt+interval));
+ CGPoint offset=v.contentOffset;
+ if(paging){
+  CALayer *presentation=(CALayer *)v.layer.presentationLayer;
+  if(presentation){CGPoint p=presentation.bounds.origin;if(isfinite(p.x)&&isfinite(p.y))offset=p;}
+ }
+ stop();
+ if(paging&&v.window)[v setContentOffset:offset animated:NO];
+ mangoGestureStatus=@"触摸停止，下一次滑动才重新启动";
+}
 static void MangoBeginTouch(UITouch *t){
- gestureGeneration++;if(active)stop();lastTouchedScroll=nil;mangoTrackedTouch=nil;mangoGestureAllowed=NO;mangoSettingsPan=nil;
+ if(t==mangoLastBeganTouch&&t.timestamp==mangoLastBeganTimestamp){
+  if(mangoStopTouch||mangoGestureAllowed)return;
+ }else{
+  mangoLastBeganTouch=t;mangoLastBeganTimestamp=t.timestamp;
+  mangoStopTouch=mangoDisplayLink!=nil;
+  gestureGeneration++;
+  if(mangoStopTouch)MangoStopForTouch();
+ }
+ lastTouchedScroll=nil;mangoTrackedTouch=nil;mangoGestureAllowed=NO;mangoSettingsPan=nil;
+ [mangoNativeGenerations removeAllObjects];
+ if(mangoStopTouch)return;
  mangoTouchView=nil;mangoTouchPage=nil;mangoTouchWindow=nil;
  UIWindow *w=t.window;
  if(!w)return;
@@ -1153,7 +1262,7 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  NSSet<UITouch *> *touches=event.allTouches;
  NSUInteger live=0;
  for(UITouch *t in touches)if(t.phase!=UITouchPhaseEnded&&t.phase!=UITouchPhaseCancelled)live++;
- if(live>1||touches.count>1){mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;if(active)stop();return result;}
+ if(live>1||touches.count>1){mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;mangoStopTouch=YES;if(mangoDisplayLink)MangoStopForTouch();return result;}
  for(UITouch *t in touches){
   if(t.phase==UITouchPhaseBegan)MangoBeginTouch(t);
   else if(t==mangoTrackedTouch){
@@ -1175,7 +1284,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   if(touch.phase==UITouchPhaseBegan&&touch.window&&touch.window.windowLevel==UIWindowLevelNormal)[edge interaction];
  }
  // The initial hit view/window can be populated only after UIKit dispatches the began event.
- if(event.type==UIEventTypeTouches&&event.allTouches.count==1&&!mangoGestureAllowed){
+ if(event.type==UIEventTypeTouches&&event.allTouches.count==1&&!mangoGestureAllowed&&!mangoStopTouch){
   UITouch *t=event.allTouches.anyObject;
   if(t.phase==UITouchPhaseBegan&&t.window&&!MangoBlockedTouch(t.view?:[t.window hitTest:[t locationInView:t.window] withEvent:nil]))MangoBeginTouch(t);
  }
