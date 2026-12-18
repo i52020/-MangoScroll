@@ -1,2 +1,12 @@
-# -MangoScroll
-    芒果自动滚动
+# MangoScroll Beta4
+MIT; original UIScroller copyright retained. Build with Theos and iOS SDK: `make package THEOS_PACKAGE_SCHEME=rootless` or `make package THEOS_PACKAGE_SCHEME=roothide` with a compatible RootHide Theos setup. RootHide package architecture must be iphoneos-arm64e; verify before distribution.
+
+Light swipe starts, touch stops. Per-app settings in PreferenceLoader, with manual bundle ID fallback. Douyin and Xiaohongshu default to timed paging (10 s), other apps continuous. Timed paging uses UIScrollView offsets, not synthetic touches; custom feeds may require dedicated hooks. Timed paging interval: 2–4000 seconds (default 10 seconds). Preferences apply on next swipe. No network code. No device or compiler verification yet.
+
+Regression checklist: compile both schemes; inspect dpkg metadata, dylib architecture, preference bundle load and namespaced paths, version consistency; test swipe/tap, normal fast swipe, page bounds, background/lock, app isolation, all four modes, Douyin/Xiaohongshu feed, nested scroll views, Safari, keyboard, RootHide preference visibility. Do not claim compatibility until tested.
+
+## Beta3
+定时翻页模式显示侧边计时图标，点击输入 2–4000 秒，拖动后吸附左右边缘并按 App 保存相对高度。保存后轻滑重新启动。共享偏好写入失败时使用 App 本地间隔，需实机验证设置同步。
+
+## Beta4
+Experimental smart video mode (4): visible AVPlayerLayer player only, completion notification or near-end/loop progress detection. Unknown player falls back to configured interval; once a valid player is seen, loss of visibility does not trigger timed paging. Proprietary Douyin player is not verified. Edge menu mode override is local per app; choose follow system settings to remove it. Continuous mode also shows edge button. No compile/device test.
