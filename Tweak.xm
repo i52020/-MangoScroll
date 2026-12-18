@@ -112,7 +112,7 @@ static NSDictionary *config(void){
  BOOL video=[@[@"com.ss.iphone.ugc.Aweme",@"com.xingin.discover",@"com.zhiliaoapp.musically",@"com.jiangjia.gif",@"com.kuaishou.nebula",@"com.smile.gifmaker",@"com.tencent.weishi"] containsObject:bid?:@""];
  BOOL hasSelection=[stored isKindOfClass:NSDictionary.class];
  BOOL knownConfig=snapshot!=nil||[legacyApps isKindOfClass:NSDictionary.class]||[legacyEnabled isKindOfClass:NSNumber.class];
- NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@1.8} mutableCopy];
+ NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
  if(hasSelection){
   if(!stored[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
@@ -120,7 +120,7 @@ static NSDictionary *config(void){
  BOOL globalOff=[enabled isKindOfClass:NSNumber.class]&&![enabled boolValue];
  if(!hasSelection&&mangoSessionOptIn&&!globalOff)d[@"enabled"]=@YES;
  if(globalOff)d[@"enabled"]=@NO;
- if([d[@"sensitivity"] doubleValue]==1.0)d[@"sensitivity"]=@1.8;
+ if([d[@"sensitivity"] doubleValue]==1.0||[d[@"sensitivity"] doubleValue]==1.8)d[@"sensitivity"]=@3.0;
  d[@"selectionMissing"]=@(!hasSelection&&!globalOff);
  d[@"configStatus"]=globalOff?@"总开关关闭":hasSelection?([d[@"enabled"] boolValue]?@"已读取应用启用配置":@"已读取应用关闭配置"):knownConfig?@"未读到当前应用的勾选记录":@"未读到共享配置";
  // Discard persisted local overrides left by experimental versions. Use only current-session adjustments.
@@ -263,11 +263,15 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(generation!=gestureGeneration||generation==mangoStartedGeneration||!v.window||MangoOwnPanel(v))return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return;
- CGFloat sensitivity=MAX(0.5,MIN(3,[c[@"sensitivity"] doubleValue]));
- BOOL axisX=fabs(d.x)>fabs(d.y)*1.15;
+ CGFloat sensitivity=MAX(0.5,MIN(5,[c[@"sensitivity"] doubleValue]));
+ BOOL ultra=sensitivity>=3.0;
+ BOOL axisX=fabs(d.x)>fabs(d.y)*(ultra?1.0:1.15);
  CGFloat distance=axisX?d.x:d.y,other=axisX?d.y:d.x,velocity=axisX?vel.x:vel.y;
- // At default 1.8: minimum ~4.4 pt, maximum ~468 pt, speed limit ~2340 pt/s.
- if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)return;
+ // Ultra mode: any intentional directional swipe of 2 pt or more; no speed or maximum-distance ceiling.
+ if(!isfinite(distance)||!isfinite(other)||!isfinite(velocity))return;
+ if(ultra){
+  if(fabs(distance)<(sensitivity>=4.5?1.5:2.0)||fabs(distance)<fabs(other))return;
+ }else if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)return;
  UIScrollView *candidate=usable(v,axisX)?v:scrollAncestor(v.superview,axisX,YES);
  if(!candidate)return;
  lastTouchedScroll=candidate;
@@ -350,7 +354,7 @@ static MangoScrollDriver *driver;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(window,0))return;
  stop();NSDictionary *c=config();
- NSString *msg=[NSString stringWithFormat:@"Beta7.2 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
+ NSString *msg=[NSString stringWithFormat:@"Beta7.3 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滚动" message:msg preferredStyle:UIAlertControllerStyleAlert];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  if([c[@"selectionMissing"] boolValue]&&![c[@"enabled"] boolValue]){
@@ -417,7 +421,7 @@ static MangoEdge *edge;
   CGPoint vel=CGPointMake(d.x/dt,d.y/dt);
   mangoTrackedTouch=nil;mangoTouchSurface=nil;
   // Fallback for feeds whose own recognizer does not send the UIScrollView callback.
-  if(event.allTouches.count==1&&dt<1.8)[driver requestStart:v translation:d velocity:vel generation:gestureGeneration];
+  if(event.allTouches.count==1&&dt<5.0)[driver requestStart:v translation:d velocity:vel generation:gestureGeneration];
  }
 }
 %end
