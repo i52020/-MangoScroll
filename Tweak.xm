@@ -103,6 +103,80 @@ static BOOL MangoHasVideo(AVPlayerItem *item){
 static CFTimeInterval mangoVideoCooldown;
 static NSString *mangoVideoStatus=@"尚未读取视频时长";
 static UIView *MangoPageView(UIWindow *w);
+static BOOL MangoVisibleOnPage(UIView *v);
+static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.ss.iphone.ugc.Aweme"];}
+static NSHashTable *mangoTTEngines;
+static __weak id mangoTTObserved;
+static __weak id mangoTTConsumed;
+static double mangoTTPrevious=-1,mangoTTDuration=0,mangoTTConsumedDuration=0;
+static BOOL mangoTTArmed;
+static BOOL mangoTTHookInstalled;
+static void MangoRememberTT(id engine){
+ if(!engine)return;
+ __weak id weak=engine;
+ void (^record)(void)=^{id e=weak;if(!e)return;if(!mangoTTEngines)mangoTTEngines=[NSHashTable weakObjectsHashTable];[mangoTTEngines addObject:e];};
+ if(NSThread.isMainThread)record();else dispatch_async(dispatch_get_main_queue(),record);
+}
+// Check runtime signatures before invoking SDK properties; no guessed ivar offsets.
+static BOOL MangoTTReadDouble(id obj,NSString *name,double *out){
+ SEL sel=NSSelectorFromString(name);
+ NSMethodSignature *sig=[obj methodSignatureForSelector:sel];
+ if(!sig||sig.numberOfArguments!=2)return NO;
+ const char *type=sig.methodReturnType;
+ if(type[0]=='d'&&type[1]==0)*out=((double(*)(id,SEL))objc_msgSend)(obj,sel);
+ else if(type[0]=='f'&&type[1]==0)*out=((float(*)(id,SEL))objc_msgSend)(obj,sel);
+ else return NO;
+ return isfinite(*out);
+}
+static UIView *MangoTTView(id obj){
+ SEL sel=NSSelectorFromString(@"playerView");
+ NSMethodSignature *sig=[obj methodSignatureForSelector:sel];
+ if(!sig||sig.numberOfArguments!=2||sig.methodReturnType[0]!='@')return nil;
+ id v=((id(*)(id,SEL))objc_msgSend)(obj,sel);
+ return [v isKindOfClass:UIView.class]?v:nil;
+}
+static BOOL MangoTTReady(UIScrollView *scroll,BOOL *recognized){
+ *recognized=NO;
+ if(!MangoDouyin())return NO;
+ UIWindow *w=scroll.window;id chosen=nil;double duration=0,progress=0;NSUInteger visibleCount=0;
+ for(id engine in mangoTTEngines.allObjects){
+  @try{
+   UIView *view=MangoTTView(engine);
+   if(!view||view.window!=w||!MangoVisibleOnPage(view))continue;
+   CGRect rect=[view convertRect:view.bounds toView:w],visible=CGRectIntersection(rect,w.bounds);
+   CGFloat area=rect.size.width*rect.size.height,shown=visible.size.width*visible.size.height;
+   if(!isfinite(area)||!isfinite(shown)||area<=0||shown<area*.65||shown<w.bounds.size.width*w.bounds.size.height*.15)continue;
+   visibleCount++;
+   double d=0,p=0;
+   if(!MangoTTReadDouble(engine,@"duration",&d)||!MangoTTReadDouble(engine,@"currentPlaybackTime",&p)||d<1||p<0||p>d+1)continue;
+   if(chosen){mangoVideoStatus=@"TTVideoEngine：多个有效播放器，等待中";*recognized=YES;return NO;}
+   chosen=engine;duration=d;progress=p;
+  }@catch(NSException *e){continue;}
+ }
+ if(!chosen){
+  if(visibleCount){*recognized=YES;mangoVideoStatus=@"TTVideoEngine：当前时长不可读";}
+  return NO;
+ }
+ *recognized=YES;
+ mangoVideoStatus=[NSString stringWithFormat:@"TTVideoEngine：%.1f / %.1f 秒",progress,duration];
+ if(chosen==mangoTTConsumed){
+  // A reused engine must show fresh low progress before another page may advance.
+  if(progress<=MIN(.8,duration*.15)&&fabs(duration-mangoTTConsumedDuration)>.1){
+   mangoTTConsumed=nil;mangoTTArmed=NO;mangoTTPrevious=-1;
+  }else if(progress<=.5&&mangoTTPrevious>=0&&progress<mangoTTPrevious-.5){
+   mangoTTConsumed=nil;mangoTTArmed=NO;mangoTTPrevious=-1;
+  }else{mangoTTPrevious=progress;return NO;}
+ }
+ if(chosen!=mangoTTObserved||fabs(duration-mangoTTDuration)>.2){
+  mangoTTObserved=chosen;mangoTTDuration=duration;mangoTTPrevious=-1;mangoTTArmed=NO;
+ }
+ // Require forward playback progress, then actual endpoint or a near-end loop wrap.
+ if(mangoTTPrevious>=0&&progress>mangoTTPrevious+.005&&progress-mangoTTPrevious<2)mangoTTArmed=YES;
+ BOOL complete=mangoTTArmed&&(progress>=duration||(mangoTTPrevious>=duration-.40&&progress<=.35&&mangoTTPrevious-progress>.5));
+ mangoTTPrevious=progress;
+ if(complete){mangoTTConsumed=chosen;mangoTTConsumedDuration=duration;mangoTTArmed=NO;}
+ return complete;
+}
 static void resetVideo(void){
  observedPlayer=nil;observedItem=nil;videoEnded=NO;previousProgress=-1;lastProgressCheck=0;
 }
@@ -121,6 +195,8 @@ static void MangoFindVideoLayers(CALayer *layer,CALayer *root,CGRect viewport,NS
 static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  if(now<mangoVideoCooldown||now-lastProgressCheck<.08)return NO;
  lastProgressCheck=now;
+ BOOL ttRecognized=NO;BOOL ttReady=MangoTTReady(v,&ttRecognized);
+ if(ttRecognized)return ttReady;
  UIWindow *w=v.window;UIView *page=MangoPageView(w);
  if(!w||!page)return NO;
  NSMutableSet<AVPlayer *> *players=[NSMutableSet set];
@@ -147,7 +223,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
   if(running.count==1)p=running.firstObject;
   else if(running.count==0&&observedPlayer.currentItem==observedItem&&observedItem&&MangoHasVideo(observedItem))p=observedPlayer;
  }
- if(!p){mangoVideoStatus=[NSString stringWithFormat:@"等待唯一视频播放器 · 可见 %lu / 已登记 %lu",(unsigned long)players.count,(unsigned long)mangoPlayers.count];return NO;}
+ if(!p){mangoVideoStatus=[NSString stringWithFormat:@"等待播放器 · AV %lu/%lu · TT %@/%lu",(unsigned long)players.count,(unsigned long)mangoPlayers.count,mangoTTHookInstalled?@"已监听":@"未检测类",(unsigned long)mangoTTEngines.count];return NO;}
  AVPlayerItem *item=p.currentItem;
  if(!item||item==mangoConsumedItem){mangoVideoStatus=@"等待下一条视频";return NO;}
  if(p!=observedPlayer||item!=observedItem){observedPlayer=p;observedItem=item;videoEnded=NO;previousProgress=-1;}
@@ -164,7 +240,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  previousProgress=progress;
  return reached||looped;
 }
-static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0; resetVideo(); }
+static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO; resetVideo(); }
 static NSDictionary *config(void){
  CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
  id legacyApps=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),(__bridge CFStringRef)Domain));
@@ -265,7 +341,7 @@ static BOOL MangoQuickPanelView(UIView *v){
 static BOOL MangoBlockedTouch(UIView *v){
  if(MangoQuickPanelView(v))return YES;
  for(UIView *p=v;p;p=p.superview){
-  if(MangoOwnPanel(p)||[p isKindOfClass:UITextField.class]||
+  if([p isKindOfClass:UITextField.class]||
    ([p isKindOfClass:UITextView.class]&&((UITextView *)p).editable)||
    [p isKindOfClass:UIButton.class]||[p isKindOfClass:UISlider.class]||
    [p isKindOfClass:UISwitch.class]||[p isKindOfClass:UISegmentedControl.class])return YES;
@@ -275,7 +351,9 @@ static BOOL MangoBlockedTouch(UIView *v){
 }
 // Restrict selection to visible native scrolling surfaces, including read-only UITextView and WKWebView scroll views.
 static BOOL usable(UIScrollView *v, BOOL axisX){
- if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60||MangoOwnPanel(v)||!MangoVisibleOnPage(v))return NO;
+ if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60||!MangoVisibleOnPage(v)||MangoQuickPanelView(v))return NO;
+ // In Mango's own configuration pages allow only the actual list, never editors.
+ if(MangoOwnPanel(v)&&![v isKindOfClass:UITableView.class])return NO;
  if([v isKindOfClass:UITextView.class]&&(((UITextView *)v).editable||v.isFirstResponder))return NO;
  UIEdgeInsets i=v.adjustedContentInset;
  CGFloat range=axisX?v.contentSize.width+i.left+i.right-v.bounds.size.width:v.contentSize.height+i.top+i.bottom-v.bounds.size.height;
@@ -317,7 +395,7 @@ static void MangoFindAtPoint(UIView *view,UIWindow *w,CGPoint p,BOOL axisX,NSUIn
  for(UIView *child in view.subviews.reverseObjectEnumerator)MangoFindAtPoint(child,w,p,axisX,depth+1,count,best,score);
 }
 static UIScrollView *MangoResolveTouch(UIView *touched,UIWindow *w,UIView *page,CGPoint p,BOOL axisX){
- if(!w||!page||page.window!=w||!MangoVisibleOnPage(page)||MangoPanelVisible(page,0)||MangoQuickPanelView(page))return nil;
+ if(!w||!page||page.window!=w||!MangoVisibleOnPage(page)||MangoQuickPanelView(page))return nil;
  UIScrollView *candidate=scrollAncestor(touched,axisX,YES);
  if(candidate&&candidate.window==w)return candidate;
  UIView *hit=[w hitTest:p withEvent:nil];
@@ -328,7 +406,7 @@ static UIScrollView *MangoResolveTouch(UIView *touched,UIWindow *w,UIView *page,
  MangoFindAtPoint(page,w,p,axisX,0,&count,&candidate,&score);
  if(!candidate){
   UIView *scope=MangoPageView(w);
-  if(scope!=page&&!MangoPanelVisible(scope,0)&&!MangoQuickPanelView(scope)){
+  if(scope!=page&&!MangoQuickPanelView(scope)){
    count=0;MangoFindAtPoint(scope,w,p,axisX,0,&count,&candidate,&score);
   }
  }
@@ -380,7 +458,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4||!usable(v,axisX))return NO;
  stop();active=v;mangoActivePage=MangoTouchedPage(v,v.window);horizontal=axisX;direction=sign;
- if(m==4&&MangoChatSurface(v))m=0;
+ if(MangoOwnPanel(v)|| (m==4&&MangoChatSurface(v)))m=0;
  mode=(v.pagingEnabled&&m!=4)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(velocity)/150)));
@@ -390,8 +468,8 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  [mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];return YES;
 }
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
- UIView *page=MangoPageView(window);if(!page||MangoPanelVisible(page,0))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
- if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES)))candidate=nil;
+ UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
+ if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
  if(candidate)axisX=!usable(candidate,NO);
  if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
  if(!candidate&&MangoIsSettings()){CGFloat score=0;findSurface(window,NO,YES,0,&candidate,&score);}
@@ -401,7 +479,10 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 - (void)tick:(CADisplayLink *)s{
  UIScrollView *v=active;
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){mangoGestureStatus=@"滚动区域离开或不可用";stop();return;}
- if(MangoIsSettings()&&MangoPanelVisible(MangoPageView(v.window),0)){stop();return;}
+ if(MangoIsSettings()){
+  UIView *page=MangoPageView(v.window);
+  if(MangoQuickPanelView(page)||MangoPanelVisible(page,0)!=MangoOwnPanel(v)){stop();return;}
+ }
  // A display-link tick can arrive before UIKit clears tracking after gesture end.
  if(v.tracking||v.dragging||v.decelerating){
   if(s.timestamp-startedAt>5.0 && (v.tracking||v.dragging)){stop();return;}
@@ -471,7 +552,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
   // Settings' native table recognizer is authoritative; controls in rows may prevent raw touch tracking.
   if(g.state==UIGestureRecognizerStateBegan){
    if(active)stop();
-   if(!v.window||MangoOwnPanel(v)||MangoPanelVisible(MangoPageView(v.window),0)||!usable(v,NO))return;
+   if(!v.window||MangoQuickPanelView(MangoPageView(v.window))||!usable(v,NO))return;
    mangoSettingsPan=v;mangoSettingsPanGeneration=gestureGeneration;
   }else if(g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
    if(mangoSettingsPan==v)mangoSettingsPan=nil;
@@ -482,7 +563,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
    __weak UIScrollView *weak=v;
    dispatch_async(dispatch_get_main_queue(),^{
     UIScrollView *sv=weak;
-    if(generation!=gestureGeneration||generation==mangoStartedGeneration||!usable(sv,NO)||MangoPanelVisible(MangoPageView(sv.window),0))return;
+    if(generation!=gestureGeneration||generation==mangoStartedGeneration||!usable(sv,NO)||MangoQuickPanelView(MangoPageView(sv.window)))return;
     if([self startIn:sv axisX:NO direction:d.y<0?1:-1 velocity:vel.y]){
      mangoStartedGeneration=generation;lastTouchedScroll=sv;
      mangoGestureStatus=[NSString stringWithFormat:@"设置原生列表已启动：%@",NSStringFromClass(sv.class)];
@@ -754,7 +835,7 @@ static BOOL MangoDesktopVisible(void){
  if(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue]){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
  if(!w)return; // Preserve the current button through temporary key-window transitions.
  UIView *page=MangoPageView(w);
- if(MangoPanelVisible(page,0)||MangoQuickPanelView(page)){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
+ if(MangoQuickPanelView(page)){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
  [self ensureButton];
  if(self.button.superview!=w){[w addSubview:self.button];[self place:w];}
  else if(self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateChanged && self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateBegan)[self place:w];
@@ -795,14 +876,14 @@ static BOOL MangoDesktopVisible(void){
  }
  UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
  while(vc.presentedViewController)vc=vc.presentedViewController;
- if(!vc||[vc isKindOfClass:UIAlertController.class]||[vc isKindOfClass:MangoQuickPanel.class]||MangoPanelVisible(MangoPageView(window),0))return;
+ if(!vc||[vc isKindOfClass:UIAlertController.class]||[vc isKindOfClass:MangoQuickPanel.class]||MangoQuickPanelView(MangoPageView(window)))return;
  NSDictionary *c=config();NSString *videoInfo=mangoVideoStatus;
  stop();
  MangoQuickPanel *panel=[MangoQuickPanel new];panel.modalPresentationStyle=UIModalPresentationOverFullScreen;
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.0 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.1 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
@@ -845,7 +926,7 @@ static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *c
  %orig;
  if(MangoIsSettings()){
   UIView *view=self.viewIfLoaded;
-  if(view.window&&!MangoOwnPanel(view)){NSUInteger count=0;MangoInstallSettingsPans(view,0,&count);}
+  if(view.window){NSUInteger count=0;MangoInstallSettingsPans(view,0,&count);}
  }
 }
 %end
@@ -858,7 +939,7 @@ static void MangoBeginTouch(UITouch *t){
  CGPoint p=[t locationInView:w];UIView *hit=t.view?:[w hitTest:p withEvent:nil];
  if(MangoBlockedTouch(hit))return;
  UIView *page=MangoTouchedPage(hit,w);
- if(!page||MangoPanelVisible(page,0)||MangoQuickPanelView(page))return;
+ if(!page||MangoQuickPanelView(page))return;
  mangoTouchWindow=w;mangoTouchPage=page;mangoTouchView=hit;
  mangoTrackedTouch=t;mangoTouchOrigin=p;mangoTouchTime=t.timestamp;
  mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
@@ -910,17 +991,37 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
  if(outer)MangoAfterEvent(event,result);
 }
 %end
+// Optional, Douyin-only SDK hook. If the class is not loaded, leave all other code unchanged.
+@interface TTVideoEngine : NSObject
+- (void)play;
+@end
+%group MangoTT
+%hook TTVideoEngine
+- (void)play{ %orig; MangoRememberTT(self); }
+%end
+%end
+static void MangoInstallTT(void){
+ if(mangoTTHookInstalled||!MangoDouyin())return;
+ Class cls=NSClassFromString(@"TTVideoEngine");
+ if(!cls)return;
+ Method play=class_getInstanceMethod(cls,@selector(play));
+ if(!play||method_getNumberOfArguments(play)!=2)return;
+ char type[8]={0};method_getReturnType(play,type,sizeof(type));
+ if(type[0]!='v')return;
+ %init(MangoTT,TTVideoEngine=cls);
+ mangoTTHookInstalled=YES;
+}
 %ctor{
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
  if(!bid||(!MangoDesktopProcess()&&![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]))return;
  if(!MangoDesktopProcess()){
-  driver=[MangoScrollDriver new]; %init;
+  driver=[MangoScrollDriver new]; %init; MangoInstallTT();
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
  }
  dispatch_async(dispatch_get_main_queue(), ^{
   edge=[MangoEdge new];
-  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){[edge refresh];}];
+  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){MangoInstallTT();[edge refresh];}];
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
   for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){

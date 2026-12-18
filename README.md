@@ -58,3 +58,6 @@ General nested-page compatibility: resolve touched controller from responder anc
 
 ### 1.1beta8.0
 Targeted follow-up to on-device 1.1beta7.9 testing: Settings native table pan events can start scrolling independently of raw touch filtering; attach to visible Settings controllers on appearance and avoid treating retained background preference controllers as foreground. Video detection searches the actual window and observes public AVPlayer playback/item methods, records completion notifications by item, and supports an unambiguous active video AVPlayer without a visible AVPlayerLayer. No fixed-timer fallback in wait-for-end mode. Proprietary non-AVPlayer engines remain unsupported until validated. Existing UI and working apps retain their previous scrolling logic.
+
+### 1.1beta8.1
+Allows the tweak's own Settings table to scroll, retaining editable-control and quick-panel protections. Adds a Douyin-only optional TTVideoEngine adapter based on documented duration/currentPlaybackTime/playerView properties and play, with runtime method-signature checks, weak instance tracking, visible-player selection, endpoint/loop detection, and no fixed-timer fallback. Actual Douyin engine class and selector availability are unverified on device; long-press menu title for AV/TT diagnostics. Other apps retain the existing AVPlayer path.
