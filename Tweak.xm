@@ -65,6 +65,11 @@ static NSInteger pageFailures;
 static BOOL horizontal;
 static __weak UIScrollView *lastTouchedScroll;
 static NSUInteger gestureGeneration;
+static NSUInteger mangoStartedGeneration=NSUIntegerMax;
+static CGPoint mangoTouchOrigin;
+static CFTimeInterval mangoTouchTime;
+static __weak UITouch *mangoTrackedTouch;
+static __weak UIScrollView *mangoTouchSurface;
 static char installed;
 static __weak AVPlayer *observedPlayer;
 static __weak AVPlayerItem *observedItem;
@@ -107,7 +112,7 @@ static NSDictionary *config(void){
  BOOL video=[@[@"com.ss.iphone.ugc.Aweme",@"com.xingin.discover",@"com.zhiliaoapp.musically",@"com.jiangjia.gif",@"com.kuaishou.nebula",@"com.smile.gifmaker",@"com.tencent.weishi"] containsObject:bid?:@""];
  BOOL hasSelection=[stored isKindOfClass:NSDictionary.class];
  BOOL knownConfig=snapshot!=nil||[legacyApps isKindOfClass:NSDictionary.class]||[legacyEnabled isKindOfClass:NSNumber.class];
- NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@1} mutableCopy];
+ NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@1.8} mutableCopy];
  if(hasSelection){
   if(!stored[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
@@ -115,6 +120,7 @@ static NSDictionary *config(void){
  BOOL globalOff=[enabled isKindOfClass:NSNumber.class]&&![enabled boolValue];
  if(!hasSelection&&mangoSessionOptIn&&!globalOff)d[@"enabled"]=@YES;
  if(globalOff)d[@"enabled"]=@NO;
+ if([d[@"sensitivity"] doubleValue]==1.0)d[@"sensitivity"]=@1.8;
  d[@"selectionMissing"]=@(!hasSelection&&!globalOff);
  d[@"configStatus"]=globalOff?@"总开关关闭":hasSelection?([d[@"enabled"] boolValue]?@"已读取应用启用配置":@"已读取应用关闭配置"):knownConfig?@"未读到当前应用的勾选记录":@"未读到共享配置";
  // Discard persisted local overrides left by experimental versions. Use only current-session adjustments.
@@ -164,9 +170,37 @@ static void findSurface(UIView *view, BOOL axisX, BOOL allowPaging, NSUInteger d
  }
  for(UIView *child in view.subviews)findSurface(child,axisX,allowPaging,depth+1,best,score);
 }
+static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
+ if(![v isKindOfClass:UICollectionView.class])return NO;
+ UICollectionView *cv=(UICollectionView *)v;
+ @try{
+  CGFloat viewport=axisX?cv.bounds.size.width:cv.bounds.size.height;
+  if(viewport<60)return NO;
+  CGPoint center=CGPointMake(CGRectGetMidX(cv.bounds),CGRectGetMidY(cv.bounds));
+  NSIndexPath *current=nil;CGFloat best=CGFLOAT_MAX;
+  for(NSIndexPath *ip in cv.indexPathsForVisibleItems){
+   UICollectionViewLayoutAttributes *attr=[cv layoutAttributesForItemAtIndexPath:ip];if(!attr)continue;
+   CGFloat length=axisX?attr.size.width:attr.size.height;
+   if(length<viewport*0.70)continue;
+   CGFloat distance=fabs((axisX?attr.center.x:attr.center.y)-(axisX?center.x:center.y));
+   if(distance<best){best=distance;current=ip;}
+  }
+  if(!current)return NO;
+  NSInteger section=current.section,item=current.item+(sign>0?1:-1);
+  NSInteger sections=cv.numberOfSections;
+  if(sign>0){while(section<sections&&item>=[cv numberOfItemsInSection:section]){section++;item=0;}}
+  else{while(section>=0&&item<0){section--;if(section>=0)item=[cv numberOfItemsInSection:section]-1;}}
+  if(section<0||section>=sections||item<0||item>=[cv numberOfItemsInSection:section])return NO;
+  NSIndexPath *next=[NSIndexPath indexPathForItem:item inSection:section];
+  UICollectionViewScrollPosition pos=axisX?UICollectionViewScrollPositionCenteredHorizontally:UICollectionViewScrollPositionCenteredVertically;
+  [cv scrollToItemAtIndexPath:next atScrollPosition:pos animated:YES];return YES;
+ }@catch(NSException *e){NSLog(@"MangoScroll collection page: %@",e.name);return NO;}
+}
+
 @interface MangoScrollDriver:NSObject
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity;
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign;
+- (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation;
 @end
 @implementation MangoScrollDriver
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
@@ -207,6 +241,7 @@ static void findSurface(UIView *view, BOOL axisX, BOOL allowPaging, NSUInteger d
    if(fabs(current-lastPageTarget)>MAX(12.0,(horizontal?v.bounds.size.width:v.bounds.size.height)*0.35))pageFailures++;else pageFailures=0;
    if(pageFailures>=2){stop();return;}
   }
+  if(MangoAdvanceCollection(v,horizontal,direction)){lastPageTarget=NAN;nextPage=s.timestamp+interval;resetVideo();return;}
   CGFloat step=horizontal?v.bounds.size.width-i.left-i.right:v.bounds.size.height-i.top-i.bottom;
   if(step<1){stop();return;}
   CGFloat target=MAX(lo,MIN(hi,current+direction*step));
@@ -224,21 +259,28 @@ static void findSurface(UIView *view, BOOL axisX, BOOL allowPaging, NSUInteger d
  if(fabs(actual-current)<0.001){if(!stalledSince)stalledSince=s.timestamp;if(s.timestamp-stalledSince>0.8)stop();}
  else stalledSince=0;
 }
-- (void)pan:(UIPanGestureRecognizer *)g{
- UIScrollView *v=(UIScrollView *)g.view;
- if(g.state!=UIGestureRecognizerStateEnded||!v.window||!v.scrollEnabled||MangoOwnPanel(v))return;
+- (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
+ if(generation!=gestureGeneration||generation==mangoStartedGeneration||!v.window||MangoOwnPanel(v))return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return;
- CGPoint d=[g translationInView:v],vel=[g velocityInView:v];
- CGFloat sensitivity=MAX(0.5,MIN(2,[c[@"sensitivity"] doubleValue]));
- BOOL axisX=fabs(d.x)>fabs(d.y)*1.35;
+ CGFloat sensitivity=MAX(0.5,MIN(3,[c[@"sensitivity"] doubleValue]));
+ BOOL axisX=fabs(d.x)>fabs(d.y)*1.15;
  CGFloat distance=axisX?d.x:d.y,other=axisX?d.y:d.x,velocity=axisX?vel.x:vel.y;
- if(fabs(distance)<12/sensitivity||fabs(distance)>180*sensitivity||fabs(distance)<1.35*fabs(other)||fabs(velocity)>800*sensitivity)return;
- if(!usable(v,axisX))return;
- lastTouchedScroll=v;
- NSUInteger generation=gestureGeneration;
- __weak UIScrollView *weakView=v;
- dispatch_async(dispatch_get_main_queue(),^{if(generation==gestureGeneration)[self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity];});
+ // At default 1.8: minimum ~4.4 pt, maximum ~468 pt, speed limit ~2340 pt/s.
+ if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)return;
+ UIScrollView *candidate=usable(v,axisX)?v:scrollAncestor(v.superview,axisX,YES);
+ if(!candidate)return;
+ lastTouchedScroll=candidate;
+ __weak UIScrollView *weakView=candidate;
+ dispatch_async(dispatch_get_main_queue(),^{
+  if(generation!=gestureGeneration||generation==mangoStartedGeneration)return;
+  if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity])mangoStartedGeneration=generation;
+ });
+}
+- (void)pan:(UIPanGestureRecognizer *)g{
+ if(g.state!=UIGestureRecognizerStateEnded||![g.view isKindOfClass:UIScrollView.class])return;
+ UIScrollView *v=(UIScrollView *)g.view;
+ [self requestStart:v translation:[g translationInView:v] velocity:[g velocityInView:v] generation:gestureGeneration];
 }
 - (void)videoEnd:(NSNotification *)n{if(active && mode==4 && n.object==observedItem)videoEnded=YES;}
 - (void)inactive:(NSNotification *)n{stop();}
@@ -308,7 +350,7 @@ static MangoScrollDriver *driver;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(window,0))return;
  stop();NSDictionary *c=config();
- NSString *msg=[NSString stringWithFormat:@"Beta7.1 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
+ NSString *msg=[NSString stringWithFormat:@"Beta7.2 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滚动" message:msg preferredStyle:UIAlertControllerStyleAlert];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  if([c[@"selectionMissing"] boolValue]&&![c[@"enabled"] boolValue]){
@@ -354,15 +396,29 @@ static MangoEdge *edge;
 %end
 %hook UIApplication
 - (void)sendEvent:(UIEvent *)event{
+ // Passive observation only; always let UIKit deliver the original event.
  if(event.type==UIEventTypeTouches){
- for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){
-  gestureGeneration++;if(active)stop();
-  UIScrollView *candidate=scrollAncestor(t.view,NO,YES)?:scrollAncestor(t.view,YES,YES);
-  if(candidate)lastTouchedScroll=candidate;
-  break;
+  for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){
+   gestureGeneration++;if(active)stop();mangoTrackedTouch=nil;mangoTouchSurface=nil;
+   if([t.view isKindOfClass:UIControl.class]||MangoOwnPanel(t.view))break;
+   UIScrollView *candidate=scrollAncestor(t.view,NO,YES)?:scrollAncestor(t.view,YES,YES);
+   if(candidate){lastTouchedScroll=candidate;mangoTouchSurface=candidate;mangoTrackedTouch=t;mangoTouchOrigin=[t locationInView:t.window];mangoTouchTime=t.timestamp;}
+   break;
+  }
  }
-}
  %orig;
+ if(event.type!=UIEventTypeTouches)return;
+ UITouch *t=mangoTrackedTouch;UIScrollView *v=mangoTouchSurface;
+ if(!t||!v)return;
+ if(t.phase==UITouchPhaseCancelled){mangoTrackedTouch=nil;mangoTouchSurface=nil;return;}
+ if(t.phase==UITouchPhaseEnded){
+  CGPoint end=[t locationInView:t.window];CGPoint d=CGPointMake(end.x-mangoTouchOrigin.x,end.y-mangoTouchOrigin.y);
+  CFTimeInterval dt=MAX(0.03,t.timestamp-mangoTouchTime);
+  CGPoint vel=CGPointMake(d.x/dt,d.y/dt);
+  mangoTrackedTouch=nil;mangoTouchSurface=nil;
+  // Fallback for feeds whose own recognizer does not send the UIScrollView callback.
+  if(event.allTouches.count==1&&dt<1.8)[driver requestStart:v translation:d velocity:vel generation:gestureGeneration];
+ }
 }
 %end
 %ctor{
