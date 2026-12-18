@@ -1,4 +1,4 @@
-name: 芒果自动滚动 Beta5 编译
+name: 芒果自动滚动 Beta6 编译
 
 on:
   push:
@@ -68,7 +68,7 @@ jobs:
           test "$(dpkg-deb -f "$deb" Package)" = com.mango.scroll
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
-          [[ "$version" == 0.1.0~beta5* ]]
+          [[ "$version" == 0.1.0~beta6* ]]
           dpkg-deb -c "$deb"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
@@ -76,6 +76,6 @@ jobs:
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoScroll-Beta5-${{ matrix.scheme }}
+          name: MangoScroll-Beta6-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
