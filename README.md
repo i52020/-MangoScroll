@@ -16,3 +16,6 @@ Settings compatibility hotfix: use PSViewController and link Preferences.framewo
 
 ## Beta4.2
 Rebuilt settings UI with searchable app list, app icons and inline detail view. Removed nested private Settings controller navigation to avoid the suspected iOS 17 app-selection crash. Actual crash cause requires a device log; no device test yet. Scrolling engine unchanged.
+
+## Beta4.3
+Reuses the Mango-SilentShortcuts17 brand gradient card, original Mango logo, purple accent, light/dark palette and about section. Retains searchable application list and inline per-app settings from Beta4.2. No changes to the scrolling engine or preference domain. No device verification yet.
