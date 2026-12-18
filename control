@@ -1,0 +1,9 @@
+Package: com.mango.scroll
+Name: 芒果自动滚动
+Version: 0.1.0beta4
+Architecture: iphoneos-arm64
+Description: Mango 自动滚动与智能视频翻页
+Maintainer: Mango
+Author: Mango
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader, firmware (>= 16.0), firmware (<< 27.0.3)
