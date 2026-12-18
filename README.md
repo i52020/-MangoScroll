@@ -52,3 +52,6 @@ Resolve native scrolling surfaces on the currently visible navigation page; capt
 
 ### 1.1beta7.8
 Replaces the long in-app alert with a compact adaptive pastel glass card: continuous, timed, or wait-for-video-end, start and close. Long press the title to copy diagnostics. In wait-for-video-end mode, inspect visible AVPlayerLayer players and their current item duration/progress or completion notification; ambiguous or unsupported players remain waiting, never fall back to a fixed timer. Legacy default timed mode for recognized video apps migrates to wait-for-end; explicit new timed selections remain available. Custom third-party players may not expose readable duration or completion; device validation required. Retains 1.1beta7.7 page and desktop changes.
+
+### 1.1beta7.9
+General nested-page compatibility: resolve touched controller from responder ancestry, remove strict root-navigation-leaf membership, observe application and window touch dispatch with a shared nesting guard, recover touch target after UIKit dispatch, and use continuous scrolling on explicitly identified chat/message controllers in video apps. Actual third-party custom controllers and playback still require device validation.

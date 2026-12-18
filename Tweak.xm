@@ -74,6 +74,8 @@ static __weak UIView *mangoTouchView;
 static __weak UIWindow *mangoTouchWindow;
 static __weak UIView *mangoTouchPage;
 static BOOL mangoGestureAllowed;
+static NSUInteger mangoDispatchDepth;
+static __weak UIView *mangoActivePage;
 static NSString *mangoGestureStatus=@"尚未检测滑动";
 static char installed;
 static __weak AVPlayer *observedPlayer;
@@ -193,16 +195,25 @@ static UIView *MangoPageView(UIWindow *w){
  UIView *page=vc.viewIfLoaded;
  return page.window==w?page:w;
 }
+// A nested/custom navigation controller may not be UIKit's reported visible leaf.
+static UIView *MangoTouchedPage(UIView *v,UIWindow *w){
+ if(v.window==w){
+  for(UIResponder *r=v;r;r=r.nextResponder){
+   if([r isKindOfClass:UIViewController.class]){
+    UIView *page=((UIViewController *)r).viewIfLoaded;
+    if(page.window==w&&(v==page||[v isDescendantOfView:page]))return page;
+   }
+  }
+ }
+ return MangoPageView(w);
+}
 static BOOL MangoVisibleOnPage(UIView *v){
  if(!v.window)return NO;
- UIView *page=MangoPageView(v.window);
- if(!page||!(v==page||[v isDescendantOfView:page]))return NO;
  CGRect visible=[v convertRect:v.bounds toView:v.window];
  for(UIView *p=v;p;p=p.superview){
   if(p.hidden||p.alpha<.01)return NO;
   if(p.clipsToBounds)visible=CGRectIntersection(visible,[p convertRect:p.bounds toView:v.window]);
   if(CGRectIsEmpty(visible)||CGRectIsNull(visible))return NO;
-  if(p==page)break;
  }
  return CGRectIntersectsRect(visible,v.window.bounds);
 }
@@ -267,15 +278,31 @@ static void MangoFindAtPoint(UIView *view,UIWindow *w,CGPoint p,BOOL axisX,NSUIn
  for(UIView *child in view.subviews.reverseObjectEnumerator)MangoFindAtPoint(child,w,p,axisX,depth+1,count,best,score);
 }
 static UIScrollView *MangoResolveTouch(UIView *touched,UIWindow *w,UIView *page,CGPoint p,BOOL axisX){
- if(!w||!page||MangoPageView(w)!=page||MangoPanelVisible(page,0))return nil;
+ if(!w||!page||page.window!=w||!MangoVisibleOnPage(page)||MangoPanelVisible(page,0)||MangoQuickPanelView(page))return nil;
  UIScrollView *candidate=scrollAncestor(touched,axisX,YES);
  if(candidate&&candidate.window==w)return candidate;
  UIView *hit=[w hitTest:p withEvent:nil];
+ if(MangoBlockedTouch(hit))return nil;
  candidate=scrollAncestor(hit,axisX,YES);
  if(candidate&&candidate.window==w)return candidate;
  CGFloat score=0;NSUInteger count=0;candidate=nil;
  MangoFindAtPoint(page,w,p,axisX,0,&count,&candidate,&score);
+ if(!candidate){
+  UIView *scope=MangoPageView(w);
+  if(scope!=page&&!MangoPanelVisible(scope,0)&&!MangoQuickPanelView(scope)){
+   count=0;MangoFindAtPoint(scope,w,p,axisX,0,&count,&candidate,&score);
+  }
+ }
  return candidate;
+}
+// A video app also contains ordinary lists and conversations. Don't wait for a player in a clearly textual conversation.
+static BOOL MangoChatSurface(UIScrollView *v){
+ for(UIResponder *r=v;r;r=r.nextResponder){
+  NSString *name=[NSStringFromClass(r.class) lowercaseString];
+  if([name containsString:@"conversation"]||[name containsString:@"chatmessage"]||[name containsString:@"chatview"]||[name containsString:@"chatcontroller"]||[name containsString:@"messageview"]||[name containsString:@"messagecontroller"]||[name containsString:@"dialogue"])return YES;
+  if([r isKindOfClass:UIWindow.class])break;
+ }
+ return NO;
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -313,7 +340,9 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4||!usable(v,axisX))return NO;
- stop();active=v;horizontal=axisX;direction=sign;mode=(v.pagingEnabled&&m!=4)?1:m;
+ stop();active=v;mangoActivePage=MangoTouchedPage(v,v.window);horizontal=axisX;direction=sign;
+ if(m==4&&MangoChatSurface(v))m=0;
+ mode=(v.pagingEnabled&&m!=4)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(velocity)/150)));
  interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));
@@ -331,7 +360,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 }
 - (void)tick:(CADisplayLink *)s{
  UIScrollView *v=active;
- if(!v||!usable(v,horizontal)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){stop();return;}
+ if(!v||!usable(v,horizontal)||!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){stop();return;}
  // A display-link tick can arrive before UIKit clears tracking after gesture end.
  if(v.tracking||v.dragging||v.decelerating){
   if(s.timestamp-startedAt>5.0 && (v.tracking||v.dragging)){stop();return;}
@@ -370,7 +399,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 - (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
  if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed)return;
  UIWindow *window=mangoTouchWindow;UIView *page=mangoTouchPage;
- if(!window||!page||MangoPageView(window)!=page)return;
+ if(!window||!page||page.window!=window||!MangoVisibleOnPage(page)||MangoQuickPanelView(page))return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return;
  CGFloat sensitivity=MAX(0.5,MIN(5,[c[@"sensitivity"] doubleValue]));
@@ -389,7 +418,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  lastTouchedScroll=candidate;
  __weak UIScrollView *weakView=candidate;
  dispatch_async(dispatch_get_main_queue(),^{
-  if(generation!=gestureGeneration||generation==mangoStartedGeneration)return;
+  if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed)return;
   if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity]){mangoStartedGeneration=generation;mangoGestureStatus=[NSString stringWithFormat:@"已启动：%@",NSStringFromClass(weakView.class)];}
   else mangoGestureStatus=@"容器已识别，但启动未成功";
  });
@@ -701,7 +730,7 @@ static BOOL MangoDesktopVisible(void){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta7.8 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta7.9 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
@@ -722,38 +751,65 @@ static MangoEdge *edge;
  objc_setAssociatedObject(self,&installed,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
 }
 %end
-%hook UIApplication
-- (void)sendEvent:(UIEvent *)event{
- // Record raw touch coordinates before UIKit consumes or recycles the touch.
- BOOL ended=NO;CGPoint delta=CGPointZero,velocity=CGPointZero;NSUInteger generation=gestureGeneration;
- if(event.type==UIEventTypeTouches){
-  NSSet<UITouch *> *touches=event.allTouches;
-  if(touches.count>1){mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;if(active)stop();}
-  else for(UITouch *t in touches){
-   if(t.phase==UITouchPhaseBegan){
-    gestureGeneration++;if(active)stop();lastTouchedScroll=nil;mangoTrackedTouch=nil;mangoGestureAllowed=NO;
-    mangoTouchView=nil;mangoTouchPage=nil;mangoTouchWindow=nil;
-    if(!t.window||MangoBlockedTouch(t.view))break;
-    UIView *page=MangoPageView(t.window);
-    if(!page||MangoPanelVisible(page,0))break;
-    mangoTouchWindow=t.window;mangoTouchPage=page;mangoTouchView=t.view;
-    mangoTrackedTouch=t;mangoTouchOrigin=[t locationInView:t.window];mangoTouchTime=t.timestamp;
-    mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
-   }else if(t==mangoTrackedTouch){
-    if(t.phase==UITouchPhaseCancelled){mangoGestureAllowed=NO;mangoTrackedTouch=nil;}
-    else if(t.phase==UITouchPhaseEnded){
-     CGPoint p=[t locationInView:mangoTouchWindow];
-     delta=CGPointMake(p.x-mangoTouchOrigin.x,p.y-mangoTouchOrigin.y);
-     CFTimeInterval elapsed=t.timestamp-mangoTouchTime;
-     CGFloat dt=MAX(.03,elapsed);velocity=CGPointMake(delta.x/dt,delta.y/dt);
-     ended=mangoGestureAllowed&&elapsed>=0&&elapsed<5.0;generation=gestureGeneration;
-     mangoTrackedTouch=nil;
-    }
+// Both dispatch entry points share one observation pass per synchronous event.
+static void MangoBeginTouch(UITouch *t){
+ gestureGeneration++;if(active)stop();lastTouchedScroll=nil;mangoTrackedTouch=nil;mangoGestureAllowed=NO;
+ mangoTouchView=nil;mangoTouchPage=nil;mangoTouchWindow=nil;
+ UIWindow *w=t.window;
+ if(!w)return;
+ CGPoint p=[t locationInView:w];UIView *hit=t.view?:[w hitTest:p withEvent:nil];
+ if(MangoBlockedTouch(hit))return;
+ UIView *page=MangoTouchedPage(hit,w);
+ if(!page||MangoPanelVisible(page,0)||MangoQuickPanelView(page))return;
+ mangoTouchWindow=w;mangoTouchPage=page;mangoTouchView=hit;
+ mangoTrackedTouch=t;mangoTouchOrigin=p;mangoTouchTime=t.timestamp;
+ mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
+}
+typedef struct { BOOL ended; CGPoint delta; CGPoint velocity; NSUInteger generation; } MangoTouchResult;
+static MangoTouchResult MangoObserve(UIEvent *event){
+ MangoTouchResult result={0};
+ if(event.type!=UIEventTypeTouches)return result;
+ NSSet<UITouch *> *touches=event.allTouches;
+ NSUInteger live=0;
+ for(UITouch *t in touches)if(t.phase!=UITouchPhaseEnded&&t.phase!=UITouchPhaseCancelled)live++;
+ if(live>1||touches.count>1){mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;if(active)stop();return result;}
+ for(UITouch *t in touches){
+  if(t.phase==UITouchPhaseBegan)MangoBeginTouch(t);
+  else if(t==mangoTrackedTouch){
+   if(t.phase==UITouchPhaseCancelled){mangoGestureAllowed=NO;mangoTrackedTouch=nil;}
+   else if(t.phase==UITouchPhaseEnded){
+    CGPoint p=[t locationInView:mangoTouchWindow];
+    result.delta=CGPointMake(p.x-mangoTouchOrigin.x,p.y-mangoTouchOrigin.y);
+    CFTimeInterval elapsed=t.timestamp-mangoTouchTime;CGFloat dt=MAX(.03,elapsed);
+    result.velocity=CGPointMake(result.delta.x/dt,result.delta.y/dt);
+    result.ended=mangoGestureAllowed&&elapsed>=0&&elapsed<5.0;result.generation=gestureGeneration;mangoTrackedTouch=nil;
    }
   }
  }
- %orig;
- if(ended)[driver requestStart:nil translation:delta velocity:velocity generation:generation];
+ return result;
+}
+static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
+ // The initial hit view/window can be populated only after UIKit dispatches the began event.
+ if(event.type==UIEventTypeTouches&&event.allTouches.count==1&&!mangoGestureAllowed){
+  UITouch *t=event.allTouches.anyObject;
+  if(t.phase==UITouchPhaseBegan&&t.window&&!MangoBlockedTouch(t.view?:[t.window hitTest:[t locationInView:t.window] withEvent:nil]))MangoBeginTouch(t);
+ }
+ if(result.ended)[driver requestStart:nil translation:result.delta velocity:result.velocity generation:result.generation];
+}
+%hook UIApplication
+- (void)sendEvent:(UIEvent *)event{
+ BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};
+ if(outer)result=MangoObserve(event);
+ @try{%orig;}@finally{mangoDispatchDepth--;}
+ if(outer)MangoAfterEvent(event,result);
+}
+%end
+%hook UIWindow
+- (void)sendEvent:(UIEvent *)event{
+ BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};
+ if(outer)result=MangoObserve(event);
+ @try{%orig;}@finally{mangoDispatchDepth--;}
+ if(outer)MangoAfterEvent(event,result);
 }
 %end
 %ctor{
