@@ -61,3 +61,6 @@ Targeted follow-up to on-device 1.1beta7.9 testing: Settings native table pan ev
 
 ### 1.1beta8.1
 Allows the tweak's own Settings table to scroll, retaining editable-control and quick-panel protections. Adds a Douyin-only optional TTVideoEngine adapter based on documented duration/currentPlaybackTime/playerView properties and play, with runtime method-signature checks, weak instance tracking, visible-player selection, endpoint/loop detection, and no fixed-timer fallback. Actual Douyin engine class and selector availability are unverified on device; long-press menu title for AV/TT diagnostics. Other apps retain the existing AVPlayer path.
+
+### 1.1beta8.2
+User-provided pastel scroll icon for Preferences entry and settings header. Preserves Mango emoji glass floating button; automatically collapses after four seconds in apps and on home screen, tap to expand then tap to open. Keyboard notification and layout guide avoidance, including drag and no-space hiding. Cross-process overlay ownership via Darwin notify state and optional shared-file exclusive lock; foreground/touch handoff, one instance per process, fail closed if ownership unavailable. Actual cross-process notification permissions, custom split-screen behavior and floating keyboard geometry must be verified on device.

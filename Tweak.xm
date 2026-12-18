@@ -6,6 +6,11 @@
 #import <math.h>
 #import <AVFoundation/AVFoundation.h>
 #import <dlfcn.h>
+#import <notify.h>
+#import <unistd.h>
+#import <fcntl.h>
+#import <sys/file.h>
+#import <stdint.h>
 static NSString *MangoMirrorPath(void){
  Dl_info info={0};
  if(dladdr((const void *)&MangoMirrorPath,&info)&&info.dli_fname){
@@ -777,28 +782,189 @@ static BOOL MangoDesktopVisible(void){
 - (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
 @end
 
+// One shared overlay owner across injected processes; local windows alone cannot
+// prevent duplicates when a third-party split-screen tweak keeps two apps alive.
+static const char *MangoOwnerName="com.mango.scroll.overlay.owner.v2";
+static int mangoOwnerToken=-1,mangoOverlayFD=-1;
+static CFTimeInterval mangoOwnerClaimTime;
+static BOOL mangoOwnerVerified=NO;
+static uint64_t MangoReadOwner(void){
+ uint64_t owner=0;
+ if(mangoOwnerToken<0||notify_get_state(mangoOwnerToken,&owner)!=NOTIFY_STATUS_OK)return UINT64_MAX;
+ return owner;
+}
+static BOOL MangoClaimOwner(void){
+ uint64_t me=(uint64_t)getpid();
+ if(MangoReadOwner()==me)return YES;
+ if(mangoOwnerToken<0||notify_set_state(mangoOwnerToken,me)!=NOTIFY_STATUS_OK)return NO;
+ mangoOwnerClaimTime=CACurrentMediaTime();
+ notify_post(MangoOwnerName);
+ mangoOwnerVerified=MangoReadOwner()==me;
+ return mangoOwnerVerified;
+}
+static void MangoUnlockOverlay(void){
+ if(mangoOverlayFD>=0){flock(mangoOverlayFD,LOCK_UN);close(mangoOverlayFD);mangoOverlayFD=-1;}
+}
+static BOOL MangoLockOverlay(void){
+ if(mangoOverlayFD>=0)return YES;
+ // A second independent mutual-exclusion guard where the jailbreak permits shared files.
+ NSString *mirror=MangoMirrorPath();
+ NSString *path=@"/var/mobile/Library/Preferences/com.mango.scroll.overlay.lock";
+ int fd=open(path.fileSystemRepresentation,O_RDWR|O_CREAT|O_NOFOLLOW,0600);
+ if(fd<0&&mirror){
+  path=[[mirror stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"com.mango.scroll.overlay.lock"];
+  fd=open(path.fileSystemRepresentation,O_RDWR|O_CREAT|O_NOFOLLOW,0600);
+ }
+ // If filesystem sandboxing prevents the lock, rely on verified notify ownership.
+ if(fd<0)return MangoReadOwner()==(uint64_t)getpid();
+ if(flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return NO;}
+ mangoOverlayFD=fd;return YES;
+}
+static void MangoRelinquishOwner(void){
+ MangoUnlockOverlay();
+ if(MangoReadOwner()==(uint64_t)getpid()){
+  notify_set_state(mangoOwnerToken,0);notify_post(MangoOwnerName);
+ }
+ mangoOwnerVerified=NO;
+}
+static BOOL MangoRectValid(CGRect r){
+ return !CGRectIsNull(r)&&!CGRectIsInfinite(r)&&!CGRectIsEmpty(r)&&isfinite(r.origin.x)&&isfinite(r.origin.y)&&isfinite(r.size.width)&&isfinite(r.size.height);
+}
 @interface MangoEdge : NSObject
 @property(nonatomic,strong) UIButton *button;
 @property(nonatomic,strong) MangoOverlayWindow *desktopWindow;
 @property(nonatomic) BOOL desktopExpanded;
 @property(nonatomic) NSUInteger collapseToken;
+@property(nonatomic) BOOL eligible;
+@property(nonatomic) BOOL applicationSuspended;
+@property(nonatomic) BOOL keyboardReported;
+@property(nonatomic) BOOL keyboardFrameKnown;
+@property(nonatomic) CGRect keyboardScreenFrame;
+@property(nonatomic) BOOL keyboardTransition;
+- (void)refresh;
+- (void)interaction;
+- (void)keyboardChanged:(NSNotification *)note;
+- (void)hideOverlay;
+- (void)scheduleCollapse;
 @end
 @implementation MangoEdge
 - (NSString *)positionKey { return @"com.mango.scroll.edge.position"; }
+- (CGRect)safeBounds:(UIWindow *)w{
+ return UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
+}
+- (NSArray<NSValue *> *)keyboardObstacles:(UIWindow *)w{
+ NSMutableArray<NSValue *> *rects=[NSMutableArray array];
+ CGRect bounds=w.bounds;
+ if(self.keyboardReported&&self.keyboardFrameKnown){
+  CGRect r=[w convertRect:self.keyboardScreenFrame fromCoordinateSpace:w.screen.coordinateSpace];
+  r=CGRectIntersection(r,bounds);
+  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-8,-8)]];
+ }
+ // Layout guide covers docked and floating keyboards, including keyboard frame
+ // changes not delivered to this particular window. Ignore the resting safe-area strip.
+ UIKeyboardLayoutGuide *guide=w.keyboardLayoutGuide;
+ guide.followsUndockedKeyboard=YES;
+ CGRect g=CGRectIntersection(guide.layoutFrame,bounds);
+ if(MangoRectValid(g)&&g.size.height>MAX(12,w.safeAreaInsets.bottom+8)){
+  [rects addObject:[NSValue valueWithCGRect:CGRectInset(g,-8,-8)]];
+ }
+ // Check keyboard windows owned by this scene as an additional source.
+ for(UIWindow *kw in w.windowScene.windows){
+  if(kw==w||kw.hidden||kw.alpha<.01)continue;
+  NSString *name=NSStringFromClass(kw.class);
+  if(![name containsString:@"RemoteKeyboard"]&&![name containsString:@"KeyboardWindow"])continue;
+  CGRect r=CGRectIntersection([kw convertRect:kw.bounds toWindow:w],bounds);
+  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-8,-8)]];
+ }
+ return rects;
+}
+- (CGRect)avoidKeyboard:(CGRect)preferred inWindow:(UIWindow *)w allowOtherSide:(BOOL)other{
+ CGRect safe=[self safeBounds:w];
+ if(!MangoRectValid(safe)||safe.size.width<preferred.size.width||safe.size.height<preferred.size.height)return CGRectNull;
+ NSArray<NSValue *> *obstacles=[self keyboardObstacles:w];
+ // During a reported keyboard transition, do not guess an unknown keyboard position.
+ if(self.keyboardReported&&!self.keyboardFrameKnown&&obstacles.count==0)return CGRectNull;
+ CGFloat minX=CGRectGetMinX(safe),maxX=CGRectGetMaxX(safe)-preferred.size.width;
+ CGFloat minY=CGRectGetMinY(safe),maxY=CGRectGetMaxY(safe)-preferred.size.height;
+ preferred.origin.x=MAX(minX,MIN(maxX,preferred.origin.x));
+ preferred.origin.y=MAX(minY,MIN(maxY,preferred.origin.y));
+ NSMutableArray<NSNumber *> *ys=[NSMutableArray arrayWithArray:@[@(preferred.origin.y),@(minY),@(maxY)]];
+ for(NSValue *value in obstacles){
+  CGRect r=value.CGRectValue;
+  [ys addObject:@(CGRectGetMinY(r)-preferred.size.height)];
+  [ys addObject:@(CGRectGetMaxY(r))];
+ }
+ NSArray<NSNumber *> *xs=other?@[@(preferred.origin.x),@(minX),@(maxX)]:@[@(preferred.origin.x)];
+ CGRect best=CGRectNull;CGFloat cost=CGFLOAT_MAX;
+ for(NSNumber *x in xs)for(NSNumber *y in ys){
+  CGRect r=CGRectMake(x.doubleValue,MAX(minY,MIN(maxY,y.doubleValue)),preferred.size.width,preferred.size.height);
+  BOOL blocked=NO;
+  for(NSValue *value in obstacles)if(CGRectIntersectsRect(r,value.CGRectValue)){blocked=YES;break;}
+  if(blocked)continue;
+  CGFloat score=fabs(r.origin.y-preferred.origin.y)+2*fabs(r.origin.x-preferred.origin.x);
+  if(score<cost){best=r;cost=score;}
+ }
+ return best;
+}
 - (void)place:(UIWindow *)w {
- CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
- BOOL compact=MangoDesktopProcess()&&!self.desktopExpanded;
- CGFloat width=compact?30:48,height=compact?54:48;
+ if(!w||!self.button)return;
+ CGRect r=[self safeBounds:w];
+ BOOL compact=!self.desktopExpanded;
+ CGFloat width=compact?22:48,height=compact?48:48;
  CGFloat h=MAX(0,r.size.height-height);
  NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
  CGFloat f=p?MAX(0,MIN(1,[p[@"y"] doubleValue])):0.5;
  BOOL left=[p[@"left"] boolValue];
- self.button.frame=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-width),CGRectGetMinY(r)+h*f,width,height);
- if(MangoDesktopProcess()){
-  [self.button setTitle:compact?(left?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
-  self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:23 weight:UIFontWeightMedium];
-  self.button.accessibilityLabel=compact?@"展开芒果自动滑动":@"芒果自动滑动";
+ CGRect desired=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-width),CGRectGetMinY(r)+h*f,width,height);
+ CGRect frame=[self avoidKeyboard:desired inWindow:w allowOtherSide:YES];
+ if(CGRectIsNull(frame)){self.button.hidden=YES;return;}
+ self.button.hidden=NO;self.button.frame=frame;
+ BOOL actualLeft=CGRectGetMidX(frame)<CGRectGetMidX(r);
+ [self.button setTitle:compact?(actualLeft?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
+ self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:23 weight:UIFontWeightMedium];
+ self.button.accessibilityLabel=compact?@"展开芒果自动滑动":@"芒果自动滑动";
+}
+- (void)scheduleCollapse{
+ NSUInteger token=++self.collapseToken;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+  if(token!=self.collapseToken||!self.eligible)return;
+  self.desktopExpanded=NO;
+  UIWindow *w=self.button.window;
+  if(w)[UIView animateWithDuration:.20 animations:^{[self place:w];}];
+ });
+}
+- (void)hideOverlay{
+ self.button.hidden=YES;
+ [self.button removeFromSuperview];
+ self.desktopWindow.hidden=YES;
+ MangoUnlockOverlay();
+}
+- (void)interaction{
+ if(!self.eligible||self.applicationSuspended)return;
+ if(MangoReadOwner()!=(uint64_t)getpid()){
+  if(MangoClaimOwner()){self.desktopExpanded=YES;[self scheduleCollapse];}
+  [self refresh];
  }
+}
+- (void)keyboardChanged:(NSNotification *)note{
+ NSString *name=note.name;
+ if([name isEqualToString:UIKeyboardDidHideNotification]){
+  self.keyboardReported=NO;self.keyboardFrameKnown=NO;self.keyboardTransition=NO;
+ }else if([name isEqualToString:UIKeyboardWillHideNotification]){
+  // Keep the old obstruction until the keyboard actually disappears.
+  self.keyboardTransition=YES;
+ }else{
+  self.keyboardReported=YES;
+  self.keyboardTransition=[name isEqualToString:UIKeyboardWillChangeFrameNotification]||[name isEqualToString:UIKeyboardWillShowNotification];
+  NSValue *value=note.userInfo[UIKeyboardFrameEndUserInfoKey];
+  CGRect frame=value?value.CGRectValue:CGRectNull;
+  // During motion, avoid both old and new keyboard regions conservatively.
+  if(MangoRectValid(frame)&&self.keyboardTransition&&self.keyboardFrameKnown&&MangoRectValid(self.keyboardScreenFrame))frame=CGRectUnion(frame,self.keyboardScreenFrame);
+  self.keyboardFrameKnown=MangoRectValid(frame);self.keyboardScreenFrame=frame;
+ }
+ UIWindow *w=self.button.window;
+ if(w)[self place:w];
+ [self refresh];
 }
 - (void)ensureButton{
  if(self.button)return;
@@ -809,52 +975,84 @@ static BOOL MangoDesktopVisible(void){
 }
 - (void)refresh {
  BOOL desktop=MangoDesktopProcess();
+ UIWindow *content=MangoContentWindow();
+ BOOL allowed=NO;
  if(desktop){
   NSDictionary *snapshot=MangoSharedSnapshot(Domain);
-  if(([snapshot[@"Enabled"] isKindOfClass:NSNumber.class]&&![snapshot[@"Enabled"] boolValue])||!MangoDesktopVisible()){
-   self.desktopWindow.hidden=YES;self.desktopExpanded=NO;self.collapseToken++;return;
-  }
-  UIWindow *content=MangoContentWindow();
-  if(!content||!content.windowScene){self.desktopWindow.hidden=YES;return;}
-  [self ensureButton];
+  allowed=content&&content.windowScene&&MangoDesktopVisible()&&!([snapshot[@"Enabled"] isKindOfClass:NSNumber.class]&&![snapshot[@"Enabled"] boolValue]);
+ }else{
+  NSDictionary *c=config();
+  allowed=content&&!self.applicationSuspended&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&([c[@"enabled"] boolValue]||[c[@"selectionMissing"] boolValue]);
+ }
+ if(!allowed){
+  if(self.eligible){self.eligible=NO;self.desktopExpanded=NO;self.collapseToken++;[self hideOverlay];MangoRelinquishOwner();}
+  else [self hideOverlay];
+  return;
+ }
+ if(!self.eligible){
+  self.eligible=YES;self.desktopExpanded=YES;[self scheduleCollapse];MangoClaimOwner();
+ }else if(MangoReadOwner()==0)MangoClaimOwner();
+ // Never show when another process owns the overlay or ownership cannot be verified.
+ if(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay()){
+  [self hideOverlay];return;
+ }
+ if(!desktop&&MangoQuickPanelView(MangoPageView(content))){
+  if(mangoDisplayLink)stop();
+  self.button.hidden=YES;[self.button removeFromSuperview];return;
+ }
+ [self ensureButton];
+ UIWindow *target=content;
+ UIView *parent=content;
+ if(desktop){
   if(!self.desktopWindow||self.desktopWindow.windowScene!=content.windowScene){
    self.desktopWindow.hidden=YES;
    self.desktopWindow=[[MangoOverlayWindow alloc]initWithWindowScene:content.windowScene];
-   self.desktopWindow.frame=content.windowScene.coordinateSpace.bounds;
    self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelStatusBar+1;
    UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;
-   self.desktopWindow.rootViewController=vc;[vc.view addSubview:self.button];self.desktopWindow.mangoControl=self.button;
+   self.desktopWindow.rootViewController=vc;self.desktopWindow.mangoControl=self.button;
   }
   self.desktopWindow.frame=content.windowScene.coordinateSpace.bounds;
-  if(self.desktopWindow.hidden)self.desktopWindow.hidden=NO;
-  UIGestureRecognizerState state=self.button.gestureRecognizers.firstObject.state;
-  if(state!=UIGestureRecognizerStateBegan&&state!=UIGestureRecognizerStateChanged)[self place:self.desktopWindow];
-  return;
+  target=self.desktopWindow;parent=target.rootViewController.view;
+ }else self.desktopWindow.hidden=YES;
+ // A window change reparents the same instance, never creates a second button.
+ if(self.button.superview!=parent){[self.button removeFromSuperview];[parent addSubview:self.button];}
+ // Remove stale duplicate instances in this process (including previous scene windows).
+ for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
+  if(![scene isKindOfClass:UIWindowScene.class])continue;
+  for(UIWindow *w in ((UIWindowScene *)scene).windows){
+   for(UIView *child in [w.subviews copy])if(child!=self.button&&[child isKindOfClass:MangoGlassButton.class])[child removeFromSuperview];
+  }
  }
- NSDictionary *c=config();UIWindow *w=MangoContentWindow();
- if(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue]){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
- if(!w)return; // Preserve the current button through temporary key-window transitions.
- UIView *page=MangoPageView(w);
- if(MangoQuickPanelView(page)){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
- [self ensureButton];
- if(self.button.superview!=w){[w addSubview:self.button];[self place:w];}
- else if(self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateChanged && self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateBegan)[self place:w];
- [w bringSubviewToFront:self.button];
+ if(desktop)self.desktopWindow.hidden=NO;
+ UIGestureRecognizerState state=self.button.gestureRecognizers.firstObject.state;
+ if(state!=UIGestureRecognizerStateChanged&&state!=UIGestureRecognizerStateBegan)[self place:target];
+ else if(!CGRectIsNull([self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES])){
+  CGRect f=[self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES];self.button.frame=f;self.button.hidden=NO;
+ }else self.button.hidden=YES;
+ [parent bringSubviewToFront:self.button];
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
  UIWindow *w=self.button.window;if(!w)return;
- CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
+ CGRect r=[self safeBounds:w];
+ if(g.state==UIGestureRecognizerStateBegan){
+  self.collapseToken++;self.desktopExpanded=YES;
+  [self place:w];
+ }
  CGPoint t=[g translationInView:w], c=self.button.center;
  CGFloat hw=self.button.bounds.size.width*.5,hh=self.button.bounds.size.height*.5;
- if(g.state==UIGestureRecognizerStateBegan)self.collapseToken++;
  c.x=MAX(CGRectGetMinX(r)+hw,MIN(CGRectGetMaxX(r)-hw,c.x+t.x));
  c.y=MAX(CGRectGetMinY(r)+hh,MIN(CGRectGetMaxY(r)-hh,c.y+t.y));
- self.button.center=c;[g setTranslation:CGPointZero inView:w];
+ CGRect desired=CGRectMake(c.x-hw,c.y-hh,hw*2,hh*2);
+ CGRect safe=[self avoidKeyboard:desired inWindow:w allowOtherSide:YES];
+ if(CGRectIsNull(safe))self.button.hidden=YES;
+ else{self.button.hidden=NO;self.button.frame=safe;}
+ [g setTranslation:CGPointZero inView:w];
  if(g.state==UIGestureRecognizerStateEnded || g.state==UIGestureRecognizerStateCancelled){
-  CGFloat f=(c.y-CGRectGetMinY(r)-hh)/MAX(1,r.size.height-2*hh);
-  [NSUserDefaults.standardUserDefaults setObject:@{@"left":@(c.x<CGRectGetMidX(r)),@"y":@(MAX(0,MIN(1,f)))} forKey:[self positionKey]];
-  if(MangoDesktopProcess())self.desktopExpanded=NO;
-  [self place:w];
+  if(!CGRectIsNull(safe)){
+   CGFloat f=(CGRectGetMidY(safe)-CGRectGetMinY(r)-hh)/MAX(1,r.size.height-2*hh);
+   [NSUserDefaults.standardUserDefaults setObject:@{@"left":@(CGRectGetMidX(safe)<CGRectGetMidX(r)),@"y":@(MAX(0,MIN(1,f)))} forKey:[self positionKey]];
+  }
+  [self place:w];[self scheduleCollapse];
  }
 }
 - (void)mangoStartFromWindow:(UIWindow *)w direction:(CGFloat)sign{
@@ -868,12 +1066,16 @@ static BOOL MangoDesktopVisible(void){
  [vc presentViewController:note animated:YES completion:nil];
 }
 - (void)edit {
- if(MangoDesktopProcess()){
-  self.desktopExpanded=!self.desktopExpanded;NSUInteger token=++self.collapseToken;
-  [UIView animateWithDuration:.22 animations:^{[self place:self.desktopWindow];}];
-  if(self.desktopExpanded)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(token==self.collapseToken){self.desktopExpanded=NO;[self place:self.desktopWindow];}});
-  return;
+ if(!self.desktopExpanded){
+  self.desktopExpanded=YES;
+  [UIView animateWithDuration:.20 animations:^{[self place:self.button.window];}];
+  [self scheduleCollapse];return;
  }
+ if(MangoDesktopProcess()){
+  self.desktopExpanded=NO;self.collapseToken++;
+  [UIView animateWithDuration:.20 animations:^{[self place:self.desktopWindow];}];return;
+ }
+ [self scheduleCollapse];
  UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||[vc isKindOfClass:MangoQuickPanel.class]||MangoQuickPanelView(MangoPageView(window)))return;
@@ -883,7 +1085,7 @@ static BOOL MangoDesktopVisible(void){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.1 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.2 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
@@ -968,6 +1170,10 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  return result;
 }
 static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
+ if(event.type==UIEventTypeTouches&&event.allTouches.count==1){
+  UITouch *touch=event.allTouches.anyObject;
+  if(touch.phase==UITouchPhaseBegan&&touch.window&&touch.window.windowLevel==UIWindowLevelNormal)[edge interaction];
+ }
  // The initial hit view/window can be populated only after UIKit dispatches the began event.
  if(event.type==UIEventTypeTouches&&event.allTouches.count==1&&!mangoGestureAllowed){
   UITouch *t=event.allTouches.anyObject;
@@ -1021,11 +1227,22 @@ static void MangoInstallTT(void){
  }
  dispatch_async(dispatch_get_main_queue(), ^{
   edge=[MangoEdge new];
+  int token=-1;
+  if(notify_register_dispatch(MangoOwnerName,&token,dispatch_get_main_queue(),^(int changed){[edge refresh];})==NOTIFY_STATUS_OK)mangoOwnerToken=token;
+  for(NSString *name in @[UIKeyboardWillShowNotification,UIKeyboardDidShowNotification,UIKeyboardWillChangeFrameNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardWillHideNotification,UIKeyboardDidHideNotification]){
+   [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[edge keyboardChanged:n];}];
+  }
   NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){MangoInstallTT();[edge refresh];}];
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
   for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
     if([n.object isKindOfClass:MangoOverlayWindow.class])return;
+    if(!MangoDesktopProcess()&&[n.name isEqualToString:UIApplicationWillResignActiveNotification]){
+     edge.applicationSuspended=YES;edge.keyboardReported=NO;edge.keyboardFrameKnown=NO;
+     edge.eligible=NO;edge.desktopExpanded=NO;edge.collapseToken++;
+     [edge hideOverlay];MangoRelinquishOwner();return;
+    }
+    if([n.name isEqualToString:UIApplicationDidBecomeActiveNotification])edge.applicationSuspended=NO;
     dispatch_async(dispatch_get_main_queue(),^{[edge refresh];});
    }];
   }

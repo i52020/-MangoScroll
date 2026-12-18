@@ -12,6 +12,8 @@
 		<string>MangoScrollPrefsController</string>
 		<key>isController</key>
 		<true/>
+		<key>icon</key>
+		<string>MangoScrollIcon.png</string>
 		<key>label</key>
 		<string>芒果自动滑动</string>
 	</dict>
