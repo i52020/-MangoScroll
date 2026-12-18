@@ -7,11 +7,13 @@
 	<key>CFBundleIdentifier</key>
 	<string>com.mango.scroll.prefs</string>
 	<key>CFBundleName</key>
-	<string>MangoScrollPrefs</string>
+	<string>芒果自动滑动</string>
+	<key>CFBundleDisplayName</key>
+	<string>芒果自动滑动</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleVersion</key>
-	<string>0.1.0b13</string>
+	<string>0.1.0b14</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>NSPrincipalClass</key>
