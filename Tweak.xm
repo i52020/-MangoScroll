@@ -304,7 +304,7 @@ static MangoScrollDriver *driver;
   self.layer.borderColor=[UIColor colorWithWhite:1 alpha:.65].CGColor;
   self.mangoBlur=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
   self.mangoBlur.userInteractionEnabled=NO;[self insertSubview:self.mangoBlur atIndex:0];
-  self.mangoShine=[CAGradientLayer layer];self.mangoShine.colors=@[(id)[UIColor colorWithRed:1 green:.84 blue:.92 alpha:.64].CGColor,(id)[UIColor colorWithRed:.72 green:.64 blue:1 alpha:.34].CGColor,(id)[UIColor colorWithRed:1 green:.95 blue:.85 alpha:.20].CGColor];
+  self.mangoShine=[CAGradientLayer layer];self.mangoShine.colors=@[(__bridge id)[UIColor colorWithRed:1 green:.84 blue:.92 alpha:.64].CGColor,(__bridge id)[UIColor colorWithRed:.72 green:.64 blue:1 alpha:.34].CGColor,(__bridge id)[UIColor colorWithRed:1 green:.95 blue:.85 alpha:.20].CGColor];
   self.mangoShine.startPoint=CGPointMake(0,0);self.mangoShine.endPoint=CGPointMake(1,1);
   [self.mangoBlur.contentView.layer addSublayer:self.mangoShine];
   [self setTitle:@"🥭" forState:UIControlStateNormal];self.titleLabel.font=[UIFont systemFontOfSize:23 weight:UIFontWeightMedium];
@@ -355,7 +355,21 @@ static BOOL MangoDesktopVisible(void){
   if(![icons respondsToSelector:shared])return NO;
   id iconController=((id(*)(id,SEL))objc_msgSend)(icons,shared);
   SEL home=NSSelectorFromString(@"isShowingHomescreen");
-  if(![iconController respondsToSelector:home]||!((BOOL(*)(id,SEL))objc_msgSend)(iconController,home))return NO;
+  if([iconController respondsToSelector:home]){
+   if(!((BOOL(*)(id,SEL))objc_msgSend)(iconController,home))return NO;
+  }else{
+   // If this iOS build lacks the home-state selector, require a visible home-screen view.
+   UIWindow *w=MangoContentWindow();if(!w)return NO;
+   Class homeClass=NSClassFromString(@"SBHomeScreenView");
+   if(!homeClass)return NO;
+   NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:w];BOOL found=NO;NSUInteger scanned=0;
+   while(queue.count&&scanned++<1500){
+    UIView *v=queue.lastObject;[queue removeLastObject];if(v.hidden||v.alpha<.01||!v.window)continue;
+    if([v isKindOfClass:homeClass]&&CGRectIntersectsRect([v convertRect:v.bounds toView:w],w.bounds)){found=YES;break;}
+    [queue addObjectsFromArray:v.subviews];
+   }
+   if(!found)return NO;
+  }
   Class switcher=NSClassFromString(@"SBMainSwitcherController");
   SEL visible=NSSelectorFromString(@"isVisible");
   id sw=[switcher respondsToSelector:shared]?((id(*)(id,SEL))objc_msgSend)(switcher,shared):nil;
@@ -400,7 +414,7 @@ static BOOL MangoDesktopVisible(void){
  self.overlay.hidden=YES;self.desktopExpanded=NO;self.collapseToken++;
 }
 - (void)refresh {
- BOOL desktop=MangoDesktopProcess();NSDictionary *c=config();
+ BOOL desktop=MangoDesktopProcess();NSDictionary *c=desktop?nil:config();
  if(desktop){
   NSDictionary *snapshot=MangoSharedSnapshot(Domain);
   if([snapshot[@"Enabled"] isKindOfClass:NSNumber.class]&&![snapshot[@"Enabled"] boolValue]){[self hideOverlay];return;}
@@ -427,7 +441,7 @@ static BOOL MangoDesktopVisible(void){
   [self.overlay.rootViewController.view addSubview:self.button];
  }
  self.overlay.frame=scene.coordinateSpace.bounds;
- self.overlay.hidden=NO;
+ if(self.overlay.hidden)self.overlay.hidden=NO;
  [self place:self.overlay];
  self.button.alpha=1;self.button.hidden=NO;
  [self.button.superview bringSubviewToFront:self.button];
