@@ -1,4 +1,4 @@
-name: 芒果自动滚动 Beta7.4 编译
+name: 芒果自动滑动 Beta7.4 编译
 
 on:
   push:
@@ -66,6 +66,8 @@ jobs:
           deb="${packages[0]}"
           dpkg-deb -I "$deb"
           test "$(dpkg-deb -f "$deb" Package)" = com.mango.scroll
+          test "$(dpkg-deb -f "$deb" Name)" = "芒果自动滑动"
+          test "$(dpkg-deb -f "$deb" Description)" = "Mango 为大家开发了屏蔽快捷指令通知的插件，支持 iOS16 及以上系统"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
           [[ "$version" == 0.1.0~beta7-4 ]]
