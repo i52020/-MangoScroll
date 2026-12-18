@@ -1,6 +1,6 @@
 Package: com.mango.scroll
 Name: MangoScroll
-Version: 0.1.0~beta5
+Version: 0.1.0~beta6
 Architecture: iphoneos-arm64
 Description: Mango automatic scrolling on a light swipe.
 Maintainer: Mango
