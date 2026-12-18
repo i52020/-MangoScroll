@@ -22,3 +22,6 @@ Reuses the Mango-SilentShortcuts17 brand gradient card, original Mango logo, pur
 
 ## Beta5
 Expanded gesture thresholds, defer start until UIKit completes tracking, support read-only UITextView and horizontal paging, remember last touched scrolling surface, and add explicit forward/reverse start from the edge control. Video-player disappearance now permits bounded timed fallback. Custom non-UIScrollView rendering and proprietary player completion are not universally supported. No device verification yet.
+
+## Beta6
+Bulk enable/disable all eligible installed applications, per-app list switches, and filter hidden/internal system applications, missing icons, placeholders and nearly solid-white icons. Visible stock apps use a conservative allowlist. Existing explicit app settings are preserved; previously unconfigured apps now default to disabled. Manual Bundle ID entry remains available. Video paging prioritizes a large visible vertical feed, uses native collection-item paging for full-screen cells, and tries accessibility paging when supported. The in-app button can directly start timed or smart video paging. Proprietary video feeds and iOS 17 device behavior still need testing; no synthetic touch injection.
