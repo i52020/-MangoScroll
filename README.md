@@ -34,3 +34,6 @@ Regression isolation: restore the Beta5 scrolling engine (chat scrolling previou
 
 ## Beta7.2
 Increases default gesture sensitivity from 1.0 to 1.8 and expands the adjustable upper bound to 3.0. A passive touch-end fallback uses the same gesture validation and generation guard as the scroll-view callback; original UIKit touch delivery is preserved. Reintroduces only the native full-screen collection item paging helper from Beta6, not its complete experimental engine. Configuration diagnostics and system Settings support remain. User reported intermittent video and scrolling success on Beta6; Beta7.2 still requires device validation.
+
+## Beta7.3
+Ultra-sensitive gesture mode is the default (3.0); the adjustable range is 0.5–5.0. Ultra mode accepts directional movement of 2 pt, or 1.5 pt at sensitivity 4.5 and above, without an upper speed or travel-distance restriction. Existing single-touch, enabled-app, editable-field, and duplicate-trigger protections remain. Older default sensitivity values migrate to 3.0. Device testing is necessary to assess unintended activation.
