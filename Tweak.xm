@@ -6,7 +6,7 @@
 #import <AVFoundation/AVFoundation.h>
 static NSString *const Domain=@"com.mango.scroll.settings";
 static __weak UIScrollView *active;
-static CADisplayLink *link;
+static CADisplayLink *mangoDisplayLink;
 static CGFloat direction, speed, interval;
 static NSInteger mode;
 static CFTimeInterval last, nextPage;
@@ -38,7 +38,7 @@ static BOOL readyForVideoPage(UIScrollView *v, CFTimeInterval now){
  BOOL ended=videoEnded || (previousProgress>=0 && previousProgress>=duration-0.35 && progress<0.5 && p.rate>0) || (p.rate>0 && progress>=duration-0.12);
  previousProgress=progress;return ended;
 }
-static void stop(void){ [link invalidate]; link=nil; active=nil; last=0; nextPage=0; resetVideo(); }
+static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; resetVideo(); }
 static NSDictionary *config(void){
  CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
  NSDictionary *all=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),(__bridge CFStringRef)Domain));
@@ -92,8 +92,8 @@ static NSDictionary *config(void){
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(vel.y)/150)));
  interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));
  nextPage=CACurrentMediaTime()+interval;
- link=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
- [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ mangoDisplayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+ [mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)videoEnd:(NSNotification *)n{if(active && mode==4 && n.object==observedItem)videoEnded=YES;}
 - (void)inactive:(NSNotification *)n{stop();}
