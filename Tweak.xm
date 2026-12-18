@@ -115,6 +115,85 @@ static NSString *mangoVideoStatus=@"尚未读取视频时长";
 static UIView *MangoPageView(UIWindow *w);
 static BOOL MangoVisibleOnPage(UIView *v);
 static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.ss.iphone.ugc.Aweme"];}
+// Douyin's own progress callback, independent of the underlying video engine.
+@interface MangoAWEProgress : NSObject
+@property(nonatomic,weak) UIView *source;
+@property(nonatomic,weak) id model;
+@property(nonatomic) double progress;
+@property(nonatomic) double duration;
+@property(nonatomic) CFTimeInterval updated;
+@property(nonatomic) CFTimeInterval completed;
+@property(nonatomic) BOOL moving;
+@property(nonatomic) BOOL consumed;
+@end
+@implementation MangoAWEProgress
+@end
+static NSMapTable<UIView *,MangoAWEProgress *> *mangoAWEProgress;
+static BOOL mangoAWEHookInstalled;
+static NSUInteger mangoAWECallbacks;
+static NSString *mangoAWESurface=@"未启动";
+static __weak MangoAWEProgress *mangoAWEReadySample;
+static id MangoAWEObject(id obj,NSString *name){
+ SEL sel=NSSelectorFromString(name);
+ NSMethodSignature *sig=[obj methodSignatureForSelector:sel];
+ if(!sig||sig.numberOfArguments!=2||sig.methodReturnType[0]!='@')return nil;
+ return ((id(*)(id,SEL))objc_msgSend)(obj,sel);
+}
+static void MangoAWERecord(UIView *view,double progress,double duration){
+ if(!view||!isfinite(progress)||!isfinite(duration)||duration<=0||progress<0||progress>duration+1)return;
+ __weak UIView *weak=view;
+ void (^record)(void)=^{
+  UIView *source=weak;if(!source)return;
+  @try{
+   if(!mangoAWEProgress)mangoAWEProgress=[NSMapTable weakToStrongObjectsMapTable];
+   id model=MangoAWEObject(source,@"model");
+   MangoAWEProgress *sample=[mangoAWEProgress objectForKey:source];
+   if(!sample||sample.model!=model||fabs(sample.duration-duration)>.15){
+    sample=[MangoAWEProgress new];sample.source=source;sample.model=model;sample.duration=duration;sample.progress=progress;
+    [mangoAWEProgress setObject:sample forKey:source];
+   }else{
+    double prior=sample.progress;
+    if(progress>prior+.001&&progress-prior<2)sample.moving=YES;
+    double edge=MIN(.55,duration*.20);
+    BOOL reached=progress>=duration&&prior<duration;
+    BOOL looped=prior>=duration-edge&&progress<=edge&&prior-progress>duration*.45;
+    if(sample.moving&&!sample.consumed&&(reached||looped)){
+     sample.completed=CACurrentMediaTime();sample.moving=NO;
+    }
+    sample.progress=progress;
+   }
+   sample.updated=CACurrentMediaTime();mangoAWECallbacks++;
+  }@catch(NSException *e){}
+ };
+ if(NSThread.isMainThread)record();else dispatch_async(dispatch_get_main_queue(),record);
+}
+static BOOL MangoAWECurrentSource(UIView *view,UIScrollView *scroll){
+ if(!view||!scroll.window||view.window!=scroll.window||!MangoVisibleOnPage(view))return NO;
+ // Prefer the current feed's descendant. Some versions put progress controls
+ // alongside the feed, so accept a common visible page, but not another window.
+ if([view isDescendantOfView:scroll])return YES;
+ UIView *page=MangoPageView(scroll.window);
+ if(!page||page==scroll.window)return NO;
+ return [scroll isDescendantOfView:page]&&[view isDescendantOfView:page];
+}
+static BOOL MangoAWEReady(UIScrollView *scroll,CFTimeInterval now,BOOL *recognized){
+ *recognized=NO;mangoAWEReadySample=nil;
+ if(!MangoDouyin())return NO;
+ MangoAWEProgress *chosen=nil;
+ for(MangoAWEProgress *sample in mangoAWEProgress.objectEnumerator){
+  if(!MangoAWECurrentSource(sample.source,scroll)||now-sample.updated>2.5)continue;
+  if(chosen){mangoVideoStatus=@"抖音原生进度：多个前台候选，等待确认";return NO;}
+  chosen=sample;
+ }
+ if(!chosen)return NO;
+ *recognized=YES;
+ mangoVideoStatus=[NSString stringWithFormat:@"原生进度 %.2f / %.2f 秒",chosen.progress,chosen.duration];
+ if(chosen.consumed){mangoVideoStatus=@"原生进度：等待下一条作品";return NO;}
+ if(chosen.completed>=startedAt&&chosen.completed>0&&now-chosen.completed<2.5){
+  mangoAWEReadySample=chosen;mangoVideoStatus=@"原生进度：播放完成";return YES;
+ }
+ return NO;
+}
 static NSHashTable *mangoTTEngines;
 static __weak id mangoTTObserved;
 static __weak id mangoTTConsumed;
@@ -205,6 +284,8 @@ static void MangoFindVideoLayers(CALayer *layer,CALayer *root,CGRect viewport,NS
 static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  if(now<mangoVideoCooldown||now-lastProgressCheck<.08)return NO;
  lastProgressCheck=now;
+ BOOL aweRecognized=NO;BOOL aweReady=MangoAWEReady(v,now,&aweRecognized);
+ if(aweRecognized)return aweReady;
  BOOL ttRecognized=NO;BOOL ttReady=MangoTTReady(v,&ttRecognized);
  if(ttRecognized)return ttReady;
  UIWindow *w=v.window;UIView *page=MangoPageView(w);
@@ -233,7 +314,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
   if(running.count==1)p=running.firstObject;
   else if(running.count==0&&observedPlayer.currentItem==observedItem&&observedItem&&MangoHasVideo(observedItem))p=observedPlayer;
  }
- if(!p){mangoVideoStatus=[NSString stringWithFormat:@"等待播放器 · AV %lu/%lu · TT %@/%lu",(unsigned long)players.count,(unsigned long)mangoPlayers.count,mangoTTHookInstalled?@"已监听":@"未检测类",(unsigned long)mangoTTEngines.count];return NO;}
+ if(!p){mangoVideoStatus=[NSString stringWithFormat:@"等待播放器 · 原生 %@/%lu · AV %lu/%lu · TT %@/%lu",mangoAWEHookInstalled?@"已监听":@"未检测接口",(unsigned long)mangoAWECallbacks,(unsigned long)players.count,(unsigned long)mangoPlayers.count,mangoTTHookInstalled?@"已监听":@"未检测类",(unsigned long)mangoTTEngines.count];return NO;}
  AVPlayerItem *item=p.currentItem;
  if(!item||item==mangoConsumedItem){mangoVideoStatus=@"等待下一条视频";return NO;}
  if(p!=observedPlayer||item!=observedItem){observedPlayer=p;observedItem=item;videoEnded=NO;previousProgress=-1;}
@@ -545,6 +626,8 @@ static BOOL MangoDouyinPlayerOnSurface(UIScrollView *v){
 }
 static NSInteger MangoDouyinMode(UIScrollView *v){
  if(MangoDouyinMessageSurface(v))return 0;
+ for(MangoAWEProgress *sample in mangoAWEProgress.objectEnumerator)
+  if(MangoAWECurrentSource(sample.source,v)&&CACurrentMediaTime()-sample.updated<2.5)return 4;
  if(MangoDouyinFeedSurface(v)||MangoDouyinPlayerOnSurface(v))return 4;
  // A standard list with no identified video feed is a reading surface. Ambiguous
  // custom scrolling surfaces stay in video-wait mode, never skip an unfinished video.
@@ -605,6 +688,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)|| (m==4&&MangoChatSurface(v)))m=0;
  if(MangoDouyin()){
   mode=MangoDouyinMode(v);
+  mangoAWESurface=NSStringFromClass(v.class);
   mangoVideoStatus=mode==0?@"抖音：消息或普通列表，连续滑动":@"抖音：视频页面，等待播放完成";
  }else mode=(v.pagingEnabled&&m!=4)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
@@ -619,7 +703,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
  if(candidate)axisX=!usable(candidate,NO);
  if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
- if(!candidate&&(MangoIsSettings()||MangoTelegramProcess())){
+ if(!candidate&&(MangoIsSettings()||MangoTelegramProcess()||MangoDouyin())){
   UIView *hit=[window hitTest:CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds)) withEvent:nil];
   candidate=scrollAncestor(hit,NO,YES);
   if(!candidate){CGFloat score=0;findSurface(window,NO,YES,0,&candidate,&score);}
@@ -650,7 +734,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
    if(fabs(current-lastPageTarget)>MAX(12.0,(horizontal?v.bounds.size.width:v.bounds.size.height)*0.35))pageFailures++;else pageFailures=0;
    if(pageFailures>=2){stop();return;}
   }
-  if(mode==4){mangoConsumedItem=observedItem;mangoVideoCooldown=s.timestamp+.8;}
+  if(mode==4){mangoConsumedItem=observedItem;mangoVideoCooldown=s.timestamp+.8;if(mangoAWEReadySample)mangoAWEReadySample.consumed=YES;mangoAWEReadySample=nil;}
   if(MangoAdvanceCollection(v,horizontal,direction)){lastPageTarget=NAN;nextPage=s.timestamp+interval;resetVideo();return;}
   CGFloat step=horizontal?v.bounds.size.width-i.left-i.right:v.bounds.size.height-i.top-i.bottom;
   if(step<1){stop();return;}
@@ -935,7 +1019,7 @@ static BOOL MangoDesktopVisible(void){
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
- if(MangoDouyin()){self.hint.text=@"消息连续滑动 · 视频看完再滑";return;}
+ if(MangoDouyin()){self.hint.text=@"消息连续滑动 · 视频看完再滑\n长按标题可复制运行诊断";return;}
  if(self.chosenMode==4)self.hint.text=@"等待视频播放完毕，不提前跳过";
  else if(self.chosenMode==1)self.hint.text=[NSString stringWithFormat:@"每 %.0f 秒翻一页 · 间隔在设置中调整",self.seconds];
  else self.hint.text=@"适合阅读和聊天记录 · 触摸即可暂停";
@@ -1257,7 +1341,8 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.4 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.5 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n页面容器：%@\n抖音原生进度接口：%@，回调 %lu 次\nTT：%@，实例 %lu",mangoAWESurface,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
@@ -1409,6 +1494,31 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
 - (void)play{ %orig; MangoRememberTT(self); }
 %end
 %end
+// The progress callback is present in published Douyin compatibility headers/code.
+// Install only on exact runtime signature; no assumed ivar offsets or delegate replacement.
+@interface AWEPlayInteractionProgressController : UIView
+- (void)updateProgressSliderWithTime:(CGFloat)time totalDuration:(CGFloat)duration;
+@end
+%group MangoAWE
+%hook AWEPlayInteractionProgressController
+- (void)updateProgressSliderWithTime:(CGFloat)time totalDuration:(CGFloat)duration{
+ %orig;
+ MangoAWERecord(self,time,duration);
+}
+%end
+%end
+static void MangoInstallAWE(void){
+ if(mangoAWEHookInstalled||!MangoDouyin())return;
+ Class cls=NSClassFromString(@"AWEPlayInteractionProgressController");
+ if(!cls||![cls isSubclassOfClass:UIView.class])return;
+ Method method=class_getInstanceMethod(cls,@selector(updateProgressSliderWithTime:totalDuration:));
+ if(!method||method_getNumberOfArguments(method)!=4)return;
+ char ret[8]={0},a[8]={0},b[8]={0};
+ method_getReturnType(method,ret,sizeof(ret));method_getArgumentType(method,2,a,sizeof(a));method_getArgumentType(method,3,b,sizeof(b));
+ if(ret[0]!='v'||a[0]!=@encode(CGFloat)[0]||b[0]!=@encode(CGFloat)[0])return;
+ %init(MangoAWE,AWEPlayInteractionProgressController=cls);
+ mangoAWEHookInstalled=YES;
+}
 static void MangoInstallTT(void){
  if(mangoTTHookInstalled||!MangoDouyin())return;
  Class cls=NSClassFromString(@"TTVideoEngine");
@@ -1424,7 +1534,7 @@ static void MangoInstallTT(void){
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
  if(!bid||(!MangoDesktopProcess()&&![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]))return;
  if(!MangoDesktopProcess()){
-  driver=[MangoScrollDriver new]; %init; MangoInstallTT();
+  driver=[MangoScrollDriver new]; %init; MangoInstallTT();MangoInstallAWE();
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
  }
@@ -1435,7 +1545,7 @@ static void MangoInstallTT(void){
   for(NSString *name in @[UIKeyboardWillShowNotification,UIKeyboardDidShowNotification,UIKeyboardWillChangeFrameNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardWillHideNotification,UIKeyboardDidHideNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[edge keyboardChanged:n];}];
   }
-  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){MangoInstallTT();[edge refresh];}];
+  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){MangoInstallTT();MangoInstallAWE();[edge refresh];}];
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
   for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
