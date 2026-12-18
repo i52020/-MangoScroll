@@ -46,3 +46,6 @@ Restores the successfully built Beta7.3 scrolling and in-app window lifecycle, a
 
 ### 1.1beta7.6
 Version metadata update only; retains stage 1 isolation build with the glass button. Independent overlay, desktop collection and third-party gesture improvements require separate validation.
+
+### 1.1beta7.7
+Resolve native scrolling surfaces on the currently visible navigation page; capture touch-end coordinates before UIKit dispatch; search only the touched page and swipe location when ancestry is unavailable. Keep the tested glass button and restore the guarded, touch-through SpringBoard desktop edge tab with four-second auto-collapse. The desktop has no scrolling hooks. Device validation is required, particularly for Settings detail pages and WeChat conversations. Version increment distinguishes this build from 1.1beta7.6.

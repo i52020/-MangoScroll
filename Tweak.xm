@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <math.h>
 #import <AVFoundation/AVFoundation.h>
 #import <dlfcn.h>
@@ -69,7 +70,11 @@ static NSUInteger mangoStartedGeneration=NSUIntegerMax;
 static CGPoint mangoTouchOrigin;
 static CFTimeInterval mangoTouchTime;
 static __weak UITouch *mangoTrackedTouch;
-static __weak UIScrollView *mangoTouchSurface;
+static __weak UIView *mangoTouchView;
+static __weak UIWindow *mangoTouchWindow;
+static __weak UIView *mangoTouchPage;
+static BOOL mangoGestureAllowed;
+static NSString *mangoGestureStatus=@"尚未检测滑动";
 static char installed;
 static __weak AVPlayer *observedPlayer;
 static __weak AVPlayerItem *observedItem;
@@ -142,9 +147,46 @@ static BOOL MangoPanelVisible(UIView *view,NSUInteger depth){
  for(UIView *child in view.subviews)if(MangoPanelVisible(child,depth+1))return YES;
  return NO;
 }
+// Resolve the current navigation leaf on every new gesture, not the first page of the app.
+static UIView *MangoPageView(UIWindow *w){
+ if(!w)return nil;
+ UIViewController *vc=w.rootViewController;
+ for(NSUInteger i=0;vc&&i<32;i++){
+  UIViewController *next=nil;
+  if(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)next=vc.presentedViewController;
+  else if([vc isKindOfClass:UINavigationController.class])next=((UINavigationController *)vc).visibleViewController;
+  else if([vc isKindOfClass:UITabBarController.class])next=((UITabBarController *)vc).selectedViewController;
+  if(!next||next==vc)break;vc=next;
+ }
+ UIView *page=vc.viewIfLoaded;
+ return page.window==w?page:w;
+}
+static BOOL MangoVisibleOnPage(UIView *v){
+ if(!v.window)return NO;
+ UIView *page=MangoPageView(v.window);
+ if(!page||!(v==page||[v isDescendantOfView:page]))return NO;
+ CGRect visible=[v convertRect:v.bounds toView:v.window];
+ for(UIView *p=v;p;p=p.superview){
+  if(p.hidden||p.alpha<.01)return NO;
+  if(p.clipsToBounds)visible=CGRectIntersection(visible,[p convertRect:p.bounds toView:v.window]);
+  if(CGRectIsEmpty(visible)||CGRectIsNull(visible))return NO;
+  if(p==page)break;
+ }
+ return CGRectIntersectsRect(visible,v.window.bounds);
+}
+static BOOL MangoBlockedTouch(UIView *v){
+ for(UIView *p=v;p;p=p.superview){
+  if(MangoOwnPanel(p)||[p isKindOfClass:UITextField.class]||
+   ([p isKindOfClass:UITextView.class]&&((UITextView *)p).editable)||
+   [p isKindOfClass:UIButton.class]||[p isKindOfClass:UISlider.class]||
+   [p isKindOfClass:UISwitch.class]||[p isKindOfClass:UISegmentedControl.class])return YES;
+  if([p isKindOfClass:UIScrollView.class])break;
+ }
+ return NO;
+}
 // Restrict selection to visible native scrolling surfaces, including read-only UITextView and WKWebView scroll views.
 static BOOL usable(UIScrollView *v, BOOL axisX){
- if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60||MangoOwnPanel(v))return NO;
+ if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60||MangoOwnPanel(v)||!MangoVisibleOnPage(v))return NO;
  if([v isKindOfClass:UITextView.class]&&(((UITextView *)v).editable||v.isFirstResponder))return NO;
  UIEdgeInsets i=v.adjustedContentInset;
  CGFloat range=axisX?v.contentSize.width+i.left+i.right-v.bounds.size.width:v.contentSize.height+i.top+i.bottom-v.bounds.size.height;
@@ -169,6 +211,32 @@ static void findSurface(UIView *view, BOOL axisX, BOOL allowPaging, NSUInteger d
   }
  }
  for(UIView *child in view.subviews)findSurface(child,axisX,allowPaging,depth+1,best,score);
+}
+// Only search the visible page and the actual swipe location when ancestry is insufficient.
+static void MangoFindAtPoint(UIView *view,UIWindow *w,CGPoint p,BOOL axisX,NSUInteger depth,NSUInteger *count,UIScrollView *__strong *best,CGFloat *score){
+ if(!view||depth>32||(*count)++>=2000||view.hidden||view.alpha<.01||view.window!=w)return;
+ CGRect r=[view convertRect:view.bounds toView:w];
+ if(view.clipsToBounds&&!CGRectContainsPoint(r,p))return;
+ if([view isKindOfClass:UIScrollView.class]&&CGRectContainsPoint(r,p)){
+  UIScrollView *sv=(UIScrollView *)view;
+  if(usable(sv,axisX)){
+   CGRect visible=CGRectIntersection(r,w.bounds);
+   CGFloat area=visible.size.width*visible.size.height;
+   if(isfinite(area)&&area>*score){*best=sv;*score=area;}
+  }
+ }
+ for(UIView *child in view.subviews.reverseObjectEnumerator)MangoFindAtPoint(child,w,p,axisX,depth+1,count,best,score);
+}
+static UIScrollView *MangoResolveTouch(UIView *touched,UIWindow *w,UIView *page,CGPoint p,BOOL axisX){
+ if(!w||!page||MangoPageView(w)!=page||MangoPanelVisible(page,0))return nil;
+ UIScrollView *candidate=scrollAncestor(touched,axisX,YES);
+ if(candidate&&candidate.window==w)return candidate;
+ UIView *hit=[w hitTest:p withEvent:nil];
+ candidate=scrollAncestor(hit,axisX,YES);
+ if(candidate&&candidate.window==w)return candidate;
+ CGFloat score=0;NSUInteger count=0;candidate=nil;
+ MangoFindAtPoint(page,w,p,axisX,0,&count,&candidate,&score);
+ return candidate;
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -215,11 +283,11 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  [mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];return YES;
 }
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
- if(!window||MangoPanelVisible(window,0))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
+ UIView *page=MangoPageView(window);if(!page||MangoPanelVisible(page,0))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES)))candidate=nil;
  if(candidate)axisX=!usable(candidate,NO);
- if(!candidate){CGFloat score=0;findSurface(window,NO,YES,0,&candidate,&score);}
- if(!candidate){CGFloat score=0;axisX=YES;findSurface(window,YES,YES,0,&candidate,&score);}
+ if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
+ if(!candidate){CGFloat score=0;axisX=YES;findSurface(page,YES,YES,0,&candidate,&score);}
  return [self startIn:candidate axisX:axisX direction:sign velocity:150];
 }
 - (void)tick:(CADisplayLink *)s{
@@ -260,7 +328,9 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  else stalledSince=0;
 }
 - (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
- if(generation!=gestureGeneration||generation==mangoStartedGeneration||!v.window||MangoOwnPanel(v))return;
+ if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed)return;
+ UIWindow *window=mangoTouchWindow;UIView *page=mangoTouchPage;
+ if(!window||!page||MangoPageView(window)!=page)return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return;
  CGFloat sensitivity=MAX(0.5,MIN(5,[c[@"sensitivity"] doubleValue]));
@@ -272,19 +342,24 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(ultra){
   if(fabs(distance)<(sensitivity>=4.5?1.5:2.0)||fabs(distance)<fabs(other))return;
  }else if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)return;
- UIScrollView *candidate=usable(v,axisX)?v:scrollAncestor(v.superview,axisX,YES);
- if(!candidate)return;
+ UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
+ if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
+ if(!candidate){mangoGestureStatus=@"识别手势，但当前页面未找到可滚动区域";return;}
+ mangoGestureStatus=[NSString stringWithFormat:@"已识别：%@ · %@",NSStringFromClass(candidate.class),axisX?@"横向":@"纵向"];
  lastTouchedScroll=candidate;
  __weak UIScrollView *weakView=candidate;
  dispatch_async(dispatch_get_main_queue(),^{
   if(generation!=gestureGeneration||generation==mangoStartedGeneration)return;
-  if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity])mangoStartedGeneration=generation;
+  if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity]){mangoStartedGeneration=generation;mangoGestureStatus=[NSString stringWithFormat:@"已启动：%@",NSStringFromClass(weakView.class)];}
+  else mangoGestureStatus=@"容器已识别，但启动未成功";
  });
 }
 - (void)pan:(UIPanGestureRecognizer *)g{
  if(g.state!=UIGestureRecognizerStateEnded||![g.view isKindOfClass:UIScrollView.class])return;
  UIScrollView *v=(UIScrollView *)g.view;
- [self requestStart:v translation:[g translationInView:v] velocity:[g velocityInView:v] generation:gestureGeneration];
+ if(!mangoGestureAllowed||v.window!=mangoTouchWindow)return;
+ CGPoint end=[g locationInView:v.window],d=CGPointMake(end.x-mangoTouchOrigin.x,end.y-mangoTouchOrigin.y);
+ [self requestStart:v translation:d velocity:[g velocityInView:v.window] generation:gestureGeneration];
 }
 - (void)videoEnd:(NSNotification *)n{if(active && mode==4 && n.object==observedItem)videoEnded=YES;}
 - (void)inactive:(NSNotification *)n{stop();}
@@ -316,48 +391,144 @@ static MangoScrollDriver *driver;
 }
 @end
 
-// Stage 1: glass appearance only; retain the Beta7.3 window lifecycle.
+@interface MangoOverlayWindow : UIWindow
+@property(nonatomic,weak) UIView *mangoControl;
+@end
+@implementation MangoOverlayWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{
+ UIView *control=self.mangoControl;if(!control||control.hidden||control.alpha<.01)return nil;
+ CGPoint q=[self convertPoint:p toView:control];
+ return [control pointInside:q withEvent:event]?[control hitTest:q withEvent:event]:nil;
+}
+- (BOOL)canBecomeKeyWindow{return NO;}
+@end
+static UIWindow *MangoContentWindow(void){
+ UIWindow *fallback=nil;
+ for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
+  if(![scene isKindOfClass:UIWindowScene.class]||scene.activationState!=UISceneActivationStateForegroundActive)continue;
+  for(UIWindow *w in ((UIWindowScene *)scene).windows){
+   if([w isKindOfClass:MangoOverlayWindow.class]||w.hidden||w.alpha<.01||!w.rootViewController)continue;
+   if(w.windowLevel!=UIWindowLevelNormal)continue;
+   if(w.isKeyWindow)return w;if(!fallback)fallback=w;
+  }
+ }
+ return fallback;
+}
+// The desktop uses a separate SpringBoard instance, never the application scrolling hooks.
+static BOOL MangoDesktopProcess(void){return [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"];}
+static BOOL MangoDesktopVisible(void){
+ @try{
+  UIApplication *app=UIApplication.sharedApplication;
+  SEL front=NSSelectorFromString(@"_accessibilityFrontMostApplication");
+  Class lockClass=NSClassFromString(@"SBLockScreenManager");SEL shared=NSSelectorFromString(@"sharedInstance"),locked=NSSelectorFromString(@"isUILocked");
+  if(![app respondsToSelector:front]||![lockClass respondsToSelector:shared])return NO;
+  id lock=((id(*)(id,SEL))objc_msgSend)(lockClass,shared);
+  if(![lock respondsToSelector:locked]||((BOOL(*)(id,SEL))objc_msgSend)(lock,locked))return NO;
+  if(((id(*)(id,SEL))objc_msgSend)(app,front))return NO;
+  Class icons=NSClassFromString(@"SBIconController");
+  if(![icons respondsToSelector:shared])return NO;
+  id iconController=((id(*)(id,SEL))objc_msgSend)(icons,shared);
+  SEL home=NSSelectorFromString(@"isShowingHomescreen");
+  if([iconController respondsToSelector:home]){
+   if(!((BOOL(*)(id,SEL))objc_msgSend)(iconController,home))return NO;
+  }else{
+   // If this iOS build lacks the home-state selector, require a visible home-screen view.
+   UIWindow *w=MangoContentWindow();if(!w)return NO;
+   Class homeClass=NSClassFromString(@"SBHomeScreenView");
+   if(!homeClass)return NO;
+   NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:w];BOOL found=NO;NSUInteger scanned=0;
+   while(queue.count&&scanned++<1500){
+    UIView *v=queue.lastObject;[queue removeLastObject];if(v.hidden||v.alpha<.01||!v.window)continue;
+    if([v isKindOfClass:homeClass]&&CGRectIntersectsRect([v convertRect:v.bounds toView:w],w.bounds)){found=YES;break;}
+    [queue addObjectsFromArray:v.subviews];
+   }
+   if(!found)return NO;
+  }
+  Class switcher=NSClassFromString(@"SBMainSwitcherController");
+  SEL visible=NSSelectorFromString(@"isVisible");
+  id sw=[switcher respondsToSelector:shared]?((id(*)(id,SEL))objc_msgSend)(switcher,shared):nil;
+  if([sw respondsToSelector:visible]&&((BOOL(*)(id,SEL))objc_msgSend)(sw,visible))return NO;
+  return YES;
+ }@catch(NSException *e){return NO;}
+}
+
+// Retain the tested in-app glass button, use an independent touch-through window only on the desktop.
 @interface MangoEdge : NSObject
 @property(nonatomic,strong) UIButton *button;
+@property(nonatomic,strong) MangoOverlayWindow *desktopWindow;
+@property(nonatomic) BOOL desktopExpanded;
+@property(nonatomic) NSUInteger collapseToken;
 @end
 @implementation MangoEdge
 - (NSString *)positionKey { return @"com.mango.scroll.edge.position"; }
 - (void)place:(UIWindow *)w {
  CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
- CGFloat h=MAX(0,r.size.height-48);
+ BOOL compact=MangoDesktopProcess()&&!self.desktopExpanded;
+ CGFloat width=compact?30:48,height=compact?54:48;
+ CGFloat h=MAX(0,r.size.height-height);
  NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
  CGFloat f=p?MAX(0,MIN(1,[p[@"y"] doubleValue])):0.5;
  BOOL left=[p[@"left"] boolValue];
- self.button.frame=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-48),CGRectGetMinY(r)+h*f,48,48);
+ self.button.frame=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-width),CGRectGetMinY(r)+h*f,width,height);
+ if(MangoDesktopProcess()){
+  [self.button setTitle:compact?(left?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
+  self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:23 weight:UIFontWeightMedium];
+  self.button.accessibilityLabel=compact?@"展开芒果自动滑动":@"芒果自动滑动";
+ }
+}
+- (void)ensureButton{
+ if(self.button)return;
+ self.button=[[MangoGlassButton alloc]initWithFrame:CGRectMake(0,0,48,48)];
+ [self.button addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
+ UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)];
+ [self.button addGestureRecognizer:pan];
 }
 - (void)refresh {
- NSDictionary *c=config(); UIWindow *w=nil;
- for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
-  if(scene.activationState!=UISceneActivationStateForegroundActive || ![scene isKindOfClass:UIWindowScene.class])continue;
-  for(UIWindow *candidate in ((UIWindowScene *)scene).windows)if(candidate.isKeyWindow && candidate.windowLevel==UIWindowLevelNormal){w=candidate;break;}
-  if(w)break;
+ BOOL desktop=MangoDesktopProcess();
+ if(desktop){
+  NSDictionary *snapshot=MangoSharedSnapshot(Domain);
+  if(([snapshot[@"Enabled"] isKindOfClass:NSNumber.class]&&![snapshot[@"Enabled"] boolValue])||!MangoDesktopVisible()){
+   self.desktopWindow.hidden=YES;self.desktopExpanded=NO;self.collapseToken++;return;
+  }
+  UIWindow *content=MangoContentWindow();
+  if(!content||!content.windowScene){self.desktopWindow.hidden=YES;return;}
+  [self ensureButton];
+  if(!self.desktopWindow||self.desktopWindow.windowScene!=content.windowScene){
+   self.desktopWindow.hidden=YES;
+   self.desktopWindow=[[MangoOverlayWindow alloc]initWithWindowScene:content.windowScene];
+   self.desktopWindow.frame=content.windowScene.coordinateSpace.bounds;
+   self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelStatusBar+1;
+   UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;
+   self.desktopWindow.rootViewController=vc;[vc.view addSubview:self.button];self.desktopWindow.mangoControl=self.button;
+  }
+  self.desktopWindow.frame=content.windowScene.coordinateSpace.bounds;
+  if(self.desktopWindow.hidden)self.desktopWindow.hidden=NO;
+  UIGestureRecognizerState state=self.button.gestureRecognizers.firstObject.state;
+  if(state!=UIGestureRecognizerStateBegan&&state!=UIGestureRecognizerStateChanged)[self place:self.desktopWindow];
+  return;
  }
- if(!w||MangoPanelVisible(w,0)||(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue])){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
- if(!self.button){
-  self.button=[[MangoGlassButton alloc]initWithFrame:CGRectMake(0,0,48,48)];
-  [self.button addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
-  UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)];
-  [self.button addGestureRecognizer:pan];
- }
+ NSDictionary *c=config();UIWindow *w=MangoContentWindow();
+ if(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue]){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
+ if(!w)return; // Preserve the current button through temporary key-window transitions.
+ if(MangoPanelVisible(MangoPageView(w),0)){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
+ [self ensureButton];
  if(self.button.superview!=w){[w addSubview:self.button];[self place:w];}
- else if(self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateChanged && self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateBegan){[self place:w];}
+ else if(self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateChanged && self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateBegan)[self place:w];
  [w bringSubviewToFront:self.button];
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
  UIWindow *w=self.button.window;if(!w)return;
  CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
  CGPoint t=[g translationInView:w], c=self.button.center;
- c.x=MAX(CGRectGetMinX(r)+24,MIN(CGRectGetMaxX(r)-24,c.x+t.x));
- c.y=MAX(CGRectGetMinY(r)+24,MIN(CGRectGetMaxY(r)-24,c.y+t.y));
+ CGFloat hw=self.button.bounds.size.width*.5,hh=self.button.bounds.size.height*.5;
+ if(g.state==UIGestureRecognizerStateBegan)self.collapseToken++;
+ c.x=MAX(CGRectGetMinX(r)+hw,MIN(CGRectGetMaxX(r)-hw,c.x+t.x));
+ c.y=MAX(CGRectGetMinY(r)+hh,MIN(CGRectGetMaxY(r)-hh,c.y+t.y));
  self.button.center=c;[g setTranslation:CGPointZero inView:w];
  if(g.state==UIGestureRecognizerStateEnded || g.state==UIGestureRecognizerStateCancelled){
-  CGFloat f=(c.y-CGRectGetMinY(r)-24)/MAX(1,r.size.height-44);
+  CGFloat f=(c.y-CGRectGetMinY(r)-hh)/MAX(1,r.size.height-2*hh);
   [NSUserDefaults.standardUserDefaults setObject:@{@"left":@(c.x<CGRectGetMidX(r)),@"y":@(MAX(0,MIN(1,f)))} forKey:[self positionKey]];
+  if(MangoDesktopProcess())self.desktopExpanded=NO;
   [self place:w];
  }
 }
@@ -372,11 +543,18 @@ static MangoScrollDriver *driver;
  [vc presentViewController:note animated:YES completion:nil];
 }
 - (void)edit {
+ if(MangoDesktopProcess()){
+  self.desktopExpanded=!self.desktopExpanded;NSUInteger token=++self.collapseToken;
+  [UIView animateWithDuration:.22 animations:^{[self place:self.desktopWindow];}];
+  if(self.desktopExpanded)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(token==self.collapseToken){self.desktopExpanded=NO;[self place:self.desktopWindow];}});
+  return;
+ }
  UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
  while(vc.presentedViewController)vc=vc.presentedViewController;
- if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(window,0))return;
+ if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(MangoPageView(window),0))return;
  stop();NSDictionary *c=config();
- NSString *msg=[NSString stringWithFormat:@"1.1beta7.6 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
+ NSString *msg=[NSString stringWithFormat:@"1.1beta7.7 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
+ msg=[msg stringByAppendingFormat:@"\n手势诊断：%@",mangoGestureStatus];
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滑动" message:msg preferredStyle:UIAlertControllerStyleAlert];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  if([c[@"selectionMissing"] boolValue]&&![c[@"enabled"] boolValue]){
@@ -422,39 +600,56 @@ static MangoEdge *edge;
 %end
 %hook UIApplication
 - (void)sendEvent:(UIEvent *)event{
- // Passive observation only; always let UIKit deliver the original event.
+ // Record raw touch coordinates before UIKit consumes or recycles the touch.
+ BOOL ended=NO;CGPoint delta=CGPointZero,velocity=CGPointZero;NSUInteger generation=gestureGeneration;
  if(event.type==UIEventTypeTouches){
-  for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){
-   gestureGeneration++;if(active)stop();mangoTrackedTouch=nil;mangoTouchSurface=nil;
-   if([t.view isKindOfClass:UIControl.class]||MangoOwnPanel(t.view))break;
-   UIScrollView *candidate=scrollAncestor(t.view,NO,YES)?:scrollAncestor(t.view,YES,YES);
-   if(candidate){lastTouchedScroll=candidate;mangoTouchSurface=candidate;mangoTrackedTouch=t;mangoTouchOrigin=[t locationInView:t.window];mangoTouchTime=t.timestamp;}
-   break;
+  NSSet<UITouch *> *touches=event.allTouches;
+  if(touches.count>1){mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;if(active)stop();}
+  else for(UITouch *t in touches){
+   if(t.phase==UITouchPhaseBegan){
+    gestureGeneration++;if(active)stop();lastTouchedScroll=nil;mangoTrackedTouch=nil;mangoGestureAllowed=NO;
+    mangoTouchView=nil;mangoTouchPage=nil;mangoTouchWindow=nil;
+    if(!t.window||MangoBlockedTouch(t.view))break;
+    UIView *page=MangoPageView(t.window);
+    if(!page||MangoPanelVisible(page,0))break;
+    mangoTouchWindow=t.window;mangoTouchPage=page;mangoTouchView=t.view;
+    mangoTrackedTouch=t;mangoTouchOrigin=[t locationInView:t.window];mangoTouchTime=t.timestamp;
+    mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
+   }else if(t==mangoTrackedTouch){
+    if(t.phase==UITouchPhaseCancelled){mangoGestureAllowed=NO;mangoTrackedTouch=nil;}
+    else if(t.phase==UITouchPhaseEnded){
+     CGPoint p=[t locationInView:mangoTouchWindow];
+     delta=CGPointMake(p.x-mangoTouchOrigin.x,p.y-mangoTouchOrigin.y);
+     CFTimeInterval elapsed=t.timestamp-mangoTouchTime;
+     CGFloat dt=MAX(.03,elapsed);velocity=CGPointMake(delta.x/dt,delta.y/dt);
+     ended=mangoGestureAllowed&&elapsed>=0&&elapsed<5.0;generation=gestureGeneration;
+     mangoTrackedTouch=nil;
+    }
+   }
   }
  }
  %orig;
- if(event.type!=UIEventTypeTouches)return;
- UITouch *t=mangoTrackedTouch;UIScrollView *v=mangoTouchSurface;
- if(!t||!v)return;
- if(t.phase==UITouchPhaseCancelled){mangoTrackedTouch=nil;mangoTouchSurface=nil;return;}
- if(t.phase==UITouchPhaseEnded){
-  CGPoint end=[t locationInView:t.window];CGPoint d=CGPointMake(end.x-mangoTouchOrigin.x,end.y-mangoTouchOrigin.y);
-  CFTimeInterval dt=MAX(0.03,t.timestamp-mangoTouchTime);
-  CGPoint vel=CGPointMake(d.x/dt,d.y/dt);
-  mangoTrackedTouch=nil;mangoTouchSurface=nil;
-  // Fallback for feeds whose own recognizer does not send the UIScrollView callback.
-  if(event.allTouches.count==1&&dt<5.0)[driver requestStart:v translation:d velocity:vel generation:gestureGeneration];
- }
+ if(ended)[driver requestStart:nil translation:delta velocity:velocity generation:generation];
 }
 %end
 %ctor{
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
- if(!bid || [bid isEqualToString:@"com.apple.springboard"]  || ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])return;
- driver=[MangoScrollDriver new]; %init;
+ if(!bid||(!MangoDesktopProcess()&&![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]))return;
+ if(!MangoDesktopProcess()){
+  driver=[MangoScrollDriver new]; %init;
+  [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+  [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
+ }
  dispatch_async(dispatch_get_main_queue(), ^{
- edge=[MangoEdge new];
- [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer){if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)[edge refresh];}];
+  edge=[MangoEdge new];
+  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){[edge refresh];}];
+  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+  for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
+   [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+    if([n.object isKindOfClass:MangoOverlayWindow.class])return;
+    dispatch_async(dispatch_get_main_queue(),^{[edge refresh];});
+   }];
+  }
+  [edge refresh];
  });
- [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
- [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
 }
