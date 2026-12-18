@@ -1,4 +1,4 @@
-name: 芒果自动滚动 Beta7 编译
+name: 芒果自动滚动 Beta7.1 编译
 
 on:
   push:
@@ -76,6 +76,6 @@ jobs:
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoScroll-Beta7-${{ matrix.scheme }}
+          name: MangoScroll-Beta7.1-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
