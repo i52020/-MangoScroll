@@ -28,3 +28,6 @@ Bulk enable/disable all eligible installed applications, per-app list switches, 
 
 ## Beta7
 Repair the Beta6 disabled-by-default configuration regression: use a versioned snapshot with explicit CFPreferences domain access and a jailbreak-relative read-only mirror for injected apps. Preserve explicit enabled/disabled selections and legacy configured apps. If the shared configuration is inaccessible, expose a diagnostic and an explicit session-only enable action instead of silently disabling the UI. Include the visible system Settings app while excluding Mango's own preferences panel from scrolling. No new package dependencies. Cross-process configuration and iOS 17.0 runtime behavior require device testing.
+
+## Beta7.1
+Regression isolation: restore the Beta5 scrolling engine (chat scrolling previously confirmed by user), retain the app list controls and Settings app entry, restore legacy configuration domain reads/writes, add read-only fallback preference file reads, and discard stale persisted mode overrides. The edge control displays configuration status, offers explicit session-only opt-in if selection data is unavailable, and reports failed scroll startup. The Beta6 experimental collection/accessibility paging changes have been rolled back pending device-specific video investigation. Device validation is still required.
