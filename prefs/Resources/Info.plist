@@ -13,9 +13,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleVersion</key>
-	<string>0.1.0b15</string>
+	<string>1.1.0b16</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>1.1.0</string>
 	<key>NSPrincipalClass</key>
 	<string>MangoScrollPrefsController</string>
 </dict>

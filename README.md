@@ -43,3 +43,6 @@ Chinese display name: 芒果自动滑动. Package description: Mango 为大家�
 
 ### Beta7.5 stage 1 (isolation build)
 Restores the successfully built Beta7.3 scrolling and in-app window lifecycle, adding only the glass appearance and preserving the current Chinese metadata. The full desktop/independent-window implementation remains in the pre-isolation commit b560fcb232f9b5dbbf8b943cf3c9576d766349cc. Desktop collection and persistent overlay are intentionally disabled until separate build validation.
+
+### 1.1beta7.6
+Version metadata update only; retains stage 1 isolation build with the glass button. Independent overlay, desktop collection and third-party gesture improvements require separate validation.

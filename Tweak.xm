@@ -316,7 +316,7 @@ static MangoScrollDriver *driver;
 }
 @end
 
-// Stage 1: glass appearance only; retain the Beta7.5 window lifecycle.
+// Stage 1: glass appearance only; retain the Beta7.3 window lifecycle.
 @interface MangoEdge : NSObject
 @property(nonatomic,strong) UIButton *button;
 @end
@@ -376,7 +376,7 @@ static MangoScrollDriver *driver;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(window,0))return;
  stop();NSDictionary *c=config();
- NSString *msg=[NSString stringWithFormat:@"Beta7.5 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
+ NSString *msg=[NSString stringWithFormat:@"1.1beta7.6 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滑动" message:msg preferredStyle:UIAlertControllerStyleAlert];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  if([c[@"selectionMissing"] boolValue]&&![c[@"enabled"] boolValue]){
