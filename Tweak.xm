@@ -2,7 +2,6 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
-#import <objc/message.h>
 #import <math.h>
 #import <AVFoundation/AVFoundation.h>
 #import <dlfcn.h>
@@ -291,7 +290,6 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 - (void)inactive:(NSNotification *)n{stop();}
 @end
 static MangoScrollDriver *driver;
-// Separate, non-key overlay window. Only its button consumes touches.
 @interface MangoGlassButton : UIButton
 @property(nonatomic,strong) UIVisualEffectView *mangoBlur;
 @property(nonatomic,strong) CAGradientLayer *mangoShine;
@@ -317,148 +315,50 @@ static MangoScrollDriver *driver;
  self.layer.cornerRadius=MIN(self.bounds.size.width,self.bounds.size.height)*.5;
 }
 @end
-@interface MangoOverlayWindow : UIWindow
-@property(nonatomic,weak) UIView *mangoControl;
-@end
-@implementation MangoOverlayWindow
-- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{
- UIView *control=self.mangoControl;if(!control||control.hidden||control.alpha<.01)return nil;
- CGPoint q=[self convertPoint:p toView:control];
- return [control pointInside:q withEvent:event]?[control hitTest:q withEvent:event]:nil;
-}
-- (BOOL)canBecomeKeyWindow{return NO;}
-@end
-static UIWindow *MangoContentWindow(void){
- UIWindow *fallback=nil;
- for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
-  if(![scene isKindOfClass:UIWindowScene.class]||scene.activationState!=UISceneActivationStateForegroundActive)continue;
-  for(UIWindow *w in ((UIWindowScene *)scene).windows){
-   if([w isKindOfClass:MangoOverlayWindow.class]||w.hidden||w.alpha<.01||!w.rootViewController)continue;
-   if(w.windowLevel!=UIWindowLevelNormal)continue;
-   if(w.isKeyWindow)return w;if(!fallback)fallback=w;
-  }
- }
- return fallback;
-}
-// The desktop uses a separate SpringBoard instance, never the application scrolling hooks.
-static BOOL MangoDesktopProcess(void){return [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"];}
-static BOOL MangoDesktopVisible(void){
- @try{
-  UIApplication *app=UIApplication.sharedApplication;
-  SEL front=NSSelectorFromString(@"_accessibilityFrontMostApplication");
-  Class lockClass=NSClassFromString(@"SBLockScreenManager");SEL shared=NSSelectorFromString(@"sharedInstance"),locked=NSSelectorFromString(@"isUILocked");
-  if(![app respondsToSelector:front]||![lockClass respondsToSelector:shared])return NO;
-  id lock=((id(*)(id,SEL))objc_msgSend)(lockClass,shared);
-  if(![lock respondsToSelector:locked]||((BOOL(*)(id,SEL))objc_msgSend)(lock,locked))return NO;
-  if(((id(*)(id,SEL))objc_msgSend)(app,front))return NO;
-  Class icons=NSClassFromString(@"SBIconController");
-  if(![icons respondsToSelector:shared])return NO;
-  id iconController=((id(*)(id,SEL))objc_msgSend)(icons,shared);
-  SEL home=NSSelectorFromString(@"isShowingHomescreen");
-  if([iconController respondsToSelector:home]){
-   if(!((BOOL(*)(id,SEL))objc_msgSend)(iconController,home))return NO;
-  }else{
-   // If this iOS build lacks the home-state selector, require a visible home-screen view.
-   UIWindow *w=MangoContentWindow();if(!w)return NO;
-   Class homeClass=NSClassFromString(@"SBHomeScreenView");
-   if(!homeClass)return NO;
-   NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:w];BOOL found=NO;NSUInteger scanned=0;
-   while(queue.count&&scanned++<1500){
-    UIView *v=queue.lastObject;[queue removeLastObject];if(v.hidden||v.alpha<.01||!v.window)continue;
-    if([v isKindOfClass:homeClass]&&CGRectIntersectsRect([v convertRect:v.bounds toView:w],w.bounds)){found=YES;break;}
-    [queue addObjectsFromArray:v.subviews];
-   }
-   if(!found)return NO;
-  }
-  Class switcher=NSClassFromString(@"SBMainSwitcherController");
-  SEL visible=NSSelectorFromString(@"isVisible");
-  id sw=[switcher respondsToSelector:shared]?((id(*)(id,SEL))objc_msgSend)(switcher,shared):nil;
-  if([sw respondsToSelector:visible]&&((BOOL(*)(id,SEL))objc_msgSend)(sw,visible))return NO;
-  return YES;
- }@catch(NSException *e){return NO;}
-}
+
+// Stage 1: glass appearance only; retain the Beta7.5 window lifecycle.
 @interface MangoEdge : NSObject
-@property(nonatomic,strong) MangoGlassButton *button;
-@property(nonatomic,strong) MangoOverlayWindow *overlay;
-@property(nonatomic,weak) UIWindow *contentWindow;
-@property(nonatomic) BOOL desktopExpanded;
-@property(nonatomic) BOOL dragging;
-@property(nonatomic) NSUInteger collapseToken;
-- (void)refresh;
-- (void)edit;
+@property(nonatomic,strong) UIButton *button;
 @end
 @implementation MangoEdge
 - (NSString *)positionKey { return @"com.mango.scroll.edge.position"; }
 - (void)place:(UIWindow *)w {
- if(!w||!self.button||self.dragging)return;
  CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
+ CGFloat h=MAX(0,r.size.height-48);
  NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
  CGFloat f=p?MAX(0,MIN(1,[p[@"y"] doubleValue])):0.5;
- BOOL left=[p[@"left"] boolValue],compact=MangoDesktopProcess()&&!self.desktopExpanded;
- CGFloat width=compact?30:48,height=compact?54:48;
- CGFloat x=left?CGRectGetMinX(r):CGRectGetMaxX(r)-width;
- CGFloat y=CGRectGetMinY(r)+MAX(0,r.size.height-height)*f;
- self.button.frame=CGRectMake(x,y,width,height);
- self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:25 weight:UIFontWeightMedium];
- [self.button setTitle:compact?(left?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
- self.button.accessibilityLabel=compact?@"展开芒果自动滑动":@"芒果自动滑动";
-}
-- (void)ensureButton{
- if(self.button)return;
- self.button=[[MangoGlassButton alloc]initWithFrame:CGRectMake(0,0,48,48)];
- [self.button addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
- UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)];
- [self.button addGestureRecognizer:pan];
-}
-- (void)hideOverlay{
- self.overlay.hidden=YES;self.desktopExpanded=NO;self.collapseToken++;
+ BOOL left=[p[@"left"] boolValue];
+ self.button.frame=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-48),CGRectGetMinY(r)+h*f,48,48);
 }
 - (void)refresh {
- BOOL desktop=MangoDesktopProcess();NSDictionary *c=desktop?nil:config();
- if(desktop){
-  NSDictionary *snapshot=MangoSharedSnapshot(Domain);
-  if([snapshot[@"Enabled"] isKindOfClass:NSNumber.class]&&![snapshot[@"Enabled"] boolValue]){[self hideOverlay];return;}
-  if(!MangoDesktopVisible()){[self hideOverlay];return;}
- }else if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue])){
-  if(mangoDisplayLink)stop();[self hideOverlay];return;
+ NSDictionary *c=config(); UIWindow *w=nil;
+ for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
+  if(scene.activationState!=UISceneActivationStateForegroundActive || ![scene isKindOfClass:UIWindowScene.class])continue;
+  for(UIWindow *candidate in ((UIWindowScene *)scene).windows)if(candidate.isKeyWindow && candidate.windowLevel==UIWindowLevelNormal){w=candidate;break;}
+  if(w)break;
  }
- UIWindow *w=MangoContentWindow();
- if(!w){return;} // Keep the previous valid overlay during transient key-window changes.
- if(!desktop&&MangoPanelVisible(w,0)){if(mangoDisplayLink)stop();[self hideOverlay];return;}
- self.contentWindow=w;
- UIWindowScene *scene=w.windowScene;if(!scene)return;
- [self ensureButton];
- if(!self.overlay||self.overlay.windowScene!=scene){
-  self.overlay.hidden=YES;
-  self.overlay=[[MangoOverlayWindow alloc]initWithWindowScene:scene];
-  self.overlay.frame=scene.coordinateSpace.bounds;
-  self.overlay.backgroundColor=UIColor.clearColor;
-  self.overlay.windowLevel=UIWindowLevelStatusBar+1;
-  UIViewController *root=[UIViewController new];root.view.backgroundColor=UIColor.clearColor;
-  self.overlay.rootViewController=root;
-  [root.view addSubview:self.button];self.overlay.mangoControl=self.button;
- }else if(self.button.superview!=self.overlay.rootViewController.view){
-  [self.overlay.rootViewController.view addSubview:self.button];
+ if(!w||MangoPanelVisible(w,0)||(![c[@"enabled"] boolValue]&&![c[@"selectionMissing"] boolValue])){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
+ if(!self.button){
+  self.button=[[MangoGlassButton alloc]initWithFrame:CGRectMake(0,0,48,48)];
+  [self.button addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
+  UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)];
+  [self.button addGestureRecognizer:pan];
  }
- self.overlay.frame=scene.coordinateSpace.bounds;
- if(self.overlay.hidden)self.overlay.hidden=NO;
- [self place:self.overlay];
- self.button.alpha=1;self.button.hidden=NO;
- [self.button.superview bringSubviewToFront:self.button];
+ if(self.button.superview!=w){[w addSubview:self.button];[self place:w];}
+ else if(self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateChanged && self.button.gestureRecognizers.firstObject.state!=UIGestureRecognizerStateBegan){[self place:w];}
+ [w bringSubviewToFront:self.button];
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
- UIWindow *w=self.overlay;if(!w)return;
- if(g.state==UIGestureRecognizerStateBegan){self.dragging=YES;self.collapseToken++;if(MangoDesktopProcess())self.desktopExpanded=YES;}
+ UIWindow *w=self.button.window;if(!w)return;
  CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
- CGPoint t=[g translationInView:w],c=self.button.center;
- CGFloat hw=self.button.bounds.size.width*.5,hh=self.button.bounds.size.height*.5;
- c.x=MAX(CGRectGetMinX(r)+hw,MIN(CGRectGetMaxX(r)-hw,c.x+t.x));
- c.y=MAX(CGRectGetMinY(r)+hh,MIN(CGRectGetMaxY(r)-hh,c.y+t.y));
+ CGPoint t=[g translationInView:w], c=self.button.center;
+ c.x=MAX(CGRectGetMinX(r)+24,MIN(CGRectGetMaxX(r)-24,c.x+t.x));
+ c.y=MAX(CGRectGetMinY(r)+24,MIN(CGRectGetMaxY(r)-24,c.y+t.y));
  self.button.center=c;[g setTranslation:CGPointZero inView:w];
- if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
-  CGFloat f=(c.y-CGRectGetMinY(r)-hh)/MAX(1,r.size.height-hh*2);
+ if(g.state==UIGestureRecognizerStateEnded || g.state==UIGestureRecognizerStateCancelled){
+  CGFloat f=(c.y-CGRectGetMinY(r)-24)/MAX(1,r.size.height-44);
   [NSUserDefaults.standardUserDefaults setObject:@{@"left":@(c.x<CGRectGetMidX(r)),@"y":@(MAX(0,MIN(1,f)))} forKey:[self positionKey]];
-  self.dragging=NO;if(MangoDesktopProcess())self.desktopExpanded=NO;[self place:w];
+  [self place:w];
  }
 }
 - (void)mangoStartFromWindow:(UIWindow *)w direction:(CGFloat)sign{
@@ -472,13 +372,7 @@ static BOOL MangoDesktopVisible(void){
  [vc presentViewController:note animated:YES completion:nil];
 }
 - (void)edit {
- if(MangoDesktopProcess()){
-  self.desktopExpanded=!self.desktopExpanded;NSUInteger token=++self.collapseToken;
-  [UIView animateWithDuration:.22 animations:^{[self place:self.overlay];}];
-  if(self.desktopExpanded)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(token==self.collapseToken&&!self.dragging){self.desktopExpanded=NO;[self place:self.overlay];}});
-  return;
- }
- UIWindow *window=self.contentWindow?:MangoContentWindow();UIViewController *vc=window.rootViewController;
+ UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(window,0))return;
  stop();NSDictionary *c=config();
@@ -532,7 +426,7 @@ static MangoEdge *edge;
  if(event.type==UIEventTypeTouches){
   for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){
    gestureGeneration++;if(active)stop();mangoTrackedTouch=nil;mangoTouchSurface=nil;
-   if([t.window isKindOfClass:MangoOverlayWindow.class]||[t.view isKindOfClass:UIControl.class]||MangoOwnPanel(t.view))break;
+   if([t.view isKindOfClass:UIControl.class]||MangoOwnPanel(t.view))break;
    UIScrollView *candidate=scrollAncestor(t.view,NO,YES)?:scrollAncestor(t.view,YES,YES);
    if(candidate){lastTouchedScroll=candidate;mangoTouchSurface=candidate;mangoTrackedTouch=t;mangoTouchOrigin=[t locationInView:t.window];mangoTouchTime=t.timestamp;}
    break;
@@ -555,22 +449,12 @@ static MangoEdge *edge;
 %end
 %ctor{
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
- if(!bid||(!MangoDesktopProcess()&&![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]))return;
- if(!MangoDesktopProcess()){
-  driver=[MangoScrollDriver new]; %init;
-  [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
-  [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
- }
+ if(!bid || [bid isEqualToString:@"com.apple.springboard"]  || ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])return;
+ driver=[MangoScrollDriver new]; %init;
  dispatch_async(dispatch_get_main_queue(), ^{
-  edge=[MangoEdge new];
-  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){[edge refresh];}];
-  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
-  for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
-   [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-    if([n.object isKindOfClass:MangoOverlayWindow.class])return;
-    dispatch_async(dispatch_get_main_queue(),^{[edge refresh];});
-   }];
-  }
-  [edge refresh];
+ edge=[MangoEdge new];
+ [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer){if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)[edge refresh];}];
  });
+ [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+ [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
 }

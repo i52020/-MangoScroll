@@ -40,3 +40,6 @@ Ultra-sensitive gesture mode is the default (3.0); the adjustable range is 0.5�
 
 ## Beta7.5
 Chinese display name: 芒果自动滑动. Package description: Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统. Replaces the in-app button's content-window attachment with a separate non-key touch-through overlay window. The glass-style mango button has a persistent per-process edge position. The SpringBoard-only desktop branch shows a compact edge tab when a visible unlocked home screen is positively identified, expands on tap, and retracts after four seconds. No scrolling hooks are installed in SpringBoard. The desktop detection uses guarded private selectors and a visible-home-view fallback; compatibility and stability require device validation. The package does not claim iOS 26 native Liquid Glass APIs on iOS 16/17.
+
+### Beta7.5 stage 1 (isolation build)
+Restores the successfully built Beta7.3 scrolling and in-app window lifecycle, adding only the glass appearance and preserving the current Chinese metadata. The full desktop/independent-window implementation remains in the pre-isolation commit b560fcb232f9b5dbbf8b943cf3c9576d766349cc. Desktop collection and persistent overlay are intentionally disabled until separate build validation.
