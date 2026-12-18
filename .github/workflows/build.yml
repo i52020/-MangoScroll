@@ -1,0 +1,80 @@
+name: 芒果自动滚动 Beta4 编译
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.scheme }}
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: rootless
+            theos_repo: theos/theos
+            architecture: iphoneos-arm64
+          - scheme: roothide
+            theos_repo: roothide/theos
+            architecture: iphoneos-arm64e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        env:
+          THEOS_REPO: ${{ matrix.theos_repo }}
+        run: |
+          set -euo pipefail
+          brew install ldid dpkg make
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          export THEOS="$RUNNER_TEMP/theos"
+          git clone --recursive "https://github.com/$THEOS_REPO.git" "$THEOS"
+          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+          mkdir -p "$THEOS/sdks"
+          for sdk in "$RUNNER_TEMP/theos-sdks/"*.sdk; do
+            [ -d "$sdk" ] || continue
+            ln -s "$sdk" "$THEOS/sdks/$(basename "$sdk")"
+          done
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          xcodebuild -version
+          git -C "$THEOS" rev-parse HEAD
+      - name: Validate project plists
+        run: |
+          plutil -lint MangoScroll.plist prefs/Resources/Info.plist layout/Library/PreferenceLoader/Preferences/MangoScrollPrefs.plist
+      - name: Compile and package
+        env:
+          SCHEME: ${{ matrix.scheme }}
+        run: |
+          set -euo pipefail
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$SCHEME" -j"$(sysctl -n hw.ncpu)"
+      - name: Verify DEB
+        env:
+          EXPECTED_ARCH: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(packages/*.deb)
+          test "${#packages[@]}" -eq 1
+          deb="${packages[0]}"
+          dpkg-deb -I "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = com.mango.scroll
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
+          version="$(dpkg-deb -f "$deb" Version)"
+          [[ "$version" == 0.1.0~beta4* ]]
+          dpkg-deb -c "$deb"
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
+          find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
+          find "$RUNNER_TEMP/package" -name MangoScrollPrefs.bundle -print | grep .
+          shasum -a 256 "$deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MangoScroll-Beta4-${{ matrix.scheme }}
+          path: packages/*.deb
+          if-no-files-found: error
