@@ -31,3 +31,6 @@ Repair the Beta6 disabled-by-default configuration regression: use a versioned s
 
 ## Beta7.1
 Regression isolation: restore the Beta5 scrolling engine (chat scrolling previously confirmed by user), retain the app list controls and Settings app entry, restore legacy configuration domain reads/writes, add read-only fallback preference file reads, and discard stale persisted mode overrides. The edge control displays configuration status, offers explicit session-only opt-in if selection data is unavailable, and reports failed scroll startup. The Beta6 experimental collection/accessibility paging changes have been rolled back pending device-specific video investigation. Device validation is still required.
+
+## Beta7.2
+Increases default gesture sensitivity from 1.0 to 1.8 and expands the adjustable upper bound to 3.0. A passive touch-end fallback uses the same gesture validation and generation guard as the scroll-view callback; original UIKit touch delivery is preserved. Reintroduces only the native full-screen collection item paging helper from Beta6, not its complete experimental engine. Configuration diagnostics and system Settings support remain. User reported intermittent video and scrolling success on Beta6; Beta7.2 still requires device validation.
