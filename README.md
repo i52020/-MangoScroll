@@ -13,3 +13,6 @@ Experimental smart video mode (4): visible AVPlayerLayer player only, completion
 
 ## Beta4.1
 Settings compatibility hotfix: use PSViewController and link Preferences.framework; guard LaunchServices app enumeration and malformed stored app preferences. Scrolling hooks unchanged. Requires device verification on iOS 17.0.
+
+## Beta4.2
+Rebuilt settings UI with searchable app list, app icons and inline detail view. Removed nested private Settings controller navigation to avoid the suspected iOS 17 app-selection crash. Actual crash cause requires a device log; no device test yet. Scrolling engine unchanged.
