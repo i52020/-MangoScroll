@@ -19,3 +19,6 @@ Rebuilt settings UI with searchable app list, app icons and inline detail view. 
 
 ## Beta4.3
 Reuses the Mango-SilentShortcuts17 brand gradient card, original Mango logo, purple accent, light/dark palette and about section. Retains searchable application list and inline per-app settings from Beta4.2. No changes to the scrolling engine or preference domain. No device verification yet.
+
+## Beta5
+Expanded gesture thresholds, defer start until UIKit completes tracking, support read-only UITextView and horizontal paging, remember last touched scrolling surface, and add explicit forward/reverse start from the edge control. Video-player disappearance now permits bounded timed fallback. Custom non-UIScrollView rendering and proprietary player completion are not universally supported. No device verification yet.
