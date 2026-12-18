@@ -2,7 +2,7 @@ Package: com.mango.scroll
 Name: 芒果自动滑动
 Version: 0.1.0~beta7-4
 Architecture: iphoneos-arm64
-Description: Mango 为大家开发了自动滑动的插件
+Description: Mango 为大家开发了屏蔽快捷指令通知的插件，支持 iOS16 及以上系统
 Maintainer: Mango
 Author: Mango; original UIScroller by Dega
 Section: Tweaks
