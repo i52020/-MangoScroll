@@ -476,6 +476,95 @@ static BOOL MangoChatSurface(UIScrollView *v){
  }
  return NO;
 }
+// Douyin selects the mode from the active surface, not the last setting for the app.
+// Positive messaging signals take precedence over video players retained behind a pushed page.
+static BOOL MangoDouyinMessageName(NSString *name){
+ name=name.lowercaseString;
+ for(NSString *key in @[@"aweim",@"awemessage",@"awesocialmessage",@"awenotification",@"awechat",@"awemeim",@"conversation",@"chatmessage",@"chatview",@"chatcontroller",@"chatlist",@"messagelist",@"messagecenter",@"messageview",@"messagecontroller",@"inbox",@"privatemessage",@"notificationlist",@"notificationcenter",@"socialnotification",@"commentlist",@"commentpanel",@"commentview",@"commentcontroller"]){
+  if([name containsString:key])return YES;
+ }
+ return NO;
+}
+static BOOL MangoDouyinMessageSurface(UIScrollView *v){
+ if(MangoChatSurface(v))return YES;
+ UIView *host=MangoScrollHost(v);
+ for(UIResponder *r=host;r;r=r.nextResponder){
+  if(MangoDouyinMessageName(NSStringFromClass(r.class)))return YES;
+  if([r isKindOfClass:UIViewController.class]){
+   UIViewController *vc=(UIViewController *)r;
+   NSString *title=vc.navigationItem.title?:vc.title;
+   if([@[@"消息",@"私信",@"聊天",@"聊天记录",@"通知",@"互动消息",@"系统通知",@"评论",@"消息通知"] containsObject:title?:@""])return YES;
+   UITabBarController *tab=vc.tabBarController;
+   NSString *selected=tab.selectedViewController.tabBarItem.title;
+   if([@[@"消息",@"私信",@"通知"] containsObject:selected?:@""])return YES;
+  }
+  if([r isKindOfClass:UIWindow.class])break;
+ }
+ return NO;
+}
+static BOOL MangoDouyinFeedSurface(UIScrollView *v){
+ for(UIResponder *r=MangoScrollHost(v);r;r=r.nextResponder){
+  NSString *name=NSStringFromClass(r.class).lowercaseString;
+  for(NSString *key in @[@"awerecommend",@"awefeed",@"awemefeed",@"awefeeds",@"awelongvideo",@"aweshortvideo",@"awevideoplayer",@"videofeed",@"feedvideo",@"feedplayer",@"feedcollection",@"videopage"]){
+   if([name containsString:key])return YES;
+  }
+  if([r isKindOfClass:UIWindow.class])break;
+ }
+ if(v.pagingEnabled)return YES;
+ if([v isKindOfClass:UICollectionView.class]){
+  UICollectionView *cv=(UICollectionView *)v;
+  CGFloat height=cv.bounds.size.height;
+  @try{
+   for(NSIndexPath *ip in cv.indexPathsForVisibleItems){
+    UICollectionViewLayoutAttributes *a=[cv layoutAttributesForItemAtIndexPath:ip];
+    if(a&&height>=120&&a.size.height>=height*.70&&a.size.width>=cv.bounds.size.width*.65)return YES;
+   }
+  }@catch(NSException *e){}
+ }
+ return NO;
+}
+static BOOL MangoDouyinPlayerOnSurface(UIScrollView *v){
+ UIWindow *w=v.window;
+ if(!w)return NO;
+ UIView *host=MangoScrollHost(v);
+ if(!host)return NO;
+ // Only use players attached to this visible scrolling surface, not background feeds.
+ for(id engine in mangoTTEngines.allObjects){
+  @try{
+   UIView *pv=MangoTTView(engine);
+   if(pv&&pv.window==w&&[pv isDescendantOfView:host]&&MangoVisibleOnPage(pv)){
+    CGRect r=CGRectIntersection([pv convertRect:pv.bounds toView:w],w.bounds);
+    if(!CGRectIsNull(r)&&r.size.width*r.size.height>=w.bounds.size.width*w.bounds.size.height*.12)return YES;
+   }
+  }@catch(NSException *e){}
+ }
+ NSMutableSet<AVPlayer *> *players=[NSMutableSet set];NSUInteger count=0;
+ MangoFindVideoLayers(host.layer,w.layer,w.bounds,players,0,&count);
+ for(AVPlayer *p in players)if(MangoHasVideo(p.currentItem))return YES;
+ return NO;
+}
+static NSInteger MangoDouyinMode(UIScrollView *v){
+ if(MangoDouyinMessageSurface(v))return 0;
+ if(MangoDouyinFeedSurface(v)||MangoDouyinPlayerOnSurface(v))return 4;
+ // A standard list with no identified video feed is a reading surface. Ambiguous
+ // custom scrolling surfaces stay in video-wait mode, never skip an unfinished video.
+ if([v isKindOfClass:UITableView.class])return 0;
+ if([v isKindOfClass:UICollectionView.class]){
+  UICollectionView *cv=(UICollectionView *)v;
+  @try{
+   NSArray<NSIndexPath *> *items=cv.indexPathsForVisibleItems;
+   if(items.count>=2){
+    BOOL allSmall=YES;
+    for(NSIndexPath *ip in items){
+     UICollectionViewLayoutAttributes *a=[cv layoutAttributesForItemAtIndexPath:ip];
+     if(!a||a.size.height>=cv.bounds.size.height*.55){allSmall=NO;break;}
+    }
+    if(allSmall)return 0;
+   }
+  }@catch(NSException *e){}
+ }
+ return 4;
+}
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
  UICollectionView *cv=(UICollectionView *)v;
@@ -514,7 +603,10 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4||!usable(v,axisX))return NO;
  stop();active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)|| (m==4&&MangoChatSurface(v)))m=0;
- mode=(v.pagingEnabled&&m!=4)?1:m;
+ if(MangoDouyin()){
+  mode=MangoDouyinMode(v);
+  mangoVideoStatus=mode==0?@"抖音：消息或普通列表，连续滑动":@"抖音：视频页面，等待播放完成";
+ }else mode=(v.pagingEnabled&&m!=4)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(velocity)/150)));
  interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));
@@ -600,7 +692,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  __weak UIScrollView *weakView=candidate;
  dispatch_async(dispatch_get_main_queue(),^{
   if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed||mangoStopTouch)return;
-  if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity]){mangoStartedGeneration=generation;mangoGestureStatus=[NSString stringWithFormat:@"已启动：%@",NSStringFromClass(weakView.class)];}
+  if([self startIn:weakView axisX:axisX direction:distance<0?1:-1 velocity:velocity]){mangoStartedGeneration=generation;mangoGestureStatus=[NSString stringWithFormat:@"已启动：%@%@",NSStringFromClass(weakView.class),MangoDouyin()?(mode==4?@" · 看完再滑":@" · 连续滑动"):@""];}
   else mangoGestureStatus=@"容器已识别，但启动未成功";
  });
 }
@@ -801,10 +893,10 @@ static BOOL MangoDesktopVisible(void){
  title.userInteractionEnabled=YES;
  [title addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyInfo:)]];
  UILabel *subtitle=[self label:@"轻轻一滑，慢慢看" size:13 bold:NO];
- self.choices=[[UISegmentedControl alloc]initWithItems:@[@"连续滑动",@"定时翻页",@"看完再滑"]];
+ self.choices=[[UISegmentedControl alloc]initWithItems:MangoDouyin()?@[@"智能切换"]:@[@"连续滑动",@"定时翻页",@"看完再滑"]];
  self.choices.selectedSegmentTintColor=[UIColor colorWithRed:.97 green:.73 blue:.86 alpha:.85];
  [self.choices setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
- self.choices.selectedSegmentIndex=self.chosenMode==4?2:self.chosenMode==1?1:0;
+ self.choices.selectedSegmentIndex=MangoDouyin()?0:self.chosenMode==4?2:self.chosenMode==1?1:0;
  [self.choices addTarget:self action:@selector(changeMode) forControlEvents:UIControlEventValueChanged];
  [self.choices.heightAnchor constraintEqualToConstant:36].active=YES;
  self.hint=[self label:@"" size:13 bold:NO];[self updateHint];
@@ -843,11 +935,13 @@ static BOOL MangoDesktopVisible(void){
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
+ if(MangoDouyin()){self.hint.text=@"消息连续滑动 · 视频看完再滑";return;}
  if(self.chosenMode==4)self.hint.text=@"等待视频播放完毕，不提前跳过";
  else if(self.chosenMode==1)self.hint.text=[NSString stringWithFormat:@"每 %.0f 秒翻一页 · 间隔在设置中调整",self.seconds];
  else self.hint.text=@"适合阅读和聊天记录 · 触摸即可暂停";
 }
 - (void)changeMode{
+ if(MangoDouyin()){self.chosenMode=4;[self updateHint];return;}
  self.chosenMode=self.choices.selectedSegmentIndex==2?4:self.choices.selectedSegmentIndex==1?1:0;[self updateHint];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
@@ -1163,11 +1257,11 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.3 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.4 · %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],mangoGestureStatus,videoInfo];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
-  mangoSessionMode=m;
+  mangoSessionMode=MangoDouyin()?4:m;
   [weakSelf mangoStartFromWindow:weakWindow direction:1];
  };
  [vc presentViewController:panel animated:YES completion:nil];

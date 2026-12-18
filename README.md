@@ -67,3 +67,6 @@ User-provided pastel scroll icon for Preferences entry and settings header. Pres
 
 ### 1.1beta8.3
 Fixes 8.2 icon-path compile error. Telegram/Swiftgram adapter recognizes the hidden ListViewScroller and its borrowed pan recognizer on the visible host, based on Telegram-iOS Display/Source/ListView.swift and ListViewScroller.swift. Only the identified engine bypasses hidden-view rejection; chat scrolls continuously, without synthetic taps. A touch during automatic scrolling stops the driver and cancels its page animation; the same touch cannot restart it. A fresh swipe can restart. Telegram installed binaries and fork variants still need real-device confirmation.
+
+### 1.1beta8.4
+Douyin page-aware automatic mode: message, chat, notification and comment screens use continuous scrolling, feed/paging/video surfaces use playback-completion scrolling, and ambiguous custom surfaces conservatively wait. The quick menu shows one automatic mode for Douyin; the preferences keep a native-mode opt-out. A touch still stops the current scroll; a new swipe on another page selects its mode afresh. No fixed-duration fallback. Actual Douyin runtime class names and playback signals require device validation.
