@@ -482,7 +482,7 @@ static BOOL MangoDesktopVisible(void){
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||MangoPanelVisible(window,0))return;
  stop();NSDictionary *c=config();
- NSString *msg=[NSString stringWithFormat:@"Beta7.4 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
+ NSString *msg=[NSString stringWithFormat:@"0.1beta7.4 · %@\n%@\n当前模式：%@",NSBundle.mainBundle.bundleIdentifier,c[@"configStatus"],@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"智能视频"][MAX(0,MIN(4,[c[@"mode"] integerValue]))]];
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滑动" message:msg preferredStyle:UIAlertControllerStyleAlert];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  if([c[@"selectionMissing"] boolValue]&&![c[@"enabled"] boolValue]){
