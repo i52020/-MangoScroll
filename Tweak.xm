@@ -4,7 +4,49 @@
 #import <objc/runtime.h>
 #import <math.h>
 #import <AVFoundation/AVFoundation.h>
+#import <dlfcn.h>
+static NSString *MangoMirrorPath(void){
+ Dl_info info={0};
+ if(dladdr((const void *)&MangoMirrorPath,&info)&&info.dli_fname){
+  NSString *image=[NSString stringWithUTF8String:info.dli_fname];
+  for(NSString *marker in @[@"/Library/PreferenceBundles/",@"/Library/MobileSubstrate/DynamicLibraries/",@"/usr/lib/TweakInject/"]){
+   NSRange r=[image rangeOfString:marker];
+   if(r.location!=NSNotFound){
+    NSString *prefix=[image substringToIndex:r.location];
+    return [prefix stringByAppendingString:@"/var/mobile/Library/Preferences/com.mango.scroll.shared.plist"];
+   }
+  }
+ }
+ return nil;
+}
+static NSDictionary *MangoValidSnapshot(id obj){
+ if(![obj isKindOfClass:NSDictionary.class])return nil;
+ return [obj[@"Apps"] isKindOfClass:NSDictionary.class]&&[obj[@"Enabled"] isKindOfClass:NSNumber.class]?obj:nil;
+}
+static NSDictionary *MangoSharedSnapshot(NSString *domain){
+ CFStringRef app=(__bridge CFStringRef)domain;
+ CFPreferencesSynchronize(app,kCFPreferencesCurrentUser,kCFPreferencesAnyHost);
+ CFPreferencesAppSynchronize(app);
+ id direct=CFBridgingRelease(CFPreferencesCopyValue(CFSTR("MangoSnapshot"),app,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));
+ id normal=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("MangoSnapshot"),app));
+ NSDictionary *best=MangoValidSnapshot(direct)?:MangoValidSnapshot(normal);
+ NSDictionary *other=MangoValidSnapshot(normal);
+ if(other&&[other[@"Revision"] doubleValue]>[best[@"Revision"] doubleValue])best=other;
+ NSString *path=MangoMirrorPath();
+ NSDictionary *mirror=path?MangoValidSnapshot([NSDictionary dictionaryWithContentsOfFile:path]):nil;
+ if(mirror&&(!best||[mirror[@"Revision"] doubleValue]>[best[@"Revision"] doubleValue]))best=mirror;
+ if(best)return best;
+ id apps=CFBridgingRelease(CFPreferencesCopyValue(CFSTR("Apps"),app,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));
+ if(![apps isKindOfClass:NSDictionary.class])apps=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),app));
+ id enabled=CFBridgingRelease(CFPreferencesCopyValue(CFSTR("Enabled"),app,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));
+ if(![enabled isKindOfClass:NSNumber.class])enabled=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Enabled"),app));
+ if(![apps isKindOfClass:NSDictionary.class]&&![enabled isKindOfClass:NSNumber.class])return nil;
+ return @{@"Apps":[apps isKindOfClass:NSDictionary.class]?apps:@{},@"Enabled":[enabled isKindOfClass:NSNumber.class]?enabled:@YES,@"Revision":@0};
+}
+
+
 static NSString *const Domain=@"com.mango.scroll.settings";
+static BOOL mangoLocalSessionEnabled=NO;
 static __weak UIScrollView *active;
 static __weak UIView *mangoAccessibilityPager;
 static __weak UIWindow *mangoPageWindow;
@@ -49,23 +91,41 @@ static BOOL readyForVideoPage(UIView *v, CFTimeInterval now){
 }
 static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; mangoAccessibilityPager=nil; mangoPageWindow=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; resetVideo(); }
 static NSDictionary *config(void){
- CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
- NSDictionary *all=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),(__bridge CFStringRef)Domain));
- id enabled=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Enabled"),(__bridge CFStringRef)Domain));
- NSString *bid=NSBundle.mainBundle.bundleIdentifier;
- BOOL video=MangoVideoApp(bid);
+ NSDictionary *snapshot=MangoSharedSnapshot(Domain);
+ NSDictionary *all=snapshot[@"Apps"];id enabled=snapshot[@"Enabled"];
+ NSString *bid=NSBundle.mainBundle.bundleIdentifier;BOOL video=MangoVideoApp(bid);
  NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?1:0),@"speed":@65,@"interval":@10,@"sensitivity":@1} mutableCopy];
- if (bid.length && [all isKindOfClass:NSDictionary.class] && [all[bid] isKindOfClass:NSDictionary.class]) {
-  NSDictionary *stored=all[bid];for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
+ id stored=bid.length?all[bid]:nil;
+ if([stored isKindOfClass:NSDictionary.class]){
+  if(!stored[@"enabled"])d[@"enabled"]=@YES;
+  for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
  }
- if([enabled isKindOfClass:NSNumber.class] && ![enabled boolValue]) d[@"enabled"]=@NO;
- id localMode=[NSUserDefaults.standardUserDefaults objectForKey:@"com.mango.scroll.localMode"]; if([localMode isKindOfClass:NSNumber.class])d[@"mode"]=localMode;
- id local=[NSUserDefaults.standardUserDefaults objectForKey:@"com.mango.scroll.localInterval"]; if([local isKindOfClass:NSNumber.class])d[@"interval"]=local;
+ BOOL unavailable=!snapshot||([snapshot[@"Revision"] doubleValue]<=0&&!all.count);
+ BOOL globallyDisabled=[enabled isKindOfClass:NSNumber.class]&&![enabled boolValue];
+ if(unavailable&&!globallyDisabled&&mangoLocalSessionEnabled)d[@"enabled"]=@YES;
+ if(globallyDisabled)d[@"enabled"]=@NO;
+ d[@"configUnavailable"]=@(unavailable&&!globallyDisabled);
+ id localMode=[NSUserDefaults.standardUserDefaults objectForKey:@"com.mango.scroll.localMode"];if([localMode isKindOfClass:NSNumber.class])d[@"mode"]=localMode;
+ id local=[NSUserDefaults.standardUserDefaults objectForKey:@"com.mango.scroll.localInterval"];if([local isKindOfClass:NSNumber.class])d[@"interval"]=local;
  return d;
+}
+static BOOL MangoIsSettings(void){return [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.Preferences"];}
+static BOOL MangoOwnPanel(UIView *view){
+ if(!MangoIsSettings())return NO;
+ Class cls=NSClassFromString(@"MangoScrollPrefsController");if(!cls)return NO;
+ for(UIResponder *r=view;r;r=r.nextResponder)if([r isKindOfClass:cls])return YES;
+ return NO;
+}
+static BOOL MangoPanelVisible(UIView *view,NSUInteger depth){
+ if(!MangoIsSettings()||!view||!view.window||view.hidden||view.alpha<0.01||depth>25)return NO;
+ if(view.superview&&!CGRectIntersectsRect([view convertRect:view.bounds toView:view.window],view.window.bounds))return NO;
+ if(MangoOwnPanel(view))return YES;
+ for(UIView *child in view.subviews)if(MangoPanelVisible(child,depth+1))return YES;
+ return NO;
 }
 // Restrict selection to visible native scrolling surfaces, including read-only UITextView and WKWebView scroll views.
 static BOOL usable(UIScrollView *v, BOOL axisX){
- if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60)return NO;
+ if(!v || !v.window || v.hidden || v.alpha<0.01 || !v.scrollEnabled || v.bounds.size.width<60 || v.bounds.size.height<60||MangoOwnPanel(v))return NO;
  if([v isKindOfClass:UITextView.class]&&(((UITextView *)v).editable||v.isFirstResponder))return NO;
  UIEdgeInsets i=v.adjustedContentInset;
  CGFloat range=axisX?v.contentSize.width+i.left+i.right-v.bounds.size.width:v.contentSize.height+i.top+i.bottom-v.bounds.size.height;
@@ -158,7 +218,7 @@ static BOOL MangoAccessibilityPage(UIView *v,CGFloat sign){
  [mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];return YES;
 }
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
- if(!window)return NO;
+ if(!window||MangoPanelVisible(window,0))return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return NO;
  BOOL paging=m==1||m==4;
@@ -182,7 +242,7 @@ static BOOL MangoAccessibilityPage(UIView *v,CGFloat sign){
 }
 - (void)tick:(CADisplayLink *)s{
  UIScrollView *v=active;
- if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){stop();return;}
+ if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||MangoOwnPanel(v)){stop();return;}
  if(!v&&mangoAccessibilityPager){
   UIView *target=mangoAccessibilityPager;UIWindow *w=mangoPageWindow;
   if(!w||!target.window||target.window!=w){stop();return;}
@@ -240,7 +300,7 @@ static BOOL MangoAccessibilityPage(UIView *v,CGFloat sign){
 }
 - (void)pan:(UIPanGestureRecognizer *)g{
  UIScrollView *v=(UIScrollView *)g.view;
- if(g.state!=UIGestureRecognizerStateEnded||!v.window||!v.scrollEnabled)return;
+ if(g.state!=UIGestureRecognizerStateEnded||!v.window||!v.scrollEnabled||MangoOwnPanel(v))return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return;
  CGPoint d=[g translationInView:v],vel=[g velocityInView:v];
@@ -280,7 +340,7 @@ static MangoScrollDriver *driver;
   for(UIWindow *candidate in ((UIWindowScene *)scene).windows)if(candidate.isKeyWindow && candidate.windowLevel==UIWindowLevelNormal){w=candidate;break;}
   if(w)break;
  }
- if(!w || ![c[@"enabled"] boolValue] || [c[@"mode"] integerValue]==3){[self.button removeFromSuperview];return;}
+ if(!w||MangoPanelVisible(w,0)||(![c[@"enabled"] boolValue]&&![c[@"configUnavailable"] boolValue])||[c[@"mode"] integerValue]==3){if(mangoDisplayLink)stop();[self.button removeFromSuperview];return;}
  if(!self.button){
   self.button=[UIButton buttonWithType:UIButtonTypeSystem];
   self.button.backgroundColor=[UIColor colorWithRed:.73 green:.30 blue:.70 alpha:.86];
@@ -313,6 +373,13 @@ static MangoScrollDriver *driver;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc || [vc isKindOfClass:UIAlertController.class])return;
  stop();
+ NSDictionary *current=config();
+ if([current[@"configUnavailable"] boolValue]&&![current[@"enabled"] boolValue]){
+  UIAlertController *note=[UIAlertController alertControllerWithTitle:@"配置暂未同步" message:@"当前 App 无法读取系统设置中的共享配置。可仅在本次应用运行期间手动启用；不会修改其他应用的选择。" preferredStyle:UIAlertControllerStyleAlert];
+  [note addAction:[UIAlertAction actionWithTitle:@"本次运行启用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){mangoLocalSessionEnabled=YES;[self refresh];}]];
+  [note addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+  [vc presentViewController:note animated:YES completion:nil];return;
+ }
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"芒果自动滚动" message:@"视频建议先尝试定时自动翻页；识别到播放器时可选择智能视频。翻页间隔 2–4000 秒。" preferredStyle:UIAlertControllerStyleAlert];
  __weak UIWindow *weakWindow=self.button.window;
  for(NSNumber *videoMode in @[@1,@4]){
@@ -343,24 +410,15 @@ static MangoScrollDriver *driver;
  NSString *title=[m integerValue]==4?@"智能视频识别":[m integerValue]==1?@"定时翻页":[m integerValue]==2?@"智能滚动":@"连续滚动";
  [a addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[NSUserDefaults.standardUserDefaults setObject:m forKey:@"com.mango.scroll.localMode"];}]];
  }
- [a addAction:[UIAlertAction actionWithTitle:@"跟随系统设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[NSUserDefaults.standardUserDefaults removeObjectForKey:@"com.mango.scroll.localMode"];}]];
+ [a addAction:[UIAlertAction actionWithTitle:@"跟随系统设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[NSUserDefaults.standardUserDefaults removeObjectForKey:@"com.mango.scroll.localMode"];[NSUserDefaults.standardUserDefaults removeObjectForKey:@"com.mango.scroll.localInterval"];}]];
  [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  __weak UIAlertController *weakAlert=a;
  [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
   NSString *value=weakAlert.textFields.firstObject.text; NSScanner *scanner=[NSScanner scannerWithString:value?:@""]; NSInteger n=0;
   if(![scanner scanInteger:&n] || !scanner.isAtEnd)return;
   n=MAX(2,MIN(4000,n));
-  CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
-  id old=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Apps"),(__bridge CFStringRef)Domain));
-  NSMutableDictionary *all=[old isKindOfClass:NSDictionary.class]?[old mutableCopy]:[NSMutableDictionary dictionary];
-  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
-  NSMutableDictionary *d=[all[bid] isKindOfClass:NSDictionary.class]?[all[bid] mutableCopy]:[NSMutableDictionary dictionary];
-  d[@"interval"]=@(n);all[bid]=d;
-  CFPreferencesSetAppValue(CFSTR("Apps"),(__bridge CFPropertyListRef)all,(__bridge CFStringRef)Domain);
-  BOOL saved=CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
-  // Local fallback for sandboxed app preference writes.
-  if(saved)[NSUserDefaults.standardUserDefaults removeObjectForKey:@"com.mango.scroll.localInterval"];
-  else [NSUserDefaults.standardUserDefaults setObject:@(n) forKey:@"com.mango.scroll.localInterval"];
+  // App-local controls must not overwrite the shared configuration from a sandboxed process.
+  [NSUserDefaults.standardUserDefaults setObject:@(n) forKey:@"com.mango.scroll.localInterval"];
  }]];
  [vc presentViewController:a animated:YES completion:nil];
 }
@@ -390,7 +448,7 @@ static MangoEdge *edge;
 %end
 %ctor{
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
- if(!bid || [bid isEqualToString:@"com.apple.springboard"] || [bid isEqualToString:@"com.apple.Preferences"] || ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])return;
+ if(!bid || [bid isEqualToString:@"com.apple.springboard"]  || ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])return;
  driver=[MangoScrollDriver new]; %init;
  dispatch_async(dispatch_get_main_queue(), ^{
  edge=[MangoEdge new];
