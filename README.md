@@ -10,3 +10,6 @@ Regression checklist: compile both schemes; inspect dpkg metadata, dylib archite
 
 ## Beta4
 Experimental smart video mode (4): visible AVPlayerLayer player only, completion notification or near-end/loop progress detection. Unknown player falls back to configured interval; once a valid player is seen, loss of visibility does not trigger timed paging. Proprietary Douyin player is not verified. Edge menu mode override is local per app; choose follow system settings to remove it. Continuous mode also shows edge button. No compile/device test.
+
+## Beta4.1
+Settings compatibility hotfix: use PSViewController and link Preferences.framework; guard LaunchServices app enumeration and malformed stored app preferences. Scrolling hooks unchanged. Requires device verification on iOS 17.0.
