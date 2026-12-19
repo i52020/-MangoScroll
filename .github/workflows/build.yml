@@ -1,4 +1,4 @@
-name: 芒果自动滑动 1.1beta10.0 编译
+name: 芒果自动滑动 1.1beta10.1 编译
 
 on:
   push:
@@ -79,7 +79,7 @@ jobs:
           test "$(dpkg-deb -f "$deb" Description)" = "Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
-          test "$version" = "1.1beta10.0"
+          test "$version" = "1.1beta10.1"
           dpkg-deb -c "$deb"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
@@ -94,6 +94,6 @@ jobs:
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoScroll-1.1beta10.0-${{ matrix.scheme }}
+          name: MangoScroll-1.1beta10.1-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error

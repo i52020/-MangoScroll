@@ -63,6 +63,21 @@ static NSInteger mangoSessionMode=-1;
 static double mangoSessionInterval=0;
 // The quick-panel interval is scoped to this application's own preferences.
 static NSString *const MangoDouyinIntervalKey=@"com.mango.scroll.quick.douyin.interval.v1";
+static NSString *const MangoNovelIntervalKey=@"com.mango.scroll.quick.novel.interval.v1";
+static NSString *const MangoNovelModeKey=@"com.mango.scroll.quick.novel.enabled.v1";
+static CFTimeInterval mangoNovelBottomSince,mangoNovelDeadline,mangoNovelNextScan,mangoNovelTransitionAt;
+static double mangoNovelRemaining;
+static __weak UIButton *mangoNovelNextButton;
+static __weak UIWindow *mangoNovelWindow;
+static __weak UIView *mangoNovelPage;
+static __weak UIScrollView *mangoNovelOldScroll;
+static NSString *mangoNovelScrollClass;
+static CGFloat mangoNovelOldOffset;
+static NSString *mangoNovelStatus=@"尚未启动小说阅读";
+static BOOL MangoNovelApp(void){
+ NSString *bid=NSBundle.mainBundle.bundleIdentifier;
+ return [@[@"com.dragon.read",@"com.yueyou.cyreader",@"m.qidian.QDReaderAppStore",@"com.tencent.qqreaderiphone"] containsObject:bid?:@""];
+}
 static __weak UIScrollView *active;
 static CADisplayLink *mangoDisplayLink;
 static CGFloat direction, speed, interval;
@@ -795,7 +810,9 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  if(!reached&&!looped)MangoHUDReport(1,MAX(0,duration-progress));
  return reached||looped;
 }
-static void stop(void){ MangoHUDHide();MangoHUDClearSample();mangoForegroundSession=nil;mangoRunningSession=nil;mangoInterruptedSession=nil;mangoHUDReacquiring=NO;mangoHUDPaused=NO;mangoHUDForceNext=NO;mangoHUDTouchPending=NO;mangoHUDTouch=nil;mangoManualContinuation=nil;[mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;mangoTTConsumedOffset=NAN;[mangoTTSamples removeAllObjects];
+static void stop(void){ MangoHUDHide();MangoHUDClearSample();
+ mangoNovelBottomSince=0;mangoNovelDeadline=0;mangoNovelNextScan=0;mangoNovelTransitionAt=0;mangoNovelRemaining=0;
+ mangoNovelNextButton=nil;mangoNovelWindow=nil;mangoNovelPage=nil;mangoNovelOldScroll=nil;mangoNovelScrollClass=nil;mangoForegroundSession=nil;mangoRunningSession=nil;mangoInterruptedSession=nil;mangoHUDReacquiring=NO;mangoHUDPaused=NO;mangoHUDForceNext=NO;mangoHUDTouchPending=NO;mangoHUDTouch=nil;mangoManualContinuation=nil;[mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;mangoTTConsumedOffset=NAN;[mangoTTSamples removeAllObjects];
  mangoStaticModel=nil;mangoStaticItemID=nil;mangoStaticSince=0;mangoStaticLastScan=0;mangoStaticConfirmed=NO;mangoStaticConsumed=NO;mangoStaticReady=NO;mangoTimedKind=0;mangoTimedOffset=NAN;mangoTimedAnchor=nil;
  mangoCurrentFeedModel=nil;mangoCurrentFeedCell=nil;mangoCurrentFeedController=nil;mangoCurrentFeedID=nil;mangoCurrentFeedOffset=NAN;
  mangoClockModel=nil;mangoClockID=nil;mangoClockPrevious=-1;mangoClockMotionAt=0;
@@ -829,10 +846,11 @@ static NSDictionary *config(void){
  // Discard persisted local overrides left by experimental versions. Use only current-session adjustments.
  if(mangoSessionMode>=0)d[@"mode"]=@(mangoSessionMode);
  if(mangoSessionInterval>=2)d[@"interval"]=@(mangoSessionInterval);
- if(MangoDouyin()){
-  id local=[NSUserDefaults.standardUserDefaults objectForKey:MangoDouyinIntervalKey];
+ if(MangoDouyin()||MangoNovelApp()){
+  id local=[NSUserDefaults.standardUserDefaults objectForKey:MangoDouyin()?MangoDouyinIntervalKey:MangoNovelIntervalKey];
   if([local isKindOfClass:NSNumber.class]&&isfinite([local doubleValue])&&[local doubleValue]>=2&&[local doubleValue]<=4000)d[@"interval"]=local;
  }
+ if(MangoNovelApp()&&mangoSessionMode<0&&[NSUserDefaults.standardUserDefaults boolForKey:MangoNovelModeKey])d[@"mode"]=@5;
  return d;
 }
 static BOOL MangoIsSettings(void){return [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.Preferences"];}
@@ -1122,13 +1140,13 @@ static NSInteger MangoDouyinMode(UIScrollView *v){
 }
 static BOOL MangoHUDContextOK(void){
  UIScrollView *v=active;UIWindow *w=v.window;
- if(!mangoDisplayLink||mode!=4||horizontal){mangoHUDStatus=@"非视频翻页状态";return NO;}
+ if(!mangoDisplayLink||(mode!=4&&mode!=5)||horizontal){mangoHUDStatus=@"非倒计时翻页状态";return NO;}
  if(!w||w.hidden||w.alpha<.01||!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)||!MangoVisibleOnPage(v)){mangoHUDStatus=@"当前页面不可见";return NO;}
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){mangoHUDStatus=@"应用或场景不在前台";return NO;}
  // The countdown is a child of the active app's content window, unlike
  // the cross-process edge launcher. A split-screen neighbor may own that
  // launcher; it must not erase this feed's own countdown.
- if(!MangoDouyin()&&MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
+ if(!MangoDouyin()&&!(MangoNovelApp()&&mode==5)&&MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
  if(MangoQuickPanelView(MangoPageView(w))){mangoHUDStatus=@"快捷面板打开";return NO;}
  CGRect kb=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
  if(mangoHUDKeyboard||(!CGRectIsNull(kb)&&!CGRectIsEmpty(kb)&&kb.size.height>MAX(12,w.safeAreaInsets.bottom+8))){mangoHUDStatus=@"键盘避让";return NO;}
@@ -1225,6 +1243,7 @@ static void MangoHUDRender(void){
  if(!mangoCountdownHUD)mangoCountdownHUD=[[MangoCountdownHUD alloc]initWithFrame:frame];
  if(mangoCountdownHUD.superview!=w){[mangoCountdownHUD removeFromSuperview];[w addSubview:mangoCountdownHUD];}
  mangoCountdownHUD.frame=frame;
+ mangoCountdownHUD.nextButton.accessibilityLabel=mode==5?@"下一章":@"下一条作品";
  if(![mangoCountdownHUD.timeLabel.text isEqualToString:title])mangoCountdownHUD.timeLabel.text=title;
  NSString *pauseLabel=mangoHUDPaused?@"继续自动切换":@"暂停自动切换";
  if(![mangoCountdownHUD.pauseButton.accessibilityLabel isEqualToString:pauseLabel]){
@@ -1232,7 +1251,7 @@ static void MangoHUDRender(void){
   UIImageSymbolConfiguration *symbols=[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold];
   [mangoCountdownHUD.pauseButton setImage:[UIImage systemImageNamed:mangoHUDPaused?@"play.fill":@"pause.fill" withConfiguration:symbols] forState:UIControlStateNormal];
  }
- [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
+ [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -1261,6 +1280,141 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  }@catch(NSException *e){NSLog(@"MangoScroll collection page: %@",e.name);return NO;}
 }
 
+// Experimental native continuous-reader adapter. Only use an explicitly
+// identified reader and one visible, enabled, exact next-chapter button.
+// Never synthesize coordinates, dismiss purchase prompts or retry an action.
+static BOOL MangoNovelReaderSurface(UIScrollView *v){
+ if(!MangoNovelApp()||!v||MangoQuickPanelView(v))return NO;
+ for(UIResponder *r=v;r;r=r.nextResponder){
+  NSString *name=NSStringFromClass(r.class).lowercaseString;
+  for(NSString *key in @[@"reader",@"reading",@"readview",@"readcontroller",@"chapter",@"bookread",@"novelread"]){
+   if([name containsString:key])return YES;
+  }
+  if([r isKindOfClass:UIWindow.class])break;
+ }
+ if([v isKindOfClass:UITextView.class]){
+  UITextView *t=(UITextView *)v;
+  return !t.editable&&t.text.length>=300;
+ }
+ return NO;
+}
+static NSString *MangoNovelControlTitle(UIButton *button){
+ return [(button.currentTitle.length?button.currentTitle:button.accessibilityLabel?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+static BOOL MangoNovelNextControl(UIButton *button,UIWindow *w){
+ if(!button||button.window!=w||!button.enabled||!button.userInteractionEnabled||!MangoVisibleOnPage(button))return NO;
+ if(![@[@"下一章",@"下⼀章",@"下一章节",@"下章",@"阅读下一章",@"Next Chapter"] containsObject:MangoNovelControlTitle(button)])return NO;
+ if(!(button.allControlEvents&(UIControlEventTouchUpInside|UIControlEventPrimaryActionTriggered)))return NO;
+ CGRect r=CGRectIntersection([button convertRect:button.bounds toView:w],w.bounds);
+ if(CGRectIsNull(r)||CGRectIsEmpty(r))return NO;
+ UIView *hit=[w hitTest:CGPointMake(CGRectGetMidX(r),CGRectGetMidY(r)) withEvent:nil];
+ return hit==button||[hit isDescendantOfView:button];
+}
+static void MangoNovelScan(UIView *view,UIWindow *w,NSUInteger depth,NSUInteger *count,NSMutableArray<UIButton *> *buttons,BOOL *blocked){
+ if(!view||view.window!=w||view.hidden||view.alpha<.01||depth>30||(*count)++>=1800)return;
+ if([view isKindOfClass:UIButton.class]||[view isKindOfClass:UILabel.class]){
+  NSString *label=[view isKindOfClass:UIButton.class]?MangoNovelControlTitle((UIButton *)view):((UILabel *)view).text;
+  if(label.length>0&&label.length<=36&&MangoVisibleOnPage(view)){
+   for(NSString *key in @[@"购买本章",@"购买章节",@"订阅本章",@"付费阅读",@"解锁本章",@"确认支付",@"自动订阅",@"开通会员",@"充值"]){
+    if([label containsString:key])*blocked=YES;
+   }
+  }
+ }
+ if([view isKindOfClass:UIButton.class]&&MangoNovelNextControl((UIButton *)view,w))[buttons addObject:(UIButton *)view];
+ for(UIView *child in view.subviews)MangoNovelScan(child,w,depth+1,count,buttons,blocked);
+}
+static UIButton *MangoNovelFindNext(UIScrollView *v){
+ UIWindow *w=v.window;UIView *page=MangoTouchedPage(v,w);
+ if(!w||!page||MangoQuickPanelView(MangoPageView(w)))return nil;
+ UIView *front=MangoPageView(w);
+ if(front!=w&&front!=page&&![page isDescendantOfView:front]&&![front isDescendantOfView:page])return nil;
+ NSMutableArray<UIButton *> *buttons=[NSMutableArray array];NSUInteger count=0;BOOL blocked=NO;
+ MangoNovelScan(page,w,0,&count,buttons,&blocked);
+ if(blocked){mangoNovelStatus=@"检测到付费或订阅入口，停止";return nil;}
+ return buttons.count==1?buttons.firstObject:nil;
+}
+static void MangoNovelFindReader(UIView *view,UIWindow *w,NSUInteger depth,NSUInteger *count,NSMutableArray<UIScrollView *> *matches){
+ if(!view||view.window!=w||view.hidden||view.alpha<.01||depth>30||(*count)++>=1800||matches.count>1)return;
+ if([view isKindOfClass:UIScrollView.class]){
+  UIScrollView *v=(UIScrollView *)view;
+  if([NSStringFromClass(v.class) isEqualToString:mangoNovelScrollClass]&&MangoNovelReaderSurface(v)&&usable(v,NO)){
+   CGRect r=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);
+   if(!CGRectIsNull(r)&&r.size.height>=w.bounds.size.height*.45)[matches addObject:v];
+  }
+ }
+ for(UIView *child in view.subviews)MangoNovelFindReader(child,w,depth+1,count,matches);
+}
+static BOOL MangoNovelTransitionTick(CFTimeInterval now){
+ if(!mangoNovelTransitionAt)return NO;
+ UIWindow *w=mangoNovelWindow;UIView *page=mangoNovelPage;
+ if(!w||!page||page.window!=w||now-mangoNovelTransitionAt>4||mangoHUDKeyboard||
+    UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+    (w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){
+  stop();mangoNovelStatus=@"无法确认下一章已打开，停止";return YES;
+ }
+ if(now-mangoNovelTransitionAt<.45)return YES;
+ UIView *front=MangoPageView(w);
+ if(front!=w&&front!=page&&![page isDescendantOfView:front]&&![front isDescendantOfView:page]){
+  stop();mangoNovelStatus=@"阅读页面已离开，停止";return YES;
+ }
+ NSMutableArray<UIScrollView *> *matches=[NSMutableArray array];NSUInteger count=0;
+ MangoNovelFindReader(page,w,0,&count,matches);
+ UIScrollView *v=matches.count==1?matches.firstObject:nil;
+ if(!v||v.tracking||v.dragging||v.decelerating)return YES;
+ CGFloat top=-v.adjustedContentInset.top;
+ BOOL reset=v.contentOffset.y<=top+MAX(12,v.bounds.size.height*.12);
+ if(!reset||(v==mangoNovelOldScroll&&mangoNovelOldOffset-v.contentOffset.y<MAX(24,v.bounds.size.height*.3)))return YES;
+ active=v;mangoActivePage=MangoTouchedPage(v,w);last=0;startedAt=now;stalledSince=0;
+ mangoNovelTransitionAt=0;mangoNovelBottomSince=0;mangoNovelDeadline=0;mangoNovelNextScan=0;mangoNovelRemaining=0;mangoNovelNextButton=nil;
+ mangoHUDForceNext=NO;MangoHUDClearSample();mangoNovelStatus=@"已检测阅读区回到章首，继续阅读";
+ return YES;
+}
+static BOOL MangoNovelAtBottom(UIScrollView *v,CFTimeInterval now,CGFloat current,CGFloat high){
+ if(mode!=5)return NO;
+ UIWindow *w=v.window;
+ if(!MangoNovelReaderSurface(v)||mangoHUDKeyboard||MangoQuickPanelView(MangoPageView(w))||
+    (w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){
+  stop();mangoNovelStatus=@"阅读区不可用，停止";return YES;
+ }
+ CGRect kb=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
+ if(!CGRectIsNull(kb)&&!CGRectIsEmpty(kb)&&kb.size.height>MAX(12,w.safeAreaInsets.bottom+8)){
+  stop();mangoNovelStatus=@"键盘打开，停止";return YES;
+ }
+ if(high-current>2){
+  mangoNovelBottomSince=0;mangoNovelDeadline=0;mangoNovelNextScan=0;mangoNovelNextButton=nil;mangoNovelRemaining=0;
+  MangoHUDHide();MangoHUDClearSample();return NO;
+ }
+ if(!mangoNovelBottomSince)mangoNovelBottomSince=now;
+ if(now-mangoNovelBottomSince<.35)return YES;
+ if(now>=mangoNovelNextScan){
+  mangoNovelNextScan=now+.25;
+  UIButton *button=MangoNovelFindNext(v);
+  if(!button){
+   mangoNovelNextButton=nil;mangoNovelDeadline=0;MangoHUDHide();MangoHUDClearSample();
+   if(now-mangoNovelBottomSince>=2.0){stop();mangoNovelStatus=@"章末未确认唯一下一章按钮，已停止";}
+   return YES;
+  }
+  if(button!=mangoNovelNextButton||!mangoNovelDeadline){
+   mangoNovelNextButton=button;mangoNovelRemaining=interval;mangoNovelDeadline=now+interval;
+  }
+ }
+ if(!mangoNovelNextButton||!mangoNovelDeadline)return YES;
+ if(!mangoHUDPaused)mangoNovelRemaining=MAX(0,mangoNovelDeadline-now);
+ if((mangoNovelRemaining<=0&&!mangoHUDPaused)||mangoHUDForceNext){
+  UIButton *button=MangoNovelFindNext(v);
+  if(!button||button!=mangoNovelNextButton){stop();mangoNovelStatus=@"下一章按钮已变化，停止";return YES;}
+  mangoNovelWindow=w;mangoNovelPage=MangoTouchedPage(v,w);mangoNovelOldScroll=v;
+  mangoNovelOldOffset=current;mangoNovelScrollClass=NSStringFromClass(v.class);
+  mangoNovelTransitionAt=now;mangoHUDForceNext=NO;
+  MangoHUDHide();MangoHUDClearSample();
+  mangoNovelStatus=@"已请求下一章，等待阅读区更新";
+  UIControlEvents event=(button.allControlEvents&UIControlEventTouchUpInside)?UIControlEventTouchUpInside:UIControlEventPrimaryActionTriggered;
+  [button sendActionsForControlEvents:event];return YES;
+ }
+ MangoHUDReport(6,MAX(.01,mangoNovelRemaining));MangoHUDRender();
+ mangoNovelStatus=mangoHUDPaused?@"章末倒计时已暂停":@"章末倒计时中";
+ return YES;
+}
 @interface MangoScrollDriver:NSObject
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity;
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign;
@@ -1269,7 +1423,10 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 @implementation MangoScrollDriver
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
- if(![c[@"enabled"] boolValue]||m<0||m==3||m>4||!usable(v,axisX))return NO;
+ if(![c[@"enabled"] boolValue]||m<0||m==3||m>5||(m==5&&(!MangoNovelApp()||axisX||sign<=0||!MangoNovelReaderSurface(v)))||!usable(v,axisX)){
+  if(m==5)mangoNovelStatus=@"未识别纵向连续阅读区";
+  return NO;
+ }
  stop();active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)|| (m==4&&MangoChatSurface(v)))m=0;
  if(MangoDouyin()){
@@ -1277,7 +1434,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
   mangoAWESurface=NSStringFromClass(v.class);
   mangoAWELastStart=[NSString stringWithFormat:@"已启动 %@ · %@",mangoAWESurface,mode==4?@"等待播放完成":@"连续滑动"];mangoAWELastAdvance=@"尚未执行翻页";mangoHUDStatus=@"等待倒计时样本";mangoClockProbe=@"尚未读取";
   mangoVideoStatus=mode==0?@"抖音：消息或普通列表，连续滑动":@"抖音：视频页面，等待播放完成";
- }else mode=(v.pagingEnabled&&m!=4)?1:m;
+ }else mode=(v.pagingEnabled&&m!=4&&m!=5)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(velocity)/150)));
  interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));
@@ -1303,6 +1460,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
 }
 - (void)tick:(CADisplayLink *)s{
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){MangoSuspendForeground();return;}
+ if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
  UIScrollView *v=active;
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))){
   mangoGestureStatus=@"滚动区域离开或不可用";
@@ -1327,6 +1485,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  CGFloat hi=horizontal?MAX(lo,v.contentSize.width-v.bounds.size.width+i.right):MAX(lo,v.contentSize.height-v.bounds.size.height+i.bottom);
  CGPoint p=v.contentOffset;CGFloat current=horizontal?p.x:p.y;
  if(!isfinite(current)||!isfinite(hi)){stop();return;}
+ if(mode==5&&MangoNovelAtBottom(v,s.timestamp,current,hi))return;
  if(mode==1||mode==4){
   if(mode==4){
    if(s.timestamp<mangoVideoCooldown){if(!mangoHUDPaused&&!mangoHUDReacquiring)MangoHUDHide();return;}
@@ -1378,7 +1537,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  UIWindow *window=mangoTouchWindow;UIView *page=mangoTouchPage;
  if(!window||!page||page.window!=window||!MangoVisibleOnPage(page)||MangoQuickPanelView(page))return;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
- if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return;
+ if(![c[@"enabled"] boolValue]||m<0||m==3||m>5||(m==5&&!MangoNovelApp()))return;
  CGFloat sensitivity=MAX(0.5,MIN(5,[c[@"sensitivity"] doubleValue]));
  BOOL ultra=sensitivity>=3.0;
  BOOL axisX=fabs(d.x)>fabs(d.y)*(ultra?1.0:1.15);
@@ -1578,6 +1737,14 @@ static void MangoRestoreForeground(UIWindow *window){
 }
 static void MangoHUDCommand(BOOL next){
  if(!MangoHUDContextOK())return;
+ if(mode==5){
+  if(!mangoNovelDeadline||!mangoNovelNextButton)return;
+  if(next){mangoHUDForceNext=YES;return;}
+  CFTimeInterval now=CACurrentMediaTime();
+  if(!mangoHUDPaused){mangoNovelRemaining=MAX(0,mangoNovelDeadline-now);mangoHUDPaused=YES;mangoHUDForceNext=NO;}
+  else{mangoHUDPaused=NO;mangoNovelDeadline=now+MAX(.05,mangoNovelRemaining);}
+  MangoHUDReport(6,MAX(.01,mangoNovelRemaining));MangoHUDRender();return;
+ }
  if(next){mangoHUDForceNext=YES;return;}
  if(!mangoHUDPaused){
   mangoHUDPaused=YES;mangoHUDForceNext=NO;
@@ -1731,7 +1898,7 @@ static BOOL MangoDesktopVisible(void){
 }
 - (void)timerPreset:(UIButton *)sender{self.timerDraft=sender.tag;[self refreshTimerValue];}
 - (void)timerCustomInput{
- UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义倒计时" message:@"输入 2–4000 秒，仅用于图文、动图和直播。" preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义倒计时" message:MangoNovelApp()?@"输入 2–4000 秒，用于章末等待下一章。":@"输入 2–4000 秒，仅用于图文、动图和直播。" preferredStyle:UIAlertControllerStyleAlert];
  [alert addTextFieldWithConfigurationHandler:^(UITextField *field){
   field.keyboardType=UIKeyboardTypeNumberPad;
   field.text=[NSString stringWithFormat:@"%.0f",self.timerDraft];
@@ -1759,7 +1926,7 @@ static BOOL MangoDesktopVisible(void){
  UILabel *symbol=[self label:@"◷" size:33 bold:YES];
  symbol.textColor=[UIColor colorWithRed:.68 green:.30 blue:.56 alpha:1];
  UILabel *heading=[self label:@"倒计时设置" size:21 bold:YES];
- UILabel *description=[self label:@"图文 · 动图 · 直播\n普通视频仍然看完再滑" size:13 bold:NO];
+ UILabel *description=[self label:MangoNovelApp()?@"读到章末后等待设定时间\n仅在识别到下一章按钮时翻章":@"图文 · 动图 · 直播\n普通视频仍然看完再滑" size:13 bold:NO];
  self.timerValue=[self label:@"10 秒" size:30 bold:YES];
  self.timerValue.font=[UIFont monospacedDigitSystemFontOfSize:30 weight:UIFontWeightSemibold];
  self.timerValue.textColor=[UIColor colorWithRed:.65 green:.24 blue:.50 alpha:1];
@@ -1794,7 +1961,7 @@ static BOOL MangoDesktopVisible(void){
 }
 - (void)applyTimer{
  self.seconds=MAX(2,MIN(4000,round(self.timerDraft)));
- [NSUserDefaults.standardUserDefaults setDouble:self.seconds forKey:MangoDouyinIntervalKey];
+ [NSUserDefaults.standardUserDefaults setDouble:self.seconds forKey:MangoNovelApp()?MangoNovelIntervalKey:MangoDouyinIntervalKey];
  [self updateTimerEntry];[self updateHint];[self backFromTimer];
 }
 - (void)viewDidLoad{
@@ -1820,10 +1987,10 @@ static BOOL MangoDesktopVisible(void){
  title.userInteractionEnabled=YES;
  [title addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyInfo:)]];
  UILabel *subtitle=[self label:@"轻轻一滑，慢慢看" size:13 bold:NO];
- self.choices=[[UISegmentedControl alloc]initWithItems:MangoDouyin()?@[@"智能切换"]:@[@"连续滑动",@"定时翻页",@"看完再滑"]];
+ self.choices=[[UISegmentedControl alloc]initWithItems:MangoDouyin()?@[@"智能切换"]:MangoNovelApp()?@[@"连续滑动",@"小说阅读"]:@[@"连续滑动",@"定时翻页",@"看完再滑"]];
  self.choices.selectedSegmentTintColor=[UIColor colorWithRed:.97 green:.73 blue:.86 alpha:.85];
  [self.choices setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
- self.choices.selectedSegmentIndex=MangoDouyin()?0:self.chosenMode==4?2:self.chosenMode==1?1:0;
+ self.choices.selectedSegmentIndex=MangoDouyin()?0:MangoNovelApp()?(self.chosenMode==5?1:0):self.chosenMode==4?2:self.chosenMode==1?1:0;
  [self.choices addTarget:self action:@selector(changeMode) forControlEvents:UIControlEventValueChanged];
  [self.choices.heightAnchor constraintEqualToConstant:36].active=YES;
  self.hint=[self label:@"" size:13 bold:NO];[self updateHint];
@@ -1840,7 +2007,7 @@ static BOOL MangoDesktopVisible(void){
  [close.heightAnchor constraintEqualToConstant:36].active=YES;
  [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
  NSMutableArray<UIView *> *rows=[NSMutableArray arrayWithArray:@[icon,title,subtitle,self.choices,self.hint,start]];
- if(MangoDouyin()){
+ if(MangoDouyin()||MangoNovelApp()){
   self.timerEntry=[self timerButton:@"" action:@selector(showTimer)];
   [self.timerEntry setImage:[UIImage systemImageNamed:@"clock.badge.checkmark"]?:[UIImage systemImageNamed:@"clock"] forState:UIControlStateNormal];
   self.timerEntry.tintColor=[UIColor colorWithRed:.63 green:.30 blue:.53 alpha:1];
@@ -1856,7 +2023,7 @@ static BOOL MangoDesktopVisible(void){
  [rows addObject:close];
  self.mainRows=[rows copy];
  UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];
- if(MangoDouyin()){self.timerPage=[self makeTimerPage];self.timerPage.hidden=YES;[stack addArrangedSubview:self.timerPage];}
+ if(MangoDouyin()||MangoNovelApp()){self.timerPage=[self makeTimerPage];self.timerPage.hidden=YES;[stack addArrangedSubview:self.timerPage];}
  stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;stack.spacing=10;
  [stack setCustomSpacing:3 afterView:icon];[stack setCustomSpacing:14 afterView:subtitle];
  [stack setCustomSpacing:14 afterView:self.hint];[stack setCustomSpacing:2 afterView:start];
@@ -1875,17 +2042,19 @@ static BOOL MangoDesktopVisible(void){
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
- CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(MangoDouyin()?(self.editingTimer?470:462):360,safe.size.height-24));
+ CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN((MangoDouyin()||MangoNovelApp())?(self.editingTimer?470:462):360,safe.size.height-24));
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
  if(MangoDouyin()){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · 视频看完再滑\n图文、动图、直播每 %.0f 秒翻页",self.seconds];return;}
+ if(MangoNovelApp()&&self.chosenMode==5){self.hint.text=[NSString stringWithFormat:@"章末等待 %.0f 秒后翻章（试验）\n请关闭自动订阅及自动购买",self.seconds];return;}
  if(self.chosenMode==4)self.hint.text=@"等待视频播放完毕，不提前跳过";
  else if(self.chosenMode==1)self.hint.text=[NSString stringWithFormat:@"每 %.0f 秒翻一页 · 间隔在设置中调整",self.seconds];
  else self.hint.text=@"适合阅读和聊天记录 · 触摸即可暂停";
 }
 - (void)changeMode{
  if(MangoDouyin()){self.chosenMode=4;[self updateHint];return;}
+ if(MangoNovelApp()){self.chosenMode=self.choices.selectedSegmentIndex==1?5:0;[self updateHint];return;}
  self.chosenMode=self.choices.selectedSegmentIndex==2?4:self.choices.selectedSegmentIndex==1?1:0;[self updateHint];
 }
 - (void)showDiagnostics{
@@ -2060,7 +2229,7 @@ static BOOL MangoRectValid(CGRect r){
 - (void)hideOverlay{
  // Ownership loss only hides the global edge launcher. Douyin's local
  // countdown has its own foreground/keyboard/page visibility policy.
- if(!MangoDouyin())MangoHUDHide();
+ if(!MangoDouyin()&&!(MangoNovelApp()&&mode==5))MangoHUDHide();
  self.button.hidden=YES;
  [self.button removeFromSuperview];
  self.desktopWindow.hidden=YES;
@@ -2115,7 +2284,7 @@ static BOOL MangoRectValid(CGRect r){
  }
  if(!allowed){
   MangoHUDHide();
-  if(!desktop&&(mangoForegroundSession||(MangoDouyin()&&mangoDisplayLink))&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&![[config() objectForKey:@"enabled"] boolValue])stop();
+  if(!desktop&&(mangoForegroundSession||((MangoDouyin()||MangoNovelApp())&&mangoDisplayLink))&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&![[config() objectForKey:@"enabled"] boolValue])stop();
   if(self.eligible){self.eligible=NO;self.desktopExpanded=NO;self.collapseToken++;[self hideOverlay];MangoRelinquishOwner();}
   else [self hideOverlay];
   return;
@@ -2222,16 +2391,18 @@ static BOOL MangoRectValid(CGRect r){
  stop();
  MangoQuickPanel *panel=[MangoQuickPanel new];panel.modalPresentationStyle=UIModalPresentationOverFullScreen;
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
- NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
+ NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.0 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.1 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@",mangoForegroundStatus];
+ if(MangoNovelApp())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n小说：%@\n章末等待：%.0f 秒",mangoNovelStatus,panel.seconds];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
   mangoSessionMode=MangoDouyin()?4:m;
+  if(MangoNovelApp())[NSUserDefaults.standardUserDefaults setBool:m==5 forKey:MangoNovelModeKey];
   [weakSelf mangoStartFromWindow:weakWindow direction:1];
  };
  [vc presentViewController:panel animated:YES completion:nil];
@@ -2269,7 +2440,7 @@ static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *c
 %hook UIScrollView
 - (void)didMoveToWindow{
  %orig;
- if(!self.window){if(active==self){if(mangoRunningSession)MangoDetachForeground();else stop();}return;}
+ if(!self.window){if(active==self){if(mode==5&&mangoNovelTransitionAt)return;if(mangoRunningSession)MangoDetachForeground();else stop();}return;}
  MangoInstallPan(self);
 }
 %end
