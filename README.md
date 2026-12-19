@@ -233,3 +233,5 @@ New installation receipt notice: postinst writes a package-specific, unique rece
 
 ### 1.1beta12.12
 芒果自有分享辅助、分享时机、数值设置和倒计时自定义子页采用统一毛玻璃卡片、柔粉按钮、深色适配及滚动布局，替换系统长弹窗。原有操作处理、主动授权及接收对象验证不变。本次为界面更新，不代表此前未发送问题已解决。
+
+编译修正：移除 iOS 15 已弃用的 UIButton.contentEdgeInsets，保留最小高度及多行按钮标题。

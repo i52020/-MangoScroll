@@ -3075,7 +3075,8 @@ static BOOL MangoDesktopVisible(void){
   [b setTitle:action.title forState:UIControlStateNormal];[b setTitleColor:ink forState:UIControlStateNormal];
   b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
   b.titleLabel.numberOfLines=0;b.titleLabel.textAlignment=NSTextAlignmentCenter;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.75;
-  b.contentEdgeInsets=UIEdgeInsetsMake(10,12,10,12);
+  // Keep the button's minimum height and avoid deprecated UIButton insets.
+  b.titleLabel.lineBreakMode=NSLineBreakByWordWrapping;
   [b.heightAnchor constraintGreaterThanOrEqualToConstant:43].active=YES;
   [b addTarget:self action:@selector(choose:) forControlEvents:UIControlEventTouchUpInside];
   [self.stack addArrangedSubview:b];
