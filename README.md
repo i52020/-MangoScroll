@@ -85,3 +85,6 @@ Douyin 41.5.0 photo/live diagnostic follow-up: center-feed-cell model discovery 
 
 ### 1.1beta8.9
 Community links immediately after Select All, reused from Mango-SilentShortcuts17 Community.plist. Settings icon uses unique 1x/2x/3x assets in both PreferenceLoader and preference bundle, verified at package time. Package Author display is Mango; original UIScroller by Dega remains credited here and existing source/license notices are retained. Includes 8.8 Douyin changes unchanged; actual Settings icon rendering and community links need device validation.
+
+### 1.1beta9.0
+Adds a compact bottom-center pink-purple glass countdown only during active, verified video-completion or confirmed photo/live timed paging. Uses the exact playback/reading sample, not a guessed video timer; hides on missing data, page change, keyboard, background, stop, or lost overlay ownership. Tap pauses the selected current video via AVPlayer or runtime-checked visible TTVideoEngine pause and stops auto-scroll; if the player cannot be safely controlled, the square icon indicates stop-auto-scroll only. Ordinary touches retain click-to-stop behavior. One countdown per current owner, no extra window. Actual rendering, playback pause, and Douyin model/player compatibility require real-device tests.
