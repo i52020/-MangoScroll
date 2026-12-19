@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta11.7"
+#define MANGO_INSTALL_VERSION @"1.1beta11.8"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -553,6 +553,10 @@ static NSUInteger MangoCouponLabel(NSString *raw){
  if([t containsString:@"消费券"]&&[t containsString:@"送你"])return 16;
  if([t isEqualToString:@"运费险"]||[t hasPrefix:@"运费险"]||[t containsString:@"店铺销量超"])return 32;
  if([t hasPrefix:@"¥"]||[t hasPrefix:@"￥"]||[t hasPrefix:@"券后价"])return 64;
+ if([t isEqualToString:@"24小时精选热点"])return 128;
+ if([t isEqualToString:@"订阅精选热点"])return 256;
+ if([t containsString:@"抖音热点"]&&[t containsString:@"热点频道"])return 512;
+ if([t hasPrefix:@"最高热度"])return 1024;
  return 0;
 }
 static BOOL MangoCouponStrong(NSUInteger flags){
@@ -560,6 +564,16 @@ static BOOL MangoCouponStrong(NSUInteger flags){
  // Require the commerce CTA and dismiss control plus independent card evidence.
  return ((flags&3)==3&&((flags&28)||((flags&96)==96)))||
         ((flags&6)==6&&(flags&8)&&((flags&32)||(flags&64)));
+}
+static BOOL MangoHotCardStrong(NSUInteger flags){
+ // A distinct feed card: headline plus subscription or two independent
+ // supporting markers. Never infer this from a normal news video caption.
+ return ((flags&128)&&(flags&256))||
+        ((flags&128)&&(flags&512)&&(flags&1024)&&(flags&2))||
+        ((flags&256)&&(flags&512)&&(flags&2));
+}
+static NSInteger MangoSpecialCardKind(NSUInteger flags){
+ return MangoHotCardStrong(flags)?6:MangoCouponStrong(flags)?5:0;
 }
 static NSString *mangoCouponProbe=@"尚未扫描";
 static NSUInteger MangoCouponMarkers(UIView *root,UIWindow *w,CGRect feedRect){
@@ -574,7 +588,7 @@ static NSUInteger MangoCouponMarkers(UIView *root,UIWindow *w,CGRect feedRect){
    NSUInteger bits=MangoCouponLabel(v.accessibilityLabel);
    if([v isKindOfClass:UILabel.class]){UILabel *l=(UILabel *)v;bits|=MangoCouponLabel(l.text);bits|=MangoCouponLabel(l.attributedText.string);}
    if([v isKindOfClass:UIButton.class]){UIButton *b=(UIButton *)v;bits|=MangoCouponLabel(b.currentTitle);bits|=MangoCouponLabel(b.currentAttributedTitle.string);}
-   if(CGRectGetMidY(r)<CGRectGetMinY(feedRect)+feedRect.size.height*.45)bits&=8;
+   if(CGRectGetMidY(r)<CGRectGetMinY(feedRect)+feedRect.size.height*.45)bits&=(8|128|512|1024);
    if(bits){
     CGPoint p=CGPointMake(CGRectGetMidX(r),CGRectGetMidY(r));
     UIView *hit=[w hitTest:p withEvent:nil];
@@ -594,26 +608,24 @@ static NSUInteger MangoCouponMarkers(UIView *root,UIWindow *w,CGRect feedRect){
    }
   }
   [queue addObjectsFromArray:v.subviews];
-  if(MangoCouponStrong(flags))break;
+  if(MangoSpecialCardKind(flags))break;
  }
  return flags;
 }
-static BOOL MangoCouponCard(UIScrollView *scroll,UIView *cell){
- if(!scroll.window||!MangoDouyinFeedSurface(scroll)||MangoDouyinMessageSurface(scroll))return NO;
+static NSInteger MangoSpecialCard(UIScrollView *scroll,UIView *cell){
+ if(!scroll.window||!MangoDouyinFeedSurface(scroll)||MangoDouyinMessageSurface(scroll)){mangoCouponProbe=@"不在推荐信息流";return 0;}
  UIWindow *w=scroll.window;
  CGRect r=CGRectIntersection([scroll convertRect:scroll.bounds toView:w],w.bounds);
- if(CGRectIsNull(r)||CGRectIsEmpty(r)||r.size.height<w.bounds.size.height*.45)return NO;
+ if(CGRectIsNull(r)||CGRectIsEmpty(r)||r.size.height<w.bounds.size.height*.45){mangoCouponProbe=@"信息流可见区域不足";return 0;}
  NSUInteger flags=MangoCouponMarkers(cell,w,r);
- if(MangoCouponStrong(flags)){mangoCouponProbe=[NSString stringWithFormat:@"命中中心商品卡 · 标记 %lu",(unsigned long)flags];return YES;}
- // Some commerce cards are siblings of the feed cell.
+ NSInteger kind=MangoSpecialCardKind(flags);
  UIView *root=MangoPageView(w);
- if(root&&root!=w&&root!=cell){
-  flags|=MangoCouponMarkers(root,w,r);
-  if(MangoCouponStrong(flags)){mangoCouponProbe=[NSString stringWithFormat:@"命中可见商品卡 · 标记 %lu",(unsigned long)flags];return YES;}
+ if(!kind&&root&&root!=w&&root!=cell){
+  flags|=MangoCouponMarkers(root,w,r);kind=MangoSpecialCardKind(flags);
  }
- flags|=MangoCouponMarkers(w,w,r);
- mangoCouponProbe=[NSString stringWithFormat:@"%@ · 标记 %lu",MangoCouponStrong(flags)?@"命中商品卡":@"未确认商品卡",(unsigned long)flags];
- return MangoCouponStrong(flags);
+ if(!kind){flags|=MangoCouponMarkers(w,w,r);kind=MangoSpecialCardKind(flags);}
+ mangoCouponProbe=[NSString stringWithFormat:@"%@ · 标记 %lu",kind==6?@"命中24小时精选热点":kind==5?@"命中商品卡":@"未确认商品卡或热点卡",(unsigned long)flags];
+ return kind;
 }
 static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *recognized){
  *recognized=NO;mangoStaticReady=NO;
@@ -652,7 +664,8 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
    }
   }
   id model=models.count==1?models.anyObject:nil;NSInteger kind=MangoAWEModelKind(model);
-  if(MangoCouponCard(scroll,cell)){kind=5;[markers addObject:@"couponCard"];if(!cell)cell=scroll;}
+  NSInteger cardKind=MangoSpecialCard(scroll,cell);
+  if(cardKind){kind=cardKind;[markers addObject:cardKind==6?@"hotCard":@"couponCard"];if(!cell)cell=scroll;}
   // The exact feed live badges are usable even without the model.
   // A large album-specific rendering view inside the center cell also
   // provides positive photo evidence; never infer a photo merely from no player.
@@ -678,14 +691,14 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
  }
  if(!mangoStaticConfirmed||(!mangoStaticModel&&!mangoTimedAnchor))return NO;
  *recognized=YES;
- NSString *kind=mangoTimedKind==5?@"商品卡":mangoTimedKind==4?@"广告":mangoTimedKind==2?@"直播":mangoTimedKind==3?@"动图":@"图文";
+ NSString *kind=mangoTimedKind==6?@"精选热点卡":mangoTimedKind==5?@"商品卡":mangoTimedKind==4?@"广告":mangoTimedKind==2?@"直播":mangoTimedKind==3?@"动图":@"图文";
  mangoAWEContent=[NSString stringWithFormat:@"已确认%@",kind];
  if(mangoStaticConsumed){mangoVideoStatus=[NSString stringWithFormat:@"%@：等待下一条作品",kind];return NO;}
- double dwell=mangoTimedKind==5?5.0:mangoTimedKind==4?1.0:(double)interval;
+ double dwell=(mangoTimedKind==5||mangoTimedKind==6)?5.0:mangoTimedKind==4?1.0:(double)interval;
  double remaining=MAX(0,dwell-(now-mangoStaticSince));
  mangoVideoStatus=[NSString stringWithFormat:@"%@：剩余 %.1f 秒",kind,remaining];
  mangoStaticReady=remaining<=0;
- if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==5?7:mangoTimedKind==4?5:mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
+ if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==6?8:mangoTimedKind==5?7:mangoTimedKind==4?5:mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
  return mangoStaticReady;
 }
 static NSHashTable *mangoTTEngines;
@@ -1384,7 +1397,7 @@ static void MangoHUDRender(void){
   UIImageSymbolConfiguration *symbols=[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold];
   [mangoCountdownHUD.pauseButton setImage:[UIImage systemImageNamed:mangoHUDPaused?@"play.fill":@"pause.fill" withConfiguration:symbols] forState:UIControlStateNormal];
  }
- [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==7?@"商品卡":mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
+ [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==8?@"精选热点卡":mangoHUDKind==7?@"商品卡":mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -1714,6 +1727,28 @@ static NSString *MangoShareButtonMethodInfo(UIView *v){
  }
  return names.count?[names.array componentsJoinedByString:@"; "]:@"无相关方法";
 }
+// The 41.5.0 diagnostic identifies an actual touch-up handler on the
+// exact feed button. Validate its ABI; never call the SafeTouch variants
+// with fabricated UITouch/UIEvent objects or invoke sending controls.
+static BOOL MangoShareDirectTouchAction(UIView *v){
+ if(!v||![NSStringFromClass(v.class) isEqualToString:@"AWEFeedVideoButton"]||
+    ![v.accessibilityLabel isEqualToString:@"分享"]||!v.userInteractionEnabled||!MangoVisibleOnPage(v))return NO;
+ if([v isKindOfClass:UIControl.class]&&!((UIControl *)v).enabled)return NO;
+ SEL sel=NSSelectorFromString(@"_onTouchUpInside");
+ Method m=class_getInstanceMethod(v.class,sel);
+ if(!m||method_getNumberOfArguments(m)!=2||![v respondsToSelector:sel])return NO;
+ NSMethodSignature *sig=[v methodSignatureForSelector:sel];
+ return sig&&sig.numberOfArguments==2&&strcmp(sig.methodReturnType,@encode(void))==0;
+}
+static BOOL MangoShareInvokeDirectTouch(UIView *v){
+ if(!MangoShareDirectTouchAction(v))return NO;
+ UIWindow *w=v.window;
+ CGPoint p=[v convertPoint:CGPointMake(CGRectGetMidX(v.bounds),CGRectGetMidY(v.bounds)) toView:w];
+ UIView *hit=[w hitTest:p withEvent:nil];
+ if(!hit||!(hit==v||[hit isDescendantOfView:v]))return NO;
+ ((void(*)(id,SEL))objc_msgSend)(v,NSSelectorFromString(@"_onTouchUpInside"));
+ return YES;
+}
 static BOOL MangoShareInvokeTap(UIView *v){
  MangoShareTapBinding *b=MangoShareTapForButton(v,NULL);
  id target=b.target;UIGestureRecognizer *g=b.gesture;SEL action=b.action;
@@ -1749,9 +1784,10 @@ static UIView *MangoShareNativeButton(UIWindow *w,UIView *page){
    BOOL visible=hit&&(hit==v||[hit isDescendantOfView:v]);
    NSString *tapInfo=nil;BOOL tap=MangoShareTapForButton(v,&tapInfo)!=nil;
    BOOL custom=MangoShareCustomAction(v)!=nil;
+   BOOL direct=MangoShareDirectTouchAction(v);
    if(details.count<8)[details addObject:[NSString stringWithFormat:@"%@ · 事件 %llu · 无障碍动作 %@ · 手势 %lu · 命中 %@ · %@",name,(unsigned long long)event,access?@"有":@"无",(unsigned long)v.gestureRecognizers.count,visible?@"是":@"否",tapInfo?:@"无"]];
-   if(details.count<8&&[name isEqualToString:@"AWEFeedVideoButton"])[details addObject:[NSString stringWithFormat:@"明确自定义分享动作 %@ · 方法 %@",custom?@"有":@"无",MangoShareButtonMethodInfo(v)]];
-   if(enabled&&visible&&(event||access||tap||custom))[matches addObject:v];
+   if(details.count<8&&[name isEqualToString:@"AWEFeedVideoButton"])[details addObject:[NSString stringWithFormat:@"明确自定义分享动作 %@ · 原生TouchUp %@ · 方法 %@",custom?@"有":@"无",direct?@"签名通过":@"未匹配",MangoShareButtonMethodInfo(v)]];
+   if(enabled&&visible&&(event||access||tap||custom||direct))[matches addObject:v];
   }
   [queue addObjectsFromArray:v.subviews];
  }
@@ -1840,6 +1876,7 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
  NSMutableOrderedSet<NSString *> *lines=[NSMutableOrderedSet orderedSet];
  NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:w.subviews];
  NSUInteger visited=0,flags=0;
+ BOOL contactListVisible=NO,contactCellVisible=NO;
  while(queue.count&&visited++<2600){
   UIView *v=queue.lastObject;[queue removeLastObject];
   if(!MangoVisibleOnPage(v)||MangoQuickPanelView(v)||v==mangoShareFallbackHint)continue;
@@ -1849,6 +1886,23 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
   if([v isKindOfClass:UILabel.class])flags|=MangoShareLabelFlag(((UILabel *)v).text);
   if([v isKindOfClass:UIButton.class])flags|=MangoShareLabelFlag(((UIButton *)v).currentTitle);
   if(lines.count<18&&MangoShareClass(name))[lines addObject:name];
+  // Confirm the panel using the exact classes reported by the manual
+  // share diagnostic even when its heading text is not exposed to UIKit.
+  BOOL listClass=[name isEqualToString:@"AWEIMShareImpl.ShareContactListView"];
+  BOOL recentClass=[name isEqualToString:@"AWEIMShareImpl.ShareContactListRecentShareCell"];
+  BOOL targetClass=[name isEqualToString:@"AWEIMShareImpl.ShareContactListTargetCell"];
+  if(listClass||recentClass||targetClass){
+   CGRect r=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);
+   if(!CGRectIsNull(r)&&!CGRectIsEmpty(r)){
+    CGPoint p=CGPointMake(CGRectGetMidX(r),CGRectGetMidY(r));
+    UIView *hit=[w hitTest:p withEvent:nil];
+    if(hit&&(hit==v||[hit isDescendantOfView:v])){
+     if(listClass)contactListVisible=YES;
+     else contactCellVisible=YES;
+     if(recentClass)flags|=MangoShareRecentFlag;
+    }
+   }
+  }
   if(lines.count<18&&[v isKindOfClass:UIControl.class]){
    BOOL inShare=NO;
    for(UIResponder *r=v;r&&r!=w;r=r.nextResponder){
@@ -1868,7 +1922,8 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
   }
   [queue addObjectsFromArray:v.subviews];
  }
- if(lines.count)mangoSharePanelInfo=[lines.array componentsJoinedByString:@"\n"];
+ if(contactListVisible&&contactCellVisible)flags|=MangoShareHeadingFlag;
+ if(lines.count)mangoSharePanelInfo=[NSString stringWithFormat:@"结构确认：联系人列表 %@ · 单元 %@\n%@",contactListVisible?@"可见":@"未确认",contactCellVisible?@"可见":@"未确认",[lines.array componentsJoinedByString:@"\n"]];
  if(mangoDisplayLink&&mangoSharePendingToken==token&&(flags&MangoShareHeadingFlag)&&queue.count==0){
   mangoSharePendingToken=0;mangoSharePendingUntil=0;stop();
   mangoHUDStatus=@"已确认分享面板，暂停自动切换";
@@ -1914,7 +1969,8 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
  BOOL access=MangoShareAccessibilityAction(button);
  BOOL tap=MangoShareTapForButton(button,NULL)!=nil;
  UIAccessibilityCustomAction *custom=MangoShareCustomAction(button);
- if(!event&&!access&&!tap&&!custom){mangoShareStatus=@"无可用分享动作，继续自动切换";return NO;}
+ BOOL direct=MangoShareDirectTouchAction(button);
+ if(!event&&!access&&!tap&&!custom&&!direct){mangoShareStatus=@"无可用分享动作，继续自动切换";return NO;}
  NSUInteger token=++mangoShareProbeGeneration;
  __weak UIWindow *weakWindow=w;
  mangoSharePanelInfo=@"等待原生分享控件诊断";
@@ -1930,6 +1986,7 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
   if(event){[(UIControl *)button sendActionsForControlEvents:event];requested=YES;}
   else if(access)requested=[button accessibilityActivate];
   else if(custom)requested=custom.actionHandler(custom);
+  else if(direct)requested=MangoShareInvokeDirectTouch(button);
   else if(tap)requested=MangoShareInvokeTap(button);
  }@catch(NSException *e){requested=NO;}
  if(!requested){
@@ -1938,7 +1995,7 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
   mangoShareAvailability=@"未打开分享面板";
   return NO;
  }
- mangoShareStatus=tap&&!event&&!access?@"已调用原生单击手势回调，等待分享面板确认":@"已请求打开原生分享面板，等待确认";
+ mangoShareStatus=direct&&!event&&!access&&!custom?@"已调用原生TouchUp回调，等待分享面板确认":tap&&!event&&!access&&!custom?@"已调用原生单击手势回调，等待分享面板确认":@"已请求打开原生分享面板，等待确认";
  // Sample only the visible, foreground share interface during this brief
  // compatibility test. There are no autonomous send calls or retry loops.
  for(NSNumber *delay in @[@0.5,@1.5,@2.5,@4,@6,@9,@12,@20]){
@@ -1957,7 +2014,7 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
  // guarantee that the host player's autoplay has not yet started.
  id model=MangoShareVisibleModel(v);
  NSInteger kind=MangoAWEModelKind(model);
- if(kind==2||kind==4||(mangoStaticConfirmed&&mangoTimedKind==5)){mangoShareStatus=@"当前为直播或广告商品卡，跳过分享辅助";return NO;}
+ if(kind==2||kind==4||(mangoStaticConfirmed&&(mangoTimedKind==5||mangoTimedKind==6))){mangoShareStatus=@"当前为直播、广告或特殊推荐卡，跳过分享辅助";return NO;}
  NSString *itemID=MangoShareCurrentVideo(v);
  if(!itemID.length||(!before&&(![itemID isEqualToString:mangoCurrentFeedID]||
     !isfinite(mangoCurrentFeedOffset)||fabs(v.contentOffset.y-mangoCurrentFeedOffset)>MAX(8,v.bounds.size.height*.15)))){
@@ -3070,9 +3127,9 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.7 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.8 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
- if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n手动分享跟踪：%@",mangoShareManualTrace];
  if(MangoNovelApp())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n小说：%@\n章末等待：%.0f 秒",mangoNovelStatus,panel.seconds];
