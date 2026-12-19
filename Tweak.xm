@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.21"
+#define MANGO_INSTALL_VERSION @"1.1beta12.22"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1291,7 +1291,7 @@ static BOOL MangoTelegramProcess(void){
 }
 static NSString *mangoTGProbe=@"尚未扫描";
 static BOOL MangoTelegramScroller(UIScrollView *v){
- if(!v||!MangoTelegramProcess())return NO;
+ if(!v||MangoDouyin())return NO;
  NSString *name=NSStringFromClass(v.class);
  NSString *n=name.lowercaseString;return [n containsString:@"listviewscroller"]||[n containsString:@"listviewscrollview"]||[n containsString:@"chatlistscroll"]||[n containsString:@"chat history scroll"]||[n containsString:@"chathistoryscroll"];
 }
@@ -1308,7 +1308,7 @@ static UIScrollView *MangoPanOwner(UIPanGestureRecognizer *g){
  if(v&&v.panGestureRecognizer==g)return v;
  if([g.view isKindOfClass:UIScrollView.class]&&((UIScrollView *)g.view).panGestureRecognizer==g)return (UIScrollView *)g.view;
  // A Telegram scroller is a direct child of its visible gesture host.
- if(MangoTelegramProcess())for(UIView *child in g.view.subviews){
+ if(!MangoDouyin())for(UIView *child in g.view.subviews){
   if([child isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)child)&&((UIScrollView *)child).panGestureRecognizer==g)return (UIScrollView *)child;
  }
  return nil;
@@ -1348,7 +1348,7 @@ static BOOL usable(UIScrollView *v, BOOL axisX){
 }
 static UIScrollView *scrollAncestor(UIView *view, BOOL axisX, BOOL allowPaging){
  for(UIView *v=view;v;v=v.superview){
-  if(!axisX&&MangoTelegramProcess())for(UIGestureRecognizer *g in v.gestureRecognizers){
+  if(!axisX&&!MangoDouyin())for(UIGestureRecognizer *g in v.gestureRecognizers){
    if(![g isKindOfClass:UIPanGestureRecognizer.class])continue;
    UIScrollView *owner=MangoPanOwner((UIPanGestureRecognizer *)g);
    if(MangoTelegramScroller(owner)&&usable(owner,NO))return owner;
@@ -2698,17 +2698,17 @@ static void MangoTestSharePanel(UIWindow *w){
   if(!candidate){mangoAWELastStart=@"看完就滑：未找到当前视频信息流";return NO;}
   return [self startIn:candidate axisX:NO direction:sign velocity:150];
  }
- if(MangoTelegramProcess()){UIScrollView *tg=MangoTGFind(window);if(tg)candidate=tg;}
+ if(!MangoDouyin()&&!MangoNovelApp()&&!MangoIsSettings()){UIScrollView *tg=MangoTGFind(window);if(tg&&(!candidate||MangoTelegramProcess()))candidate=tg;}
  if(candidate)axisX=!usable(candidate,NO);
  if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
- if(!candidate&&(MangoIsSettings()||MangoTelegramProcess()||MangoDouyin())){
+ if(!candidate){
   UIView *hit=[window hitTest:CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds)) withEvent:nil];
   candidate=scrollAncestor(hit,NO,YES);
   if(!candidate){CGFloat score=0;findSurface(window,NO,YES,0,&candidate,&score);}
  }
  if(!candidate){CGFloat score=0;axisX=YES;findSurface(page,YES,YES,0,&candidate,&score);}
  BOOL ok=[self startIn:candidate axisX:axisX direction:sign velocity:150];
- if(MangoTelegramProcess()&&!ok)mangoGestureStatus=candidate?[NSString stringWithFormat:@"Telegram 容器 %@ 启动失败",NSStringFromClass(candidate.class)]:@"Telegram 未找到有效滚动容器";
+ if(!MangoDouyin()&&!ok)mangoGestureStatus=candidate?[NSString stringWithFormat:@"Telegram 容器 %@ 启动失败",NSStringFromClass(candidate.class)]:@"未找到有效滚动容器";
  if(MangoDouyin()&&!ok)mangoAWELastStart=candidate?[NSString stringWithFormat:@"已找到 %@，启动失败",NSStringFromClass(candidate.class)]:@"启动失败：未找到滚动容器";
  return ok;
 }
@@ -2789,11 +2789,18 @@ static void MangoTestSharePanel(UIWindow *w){
  }
  CGFloat dt=last?MIN(s.timestamp-last,0.05):s.duration;last=s.timestamp;
  CGFloat target=MAX(lo,MIN(hi,current+direction*speed*dt));
- if(fabs(target-current)<0.001){stop();if(MangoTelegramProcess())mangoGestureStatus=@"Telegram 已到滚动边界";return;}
+ if(fabs(target-current)<0.001){stop();if(!MangoDouyin())mangoGestureStatus=@"已到滚动边界";return;}
  if(horizontal)p.x=target;else p.y=target;
  [v setContentOffset:p animated:NO];
  CGFloat actual=horizontal?v.contentOffset.x:v.contentOffset.y;
- if(fabs(actual-current)<0.001){if(!stalledSince)stalledSince=s.timestamp;if(s.timestamp-stalledSince>0.8){stop();if(MangoTelegramProcess())mangoGestureStatus=@"Telegram 偏移写入无响应";}}
+ if(fabs(actual-current)<0.001){
+  if(!stalledSince)stalledSince=s.timestamp;
+  if(!MangoDouyin()&&!MangoNovelApp()&&!MangoIsSettings()&&s.timestamp-stalledSince>.25){
+   CGRect r=v.bounds;r.origin=p;[v setBounds:r];actual=horizontal?v.contentOffset.x:v.contentOffset.y;
+   if(fabs(actual-current)>.001){stalledSince=0;mangoGestureStatus=@"通用备用滚动：bounds";return;}
+  }
+  if(s.timestamp-stalledSince>0.8){stop();if(!MangoDouyin())mangoGestureStatus=@"滚动偏移与备用调用均无响应";}
+ }
  else stalledSince=0;
 }
 - (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
@@ -4089,7 +4096,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.21 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.22 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
@@ -4097,7 +4104,7 @@ static BOOL MangoRectValid(CGRect r){
  if(MangoShareFeatureEnabled&&MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n最近分享阶段：%@\n分别发送：%@\n手动分享跟踪：%@",mangoShareRecentInfo,mangoShareSendInfo,mangoShareManualTrace];
  if(MangoShareFeatureEnabled&&MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n固定好友自动分享：%@\n授权状态：%@\n登记跟踪：%@\n最近发送判定：%@\n自动发送设置：%lu分钟 / %@ / 最短%lu秒",mangoShareAutoInfo,MangoShareAutoStateText(),mangoShareAutoEnrollTrace,mangoShareAutoDecision,(unsigned long)MangoShareAutoMinutesSetting(),MangoShareAutoCountText(MangoShareAutoCountSetting(),MangoShareAutoCountSetting()==0),(unsigned long)MangoShareAutoIntervalSetting()];
  if(MangoShareFeatureEnabled&&MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n本地登记与授权：%@\n联系人选择结构：\n%@",mangoShareStorageStatus,mangoShareSelectionStructure];
- if(MangoTelegramProcess())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\nTelegram 专项：\n%@",mangoTGProbe];
+ if(!MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n通用容器诊断：\n%@",mangoTGProbe];
  if(MangoNovelApp())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n小说：%@\n章末等待：%.0f 秒",mangoNovelStatus,panel.seconds];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  if(MangoShareFeatureEnabled)panel.testShare=^{MangoTestSharePanel(weakWindow);};
