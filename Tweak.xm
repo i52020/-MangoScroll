@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.19"
+#define MANGO_INSTALL_VERSION @"1.1beta12.20"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1292,7 +1292,7 @@ static BOOL MangoTelegramProcess(void){
 static BOOL MangoTelegramScroller(UIScrollView *v){
  if(!v||!MangoTelegramProcess())return NO;
  NSString *name=NSStringFromClass(v.class);
- return [name isEqualToString:@"ListViewScroller"]||[name hasSuffix:@".ListViewScroller"]||[name hasSuffix:@"ListViewScroller"];
+ return [name.lowercaseString containsString:@"listviewscroller"];
 }
 static UIView *MangoScrollHost(UIScrollView *v){
  if(MangoTelegramScroller(v)){
@@ -1330,12 +1330,13 @@ static BOOL MangoBlockedTouch(UIView *v){
 }
 // Restrict selection to visible native scrolling surfaces, including read-only UITextView and WKWebView scroll views.
 static BOOL usable(UIScrollView *v, BOOL axisX){
- if(!v||!v.window||!v.scrollEnabled||MangoQuickPanelView(v))return NO;
+ if(!v||!v.window||MangoQuickPanelView(v))return NO;
  BOOL tg=MangoTelegramScroller(v);
+ if(!tg&&!v.scrollEnabled)return NO;
  UIView *host=MangoScrollHost(v);
  if(!host||host.window!=v.window||!MangoVisibleOnPage(host)||host.bounds.size.width<60||host.bounds.size.height<60)return NO;
  if(tg){
-  if(axisX||v.panGestureRecognizer.view!=host||!v.panGestureRecognizer.enabled)return NO;
+  if(axisX||!v.panGestureRecognizer.enabled)return NO;
  }else if(v.hidden||v.alpha<.01||v.bounds.size.width<60||v.bounds.size.height<60)return NO;
  // In Mango's own configuration pages allow only the actual list, never editors.
  if(MangoOwnPanel(v)&&![v isKindOfClass:UITableView.class])return NO;
@@ -1361,15 +1362,16 @@ static UIScrollView *scrollAncestor(UIView *view, BOOL axisX, BOOL allowPaging){
 static void findSurface(UIView *view, BOOL axisX, BOOL allowPaging, NSUInteger depth, UIScrollView *__strong *best, CGFloat *score){
  if(!view||depth>30||!view.window)return;
  BOOL tg=[view isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)view);
- if(!tg&&(view.hidden||view.alpha<.01))return;
+ if(!tg&&(view.hidden||view.alpha<.01)&&!MangoTelegramProcess())return;
  UIView *host=tg?MangoScrollHost((UIScrollView *)view):view;
  CGRect visible=CGRectIntersection([host convertRect:host.bounds toView:view.window],view.window.bounds);
- if(CGRectIsNull(visible)||CGRectIsEmpty(visible))return;
+ if((CGRectIsNull(visible)||CGRectIsEmpty(visible))&&!MangoTelegramProcess())return;
  if([view isKindOfClass:UIScrollView.class]){
   UIScrollView *v=(UIScrollView *)view;
   if(usable(v,axisX)&&(allowPaging||!v.pagingEnabled)){
    CGFloat area=visible.size.width*visible.size.height;
-   if(area>*score){*best=v;*score=area;}
+   if(tg)area*=4;
+   if(isfinite(area)&&area>*score){*best=v;*score=area;}
   }
  }
  for(UIView *child in view.subviews)findSurface(child,axisX,allowPaging,depth+1,best,score);
@@ -2656,7 +2658,8 @@ static void MangoTestSharePanel(UIWindow *w){
    mangoShareTriggerInfo=[NSString stringWithFormat:@"启动容器 %@ · 模式 %ld · %@ · 频率 %ld",NSStringFromClass(v.class),(long)mode,axisX?@"横向":@"纵向",(long)MangoShareEvery()];
    mangoShareStatus=mode!=4?@"当前不是作品智能切换模式，不触发分享":axisX?@"横向模式，不触发分享":MangoShareBefore()?@"滑动已启动，等待识别当前作品":@"滑动已启动，等待作品结束";
   }
- }else mode=(v.pagingEnabled&&m!=4&&m!=5)?1:m;
+ }else mode=MangoTelegramScroller(v)?0:((v.pagingEnabled&&m!=4&&m!=5)?1:m);
+ if(MangoTelegramProcess())mangoGestureStatus=[NSString stringWithFormat:@"Telegram 启动 %@ · host %@ · offset %.1f · content %.1f · bounds %.1f",NSStringFromClass(v.class),NSStringFromClass(MangoScrollHost(v).class),v.contentOffset.y,v.contentSize.height,v.bounds.size.height];
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
  if(m==2)speed=MAX(10,MIN(400,speed*fmax(0.5,fabs(velocity)/150)));
  interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));
@@ -2678,6 +2681,7 @@ static void MangoTestSharePanel(UIWindow *w){
   if(!candidate){mangoAWELastStart=@"看完就滑：未找到当前视频信息流";return NO;}
   return [self startIn:candidate axisX:NO direction:sign velocity:150];
  }
+ if(MangoTelegramProcess()){CGFloat score=0;UIScrollView *tg=nil;findSurface(window,NO,YES,0,&tg,&score);if(MangoTelegramScroller(tg))candidate=tg;}
  if(candidate)axisX=!usable(candidate,NO);
  if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
  if(!candidate&&(MangoIsSettings()||MangoTelegramProcess()||MangoDouyin())){
@@ -2687,6 +2691,7 @@ static void MangoTestSharePanel(UIWindow *w){
  }
  if(!candidate){CGFloat score=0;axisX=YES;findSurface(page,YES,YES,0,&candidate,&score);}
  BOOL ok=[self startIn:candidate axisX:axisX direction:sign velocity:150];
+ if(MangoTelegramProcess()&&!ok)mangoGestureStatus=candidate?[NSString stringWithFormat:@"Telegram 容器 %@ 启动失败",NSStringFromClass(candidate.class)]:@"Telegram 未找到有效滚动容器";
  if(MangoDouyin()&&!ok)mangoAWELastStart=candidate?[NSString stringWithFormat:@"已找到 %@，启动失败",NSStringFromClass(candidate.class)]:@"启动失败：未找到滚动容器";
  return ok;
 }
@@ -2767,11 +2772,11 @@ static void MangoTestSharePanel(UIWindow *w){
  }
  CGFloat dt=last?MIN(s.timestamp-last,0.05):s.duration;last=s.timestamp;
  CGFloat target=MAX(lo,MIN(hi,current+direction*speed*dt));
- if(fabs(target-current)<0.001){stop();return;}
+ if(fabs(target-current)<0.001){stop();if(MangoTelegramProcess())mangoGestureStatus=@"Telegram 已到滚动边界";return;}
  if(horizontal)p.x=target;else p.y=target;
  [v setContentOffset:p animated:NO];
  CGFloat actual=horizontal?v.contentOffset.x:v.contentOffset.y;
- if(fabs(actual-current)<0.001){if(!stalledSince)stalledSince=s.timestamp;if(s.timestamp-stalledSince>0.8)stop();}
+ if(fabs(actual-current)<0.001){if(!stalledSince)stalledSince=s.timestamp;if(s.timestamp-stalledSince>0.8){stop();if(MangoTelegramProcess())mangoGestureStatus=@"Telegram 偏移写入无响应";}}
  else stalledSince=0;
 }
 - (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
@@ -4058,7 +4063,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.19 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.20 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
@@ -4099,7 +4104,7 @@ static void MangoInstallPan(UIScrollView *view){
 static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *count){
  if(!view||depth>32||(*count)++>=1800||!view.window)return;
  BOOL tg=[view isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)view);
- if(!tg&&(view.hidden||view.alpha<.01))return;
+ if(!tg&&(view.hidden||view.alpha<.01)&&!MangoTelegramProcess())return;
  if([view isKindOfClass:UIScrollView.class])MangoInstallPan((UIScrollView *)view);
  for(UIView *child in view.subviews)MangoInstallSettingsPans(child,depth+1,count);
 }
