@@ -177,3 +177,7 @@ New installation receipt notice: postinst writes a package-specific, unique rece
 
 ### 1.1beta11.8
 新增24小时精选热点卡组合识别、固定5秒倒计时和现有翻页路径，跳过分享辅助，不点击订阅或购买。根据41.5.0真机日志，对唯一可见且明确标注分享的 AWEFeedVideoButton 增加 _onTouchUpInside 无参void签名验证与单次尝试；分享面板增加可见 ShareContactListView 和联系人单元结构确认。不伪造触摸事件、不调用发送接口；入口是否实际打开仍需真机验证。自动选人/发送未实现。
+
+
+### 1.1beta11.9
+真机反馈11.8已自动打开原生分享面板。新增最近分享导航阶段：仅自动分享会话中、面板稳定且唯一可见的 ShareContactListRecentShareCell，通过其原生无障碍或真实UICollectionView选择回调尝试进入一次；用户触摸即取消待执行导航，无法确认则保持暂停。检测到分别发送时提示核对接收对象；不点击建群或发送，不自动操作其他联系人。当前无法确认最近分享的会话集合是否与用户首次指定好友一致，自动发送仍未实现。保留热点、商品卡5秒倒计时。

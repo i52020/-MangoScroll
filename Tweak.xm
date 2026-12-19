@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta11.8"
+#define MANGO_INSTALL_VERSION @"1.1beta11.9"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -86,6 +86,9 @@ static NSUInteger mangoShareCount;
 static NSString *mangoShareStatus=@"分享辅助尚未启动";
 static NSString *mangoSharePanelInfo=@"尚未识别分享面板";
 static NSUInteger mangoShareProbeGeneration,mangoSharePendingToken;
+static NSUInteger mangoShareRecentAutoToken,mangoShareRecentAttemptToken;
+static CFTimeInterval mangoShareRecentAttemptAt;
+static NSString *mangoShareRecentInfo=@"尚未检查最近分享入口";
 static CFTimeInterval mangoSharePendingUntil;
 static NSString *mangoShareAvailability=@"尚未检测最近分享";
 static NSString *mangoShareTriggerInfo=@"尚未启动分享辅助";
@@ -1869,6 +1872,51 @@ static void MangoShareRecordAvailability(UIWindow *w,NSUInteger token,NSUInteger
  mangoShareAvailability=recent?@"分别发送未识别，请手动核对并发送":@"最近分享未识别，请手动选择好友并发送";
  MangoShareManualHint(w,token,recent?@"未识别分别发送，请手动确认好友并发送。":@"未找到最近分享，请手动选择好友并发送一次。");
 }
+// Navigate only the verified Recent Share entry. Never activate a
+// recipient cell or a sending control; the user's actual recipient set
+// must be confirmed before any future automatic-send implementation.
+static BOOL MangoShareOpenRecent(UIView *cell,UIView *list,UIWindow *w){
+ if(!cell||!list||cell.window!=w||list.window!=w||
+    ![NSStringFromClass(cell.class) isEqualToString:@"AWEIMShareImpl.ShareContactListRecentShareCell"]||
+    ![cell isDescendantOfView:list]||!MangoVisibleOnPage(cell)||!cell.userInteractionEnabled)return NO;
+ CGPoint p=[cell convertPoint:CGPointMake(CGRectGetMidX(cell.bounds),CGRectGetMidY(cell.bounds)) toView:w];
+ UIView *hit=[w hitTest:p withEvent:nil];
+ if(!hit||!(hit==cell||[hit isDescendantOfView:cell]))return NO;
+ @try{
+  // Prefer the cell's own explicitly implemented accessibility action.
+  Method own=class_getInstanceMethod(cell.class,@selector(accessibilityActivate));
+  Method base=class_getInstanceMethod(UIView.class,@selector(accessibilityActivate));
+  if(own&&base&&method_getImplementation(own)!=method_getImplementation(base)&&
+     [cell.accessibilityLabel containsString:@"最近分享"]){
+   mangoShareRecentInfo=@"最近分享：原生无障碍动作";
+   return [cell accessibilityActivate];
+  }
+  // Only the known RecentShare cell, never another contact, and only
+  // the public delegate of its actual collection view.
+  if([cell isKindOfClass:UICollectionViewCell.class]){
+   UICollectionView *cv=nil;
+   for(UIView *v=cell.superview;v&&v!=w;v=v.superview){
+    if([v isKindOfClass:UICollectionView.class]){cv=(UICollectionView *)v;break;}
+   }
+   if(cv&&(cv==list||[cv isDescendantOfView:list])){
+    NSIndexPath *ip=[cv indexPathForCell:(UICollectionViewCell *)cell];
+    id<UICollectionViewDelegate> delegate=cv.delegate;
+    if(ip&&[cv cellForItemAtIndexPath:ip]==cell&&[cv.indexPathsForVisibleItems containsObject:ip]&&
+       [delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]){
+     if([delegate respondsToSelector:@selector(collectionView:shouldSelectItemAtIndexPath:)]&&
+        ![delegate collectionView:cv shouldSelectItemAtIndexPath:ip]){
+      mangoShareRecentInfo=@"最近分享：原生选择条件未通过";return NO;
+     }
+     mangoShareRecentInfo=[NSString stringWithFormat:@"最近分享：调用原生选择回调 %@",NSStringFromClass([delegate class])];
+     [delegate collectionView:cv didSelectItemAtIndexPath:ip];
+     return YES;
+    }
+   }
+  }
+ }@catch(NSException *e){mangoShareRecentInfo=@"最近分享：原生入口调用异常";return NO;}
+ mangoShareRecentInfo=@"最近分享：未找到已验证的原生选择入口";
+ return NO;
+}
 static void MangoShareProbe(UIWindow *w,NSUInteger token){
  if(token!=mangoShareProbeGeneration||!MangoDouyin()||!MangoShareReady()||(mangoDisplayLink&&mangoSharePendingToken!=token)||
     !w||w.hidden||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
@@ -1877,6 +1925,7 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
  NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:w.subviews];
  NSUInteger visited=0,flags=0;
  BOOL contactListVisible=NO,contactCellVisible=NO;
+ NSMutableArray<UIView *> *recentCells=[NSMutableArray array],*contactLists=[NSMutableArray array];
  while(queue.count&&visited++<2600){
   UIView *v=queue.lastObject;[queue removeLastObject];
   if(!MangoVisibleOnPage(v)||MangoQuickPanelView(v)||v==mangoShareFallbackHint)continue;
@@ -1897,9 +1946,9 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
     CGPoint p=CGPointMake(CGRectGetMidX(r),CGRectGetMidY(r));
     UIView *hit=[w hitTest:p withEvent:nil];
     if(hit&&(hit==v||[hit isDescendantOfView:v])){
-     if(listClass)contactListVisible=YES;
+     if(listClass){contactListVisible=YES;[contactLists addObject:v];}
      else contactCellVisible=YES;
-     if(recentClass)flags|=MangoShareRecentFlag;
+     if(recentClass){flags|=MangoShareRecentFlag;[recentCells addObject:v];}
     }
    }
   }
@@ -1930,6 +1979,42 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
   mangoShareStatus=@"已确认原生分享面板，发送需手动确认";
  }
  MangoShareRecordAvailability(w,token,flags,queue.count==0);
+ if(token!=mangoShareRecentAutoToken||mangoDisplayLink||queue.count||!(flags&MangoShareHeadingFlag))return;
+ if(flags&MangoShareSeparateFlag){
+  mangoShareRecentAutoToken=0;
+  mangoShareStatus=@"已到分别发送阶段，请核对接收对象";
+  mangoShareRecentInfo=@"已识别分别发送，未自动发送";
+  return;
+ }
+ if(flags&MangoShareGroupFlag){
+  mangoShareRecentAutoToken=0;
+  mangoShareRecentInfo=@"检测到建群并发送，禁止自动操作";
+  MangoShareManualHint(w,token,@"请手动核对好友并选择分别发送，不自动建群。");
+  return;
+ }
+ if(mangoShareRecentAttemptToken==token){
+  if(CACurrentMediaTime()-mangoShareRecentAttemptAt>2.5){
+   mangoShareRecentAutoToken=0;
+   mangoShareStatus=@"最近分享入口未确认下一阶段，保持暂停";
+   MangoShareManualHint(w,token,@"请手动打开最近分享并核对好友。");
+  }
+  return;
+ }
+ if(mangoShareStableSamples<2)return;
+ if(recentCells.count!=1||contactLists.count!=1){
+  mangoShareRecentAutoToken=0;
+  mangoShareRecentInfo=[NSString stringWithFormat:@"最近分享候选 %lu · 联系人列表 %lu，未唯一确认",(unsigned long)recentCells.count,(unsigned long)contactLists.count];
+  MangoShareManualHint(w,token,@"未找到唯一最近分享入口，请手动选择好友。");
+  return;
+ }
+ mangoShareRecentAttemptToken=token;mangoShareRecentAttemptAt=CACurrentMediaTime();
+ if(MangoShareOpenRecent(recentCells.firstObject,contactLists.firstObject,w)){
+  mangoShareStatus=@"已请求打开最近分享，等待分别发送界面";
+ }else{
+  mangoShareRecentAutoToken=0;
+  mangoShareStatus=@"最近分享入口未响应，保持暂停";
+  MangoShareManualHint(w,token,@"请手动打开最近分享并核对好友。");
+ }
 }
 static void MangoObserveManualShare(UITouch *touch){
  if(!MangoDouyin()||!MangoShareReady()||!touch.window)return;
@@ -1972,6 +2057,8 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
  BOOL direct=MangoShareDirectTouchAction(button);
  if(!event&&!access&&!tap&&!custom&&!direct){mangoShareStatus=@"无可用分享动作，继续自动切换";return NO;}
  NSUInteger token=++mangoShareProbeGeneration;
+ mangoShareRecentAutoToken=mangoDisplayLink?token:0;
+ mangoShareRecentAttemptToken=0;mangoShareRecentAttemptAt=0;mangoShareRecentInfo=@"等待最近分享入口";
  __weak UIWindow *weakWindow=w;
  mangoSharePanelInfo=@"等待原生分享控件诊断";
  mangoShareTriggerInfo=@"已确认当前作品，已进入原生分享入口检查";
@@ -1990,7 +2077,7 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
   else if(tap)requested=MangoShareInvokeTap(button);
  }@catch(NSException *e){requested=NO;}
  if(!requested){
-  mangoSharePendingToken=0;mangoSharePendingUntil=0;
+  mangoSharePendingToken=0;mangoSharePendingUntil=0;mangoShareRecentAutoToken=0;
   mangoShareStatus=@"分享动作未响应，继续自动切换";
   mangoShareAvailability=@"未打开分享面板";
   return NO;
@@ -2320,6 +2407,7 @@ static void MangoDetachForeground(void){
  mangoForegroundStatus=@"滚动视图暂时脱离，等待生命周期确认";
 }
 static void MangoSuspendForeground(void){
+ mangoShareRecentAutoToken=0;
  if(mangoForegroundSession&&!mangoDisplayLink)return;
  MangoForegroundSession *record=nil;
  if(MangoDouyin()&&mangoDisplayLink&&mode==4&&!horizontal){
@@ -2602,7 +2690,7 @@ static BOOL MangoDesktopVisible(void){
   [self presentViewController:setup animated:YES completion:nil];
   return;
  }
- UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"分享辅助" message:@"首次分享已由你确认。按所选频率和时机自动打开抖音原生分享面板；仍需确认接收对象及分别发送。检测不到最近分享或分别发送时会提示手动分享。更换账号或好友时请重置初始化。" preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"分享辅助" message:@"首次分享已由你确认。按所选频率和时机自动打开抖音原生分享面板，并尝试进入唯一可见的最近分享入口。仍需核对接收对象及分别发送；入口不明确时保持暂停。更换账号或好友时请重置初始化。" preferredStyle:UIAlertControllerStyleAlert];
  __weak typeof(self) weakSelf=self;
  for(NSNumber *value in @[@0,@1,@5,@10]){
   NSInteger n=value.integerValue;
@@ -3127,11 +3215,11 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.8 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.9 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
- if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n手动分享跟踪：%@",mangoShareManualTrace];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n最近分享阶段：%@\n手动分享跟踪：%@",mangoShareRecentInfo,mangoShareManualTrace];
  if(MangoNovelApp())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n小说：%@\n章末等待：%.0f 秒",mangoNovelStatus,panel.seconds];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.testShare=^{MangoTestSharePanel(weakWindow);};
@@ -3247,6 +3335,8 @@ static void MangoManualSchedule(void){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoManualCheck(record);});
 }
 static void MangoBeginTouch(UITouch *t){
+ // User interaction always wins over any pending recent-share navigation.
+ mangoShareRecentAutoToken=0;
  if(!t.window&&mangoDisplayLink)return; // the post-dispatch hook can resolve the real hit view
  if(t.window&&mangoForegroundSession&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive){
   CGPoint point=[t locationInView:t.window];
@@ -3312,6 +3402,7 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  NSUInteger live=0;
  for(UITouch *t in touches)if(t.phase!=UITouchPhaseEnded&&t.phase!=UITouchPhaseCancelled)live++;
  if(touches.count==1){UITouch *t=touches.anyObject;if(t.phase==UITouchPhaseEnded)MangoObserveManualShare(t);}
+ for(UITouch *t in touches)if(t.phase==UITouchPhaseBegan)mangoShareRecentAutoToken=0;
  if(live>1||touches.count>1){mangoManualContinuation=nil;mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;mangoStopTouch=YES;if(mangoDisplayLink)MangoStopForTouch();return result;}
  for(UITouch *t in touches){
   if(t.phase==UITouchPhaseBegan)MangoBeginTouch(t);
