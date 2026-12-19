@@ -61,6 +61,8 @@ static NSString *const Domain=@"com.mango.scroll.settings";
 static BOOL mangoSessionOptIn=NO;
 static NSInteger mangoSessionMode=-1;
 static double mangoSessionInterval=0;
+// The quick-panel interval is scoped to this application's own preferences.
+static NSString *const MangoDouyinIntervalKey=@"com.mango.scroll.quick.douyin.interval.v1";
 static __weak UIScrollView *active;
 static CADisplayLink *mangoDisplayLink;
 static CGFloat direction, speed, interval;
@@ -827,6 +829,10 @@ static NSDictionary *config(void){
  // Discard persisted local overrides left by experimental versions. Use only current-session adjustments.
  if(mangoSessionMode>=0)d[@"mode"]=@(mangoSessionMode);
  if(mangoSessionInterval>=2)d[@"interval"]=@(mangoSessionInterval);
+ if(MangoDouyin()){
+  id local=[NSUserDefaults.standardUserDefaults objectForKey:MangoDouyinIntervalKey];
+  if([local isKindOfClass:NSNumber.class]&&isfinite([local doubleValue])&&[local doubleValue]>=2&&[local doubleValue]<=4000)d[@"interval"]=local;
+ }
  return d;
 }
 static BOOL MangoIsSettings(void){return [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.Preferences"];}
@@ -1119,7 +1125,10 @@ static BOOL MangoHUDContextOK(void){
  if(!mangoDisplayLink||mode!=4||horizontal){mangoHUDStatus=@"非视频翻页状态";return NO;}
  if(!w||w.hidden||w.alpha<.01||!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)||!MangoVisibleOnPage(v)){mangoHUDStatus=@"当前页面不可见";return NO;}
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){mangoHUDStatus=@"应用或场景不在前台";return NO;}
- if(MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
+ // The countdown is a child of the active app's content window, unlike
+ // the cross-process edge launcher. A split-screen neighbor may own that
+ // launcher; it must not erase this feed's own countdown.
+ if(!MangoDouyin()&&MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
  if(MangoQuickPanelView(MangoPageView(w))){mangoHUDStatus=@"快捷面板打开";return NO;}
  CGRect kb=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
  if(mangoHUDKeyboard||(!CGRectIsNull(kb)&&!CGRectIsEmpty(kb)&&kb.size.height>MAX(12,w.safeAreaInsets.bottom+8))){mangoHUDStatus=@"键盘避让";return NO;}
@@ -1191,16 +1200,27 @@ static BOOL MangoHUDFresh(void){
 @end
 static void MangoHUDRender(void){
  if(!MangoHUDContextOK()){MangoHUDHide();return;}
- if(!mangoHUDPaused&&!mangoHUDReacquiring&&(!MangoHUDFresh()||mangoHUDRemaining<=0)){mangoHUDStatus=@"未获得有效倒计时样本";MangoHUDHide();return;}
  UIScrollView *v=active;UIWindow *w=v.window;
- CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
+ if(mangoHUDTouchPending)return;
+ if(v.tracking||v.dragging||v.decelerating){MangoHUDHide();return;}
+ BOOL validTime=MangoHUDFresh()&&mangoHUDRemaining>0;
+ BOOL waiting=!validTime&&(MangoDouyin()||mangoHUDReacquiring);
+ if(!mangoHUDPaused&&!waiting&&!validTime){mangoHUDStatus=@"未获得有效倒计时样本";MangoHUDHide();return;}
+ CGRect safe=CGRectIntersection(w.bounds,UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets));
+ // Recompute in the current content window's coordinates on every refresh.
+ // Compact scenes may have unusually large safe-area insets during resize.
+ if(MangoDouyin()&&(CGRectIsEmpty(safe)||CGRectIsNull(safe)||safe.size.width<80||safe.size.height<72)){
+  safe=CGRectInset(w.bounds,8,8);
+ }
  // The current work may be drawn in a short photo/live container. Anchor the
  // passive time label to the visible content window, not the media subview.
- if(CGRectIsEmpty(safe)||safe.size.height<100||safe.size.width<80){mangoHUDStatus=@"可用区域过小";MangoHUDHide();return;}
- NSInteger seconds=(NSInteger)ceil(mangoHUDRemaining);
- NSString *title=mangoHUDPaused?@"暂停":mangoHUDReacquiring?@"读取中":seconds>=60?[NSString stringWithFormat:@"%ld:%02ld",(long)(seconds/60),(long)(seconds%60)]:[NSString stringWithFormat:@"%lds",(long)seconds];
+ if(CGRectIsEmpty(safe)||CGRectIsNull(safe)||safe.size.height<54||safe.size.width<80){mangoHUDStatus=@"可用区域过小";MangoHUDHide();return;}
+ NSInteger seconds=validTime?(NSInteger)ceil(mangoHUDRemaining):0;
+ NSString *title=mangoHUDPaused?@"暂停":waiting?@"读取中":seconds>=60?[NSString stringWithFormat:@"%ld:%02ld",(long)(seconds/60),(long)(seconds%60)]:[NSString stringWithFormat:@"%lds",(long)seconds];
  CGFloat width=MAX(88,MIN(120,64+[title sizeWithAttributes:@{NSFontAttributeName:[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold]}].width));
- CGRect frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMaxY(safe)-48-28,width,28);
+ width=MIN(width,safe.size.width);
+ CGFloat bottom=MIN(48,MAX(8,safe.size.height*.18));
+ CGRect frame=CGRectMake(CGRectGetMidX(safe)-width/2,MAX(CGRectGetMinY(safe),CGRectGetMaxY(safe)-bottom-28),width,28);
  if(!CGRectContainsRect(safe,frame)){mangoHUDStatus=@"显示区域超出安全范围";MangoHUDHide();return;}
  if(!mangoCountdownHUD)mangoCountdownHUD=[[MangoCountdownHUD alloc]initWithFrame:frame];
  if(mangoCountdownHUD.superview!=w){[mangoCountdownHUD removeFromSuperview];[w addSubview:mangoCountdownHUD];}
@@ -1316,7 +1336,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
    BOOL ready=forced||readyForVideoPage(v,s.timestamp);
    if(!ready){
     if(due){if(!mangoHUDKind)MangoAWEClockHUD(v,s.timestamp);MangoHUDRender();}
-    else if(!mangoHUDReacquiring&&!MangoHUDFresh())MangoHUDHide();
+    else if(!MangoDouyin()&&!mangoHUDReacquiring&&!MangoHUDFresh())MangoHUDHide();
     return;
    }
    if(forced){
@@ -1662,12 +1682,113 @@ static BOOL MangoDesktopVisible(void){
 @property(nonatomic,strong) UIVisualEffectView *glassCard;
 @property(nonatomic,strong) UISegmentedControl *choices;
 @property(nonatomic,strong) UILabel *hint;
+@property(nonatomic,strong) UIButton *timerEntry;
+@property(nonatomic,strong) UIStackView *timerPage;
+@property(nonatomic,copy) NSArray<UIView *> *mainRows;
+@property(nonatomic,strong) NSArray<UIButton *> *timerPresets;
+@property(nonatomic,strong) UIButton *timerCustom;
+@property(nonatomic,strong) UILabel *timerValue;
+@property(nonatomic) double timerDraft;
+@property(nonatomic) BOOL editingTimer;
 @end
 @implementation MangoQuickPanel
 - (UILabel *)label:(NSString *)text size:(CGFloat)size bold:(BOOL)bold{
  UILabel *label=[UILabel new];label.text=text;label.numberOfLines=0;
  label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:size weight:bold?UIFontWeightSemibold:UIFontWeightRegular];
  label.textColor=bold?UIColor.labelColor:UIColor.secondaryLabelColor;return label;
+}
+- (UIButton *)timerButton:(NSString *)title action:(SEL)action{
+ UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
+ [b setTitle:title forState:UIControlStateNormal];
+ [b setTitleColor:[UIColor colorWithRed:.36 green:.17 blue:.32 alpha:1] forState:UIControlStateNormal];
+ b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+ b.backgroundColor=[UIColor colorWithRed:1 green:.88 blue:.94 alpha:.76];
+ b.layer.cornerRadius=15;b.layer.cornerCurve=kCACornerCurveContinuous;
+ b.layer.borderWidth=.5;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.72].CGColor;
+ [b.heightAnchor constraintEqualToConstant:42].active=YES;
+ [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+ return b;
+}
+- (void)refreshTimerValue{
+ NSString *value=[NSString stringWithFormat:@"%.0f 秒",self.timerDraft];
+ self.timerValue.text=value;
+ for(UIButton *b in self.timerPresets){
+  BOOL selected=fabs(self.timerDraft-(double)b.tag)<.001;
+  b.backgroundColor=selected?[UIColor colorWithRed:.98 green:.68 blue:.83 alpha:.96]:[UIColor colorWithRed:1 green:.88 blue:.94 alpha:.76];
+  b.layer.borderColor=(selected?[UIColor colorWithRed:.77 green:.39 blue:.65 alpha:.65]:[UIColor colorWithWhite:1 alpha:.72]).CGColor;
+  b.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
+ }
+}
+- (void)updateTimerEntry{
+ [self.timerEntry setTitle:[NSString stringWithFormat:@"  倒计时设置 · %.0f 秒  ›",self.seconds] forState:UIControlStateNormal];
+}
+- (void)timerPreset:(UIButton *)sender{self.timerDraft=sender.tag;[self refreshTimerValue];}
+- (void)timerCustomInput{
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义倒计时" message:@"输入 2–4000 秒，仅用于图文、动图和直播。" preferredStyle:UIAlertControllerStyleAlert];
+ [alert addTextFieldWithConfigurationHandler:^(UITextField *field){
+  field.keyboardType=UIKeyboardTypeNumberPad;
+  field.text=[NSString stringWithFormat:@"%.0f",self.timerDraft];
+  field.clearButtonMode=UITextFieldViewModeWhileEditing;
+  field.placeholder=@"秒数";
+ }];
+ __weak typeof(self) weakSelf=self;__weak UIAlertController *weakAlert=alert;
+ [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  NSString *value=[weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  BOOL digits=value.length>0&&[value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound;
+  NSInteger n=digits?value.integerValue:0;
+  if(n>=2&&n<=4000){weakSelf.timerDraft=n;[weakSelf refreshTimerValue];}
+  else{
+   dispatch_async(dispatch_get_main_queue(),^{
+    UIAlertController *warning=[UIAlertController alertControllerWithTitle:@"请输入 2–4000 秒" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [warning addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [weakSelf presentViewController:warning animated:YES completion:nil];
+   });
+  }
+ }]];
+ [self presentViewController:alert animated:YES completion:nil];
+}
+- (UIStackView *)makeTimerPage{
+ UILabel *symbol=[self label:@"◷" size:33 bold:YES];
+ symbol.textColor=[UIColor colorWithRed:.68 green:.30 blue:.56 alpha:1];
+ UILabel *heading=[self label:@"倒计时设置" size:21 bold:YES];
+ UILabel *description=[self label:@"图文 · 动图 · 直播\n普通视频仍然看完再滑" size:13 bold:NO];
+ self.timerValue=[self label:@"10 秒" size:30 bold:YES];
+ self.timerValue.font=[UIFont monospacedDigitSystemFontOfSize:30 weight:UIFontWeightSemibold];
+ self.timerValue.textColor=[UIColor colorWithRed:.65 green:.24 blue:.50 alpha:1];
+ NSMutableArray<UIButton *> *presets=[NSMutableArray array];
+ for(NSNumber *n in @[@3,@5,@8,@10,@15,@20]){
+  UIButton *b=[self timerButton:[NSString stringWithFormat:@"%@秒",n] action:@selector(timerPreset:)];b.tag=n.integerValue;[presets addObject:b];
+ }
+ self.timerPresets=presets;
+ UIStackView *row1=[[UIStackView alloc]initWithArrangedSubviews:[presets subarrayWithRange:NSMakeRange(0,3)]];
+ UIStackView *row2=[[UIStackView alloc]initWithArrangedSubviews:[presets subarrayWithRange:NSMakeRange(3,3)]];
+ for(UIStackView *row in @[row1,row2]){row.axis=UILayoutConstraintAxisHorizontal;row.distribution=UIStackViewDistributionFillEqually;row.spacing=8;}
+ self.timerCustom=[self timerButton:@"自定义时间  ›" action:@selector(timerCustomInput)];
+ UIButton *apply=[self timerButton:@"应用时间" action:@selector(applyTimer)];
+ apply.backgroundColor=[UIColor colorWithRed:1 green:.72 blue:.86 alpha:1];apply.titleLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+ UIButton *back=[UIButton buttonWithType:UIButtonTypeSystem];[back setTitle:@"返回" forState:UIControlStateNormal];[back setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateNormal];
+ [back.heightAnchor constraintEqualToConstant:30].active=YES;[back addTarget:self action:@selector(backFromTimer) forControlEvents:UIControlEventTouchUpInside];
+ UIStackView *page=[[UIStackView alloc]initWithArrangedSubviews:@[symbol,heading,description,self.timerValue,row1,row2,self.timerCustom,apply,back]];
+ page.axis=UILayoutConstraintAxisVertical;page.spacing=8;
+ [page setCustomSpacing:2 afterView:symbol];[page setCustomSpacing:12 afterView:description];[page setCustomSpacing:12 afterView:self.timerValue];
+ return page;
+}
+- (void)showTimer{
+ self.timerDraft=MAX(2,MIN(4000,round(self.seconds)));
+ self.editingTimer=YES;
+ for(UIView *v in self.mainRows)v.hidden=YES;
+ self.timerPage.hidden=NO;[self refreshTimerValue];[self.view setNeedsLayout];
+}
+- (void)backFromTimer{
+ self.editingTimer=NO;self.timerPage.hidden=YES;
+ for(UIView *v in self.mainRows)v.hidden=NO;
+ [self.view setNeedsLayout];
+}
+- (void)applyTimer{
+ self.seconds=MAX(2,MIN(4000,round(self.timerDraft)));
+ [NSUserDefaults.standardUserDefaults setDouble:self.seconds forKey:MangoDouyinIntervalKey];
+ [self updateTimerEntry];[self updateHint];[self backFromTimer];
 }
 - (void)viewDidLoad{
  [super viewDidLoad];
@@ -1713,6 +1834,10 @@ static BOOL MangoDesktopVisible(void){
  [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
  NSMutableArray<UIView *> *rows=[NSMutableArray arrayWithArray:@[icon,title,subtitle,self.choices,self.hint,start]];
  if(MangoDouyin()){
+  self.timerEntry=[self timerButton:@"" action:@selector(showTimer)];
+  [self.timerEntry setImage:[UIImage systemImageNamed:@"clock.badge.checkmark"]?:[UIImage systemImageNamed:@"clock"] forState:UIControlStateNormal];
+  self.timerEntry.tintColor=[UIColor colorWithRed:.63 green:.30 blue:.53 alpha:1];
+  [self updateTimerEntry];[rows addObject:self.timerEntry];
   UIButton *diagnostic=[UIButton buttonWithType:UIButtonTypeSystem];
   [diagnostic setTitle:@"查看并复制诊断" forState:UIControlStateNormal];
   [diagnostic setTitleColor:[UIColor colorWithRed:.53 green:.23 blue:.48 alpha:1] forState:UIControlStateNormal];
@@ -1722,7 +1847,9 @@ static BOOL MangoDesktopVisible(void){
   [rows addObject:diagnostic];
  }
  [rows addObject:close];
+ self.mainRows=[rows copy];
  UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];
+ if(MangoDouyin()){self.timerPage=[self makeTimerPage];self.timerPage.hidden=YES;[stack addArrangedSubview:self.timerPage];}
  stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;stack.spacing=10;
  [stack setCustomSpacing:3 afterView:icon];[stack setCustomSpacing:14 afterView:subtitle];
  [stack setCustomSpacing:14 afterView:self.hint];[stack setCustomSpacing:2 afterView:start];
@@ -1741,11 +1868,11 @@ static BOOL MangoDesktopVisible(void){
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
- CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(MangoDouyin()?410:360,safe.size.height-24));
+ CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(MangoDouyin()?(self.editingTimer?470:462):360,safe.size.height-24));
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
- if(MangoDouyin()){self.hint.text=@"消息连续滑动 · 视频看完再滑\n图文、动图、直播按设定间隔翻页";return;}
+ if(MangoDouyin()){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · 视频看完再滑\n图文、动图、直播每 %.0f 秒翻页",self.seconds];return;}
  if(self.chosenMode==4)self.hint.text=@"等待视频播放完毕，不提前跳过";
  else if(self.chosenMode==1)self.hint.text=[NSString stringWithFormat:@"每 %.0f 秒翻一页 · 间隔在设置中调整",self.seconds];
  else self.hint.text=@"适合阅读和聊天记录 · 触摸即可暂停";
@@ -1924,7 +2051,9 @@ static BOOL MangoRectValid(CGRect r){
  });
 }
 - (void)hideOverlay{
- MangoHUDHide();
+ // Ownership loss only hides the global edge launcher. Douyin's local
+ // countdown has its own foreground/keyboard/page visibility policy.
+ if(!MangoDouyin())MangoHUDHide();
  self.button.hidden=YES;
  [self.button removeFromSuperview];
  self.desktopWindow.hidden=YES;
@@ -1978,7 +2107,8 @@ static BOOL MangoRectValid(CGRect r){
   allowed=content&&!self.applicationSuspended&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&([c[@"enabled"] boolValue]||[c[@"selectionMissing"] boolValue]);
  }
  if(!allowed){
-  if(!desktop&&mangoForegroundSession&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&![[config() objectForKey:@"enabled"] boolValue])stop();
+  MangoHUDHide();
+  if(!desktop&&(mangoForegroundSession||(MangoDouyin()&&mangoDisplayLink))&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&![[config() objectForKey:@"enabled"] boolValue])stop();
   if(self.eligible){self.eligible=NO;self.desktopExpanded=NO;self.collapseToken++;[self hideOverlay];MangoRelinquishOwner();}
   else [self hideOverlay];
   return;
@@ -1989,9 +2119,10 @@ static BOOL MangoRectValid(CGRect r){
  // Restore the scrolling session independently of the global edge-button
  // lock; a stale owner must not require the user's next swipe to rearm it.
  if(!desktop&&mangoForegroundSession)MangoRestoreForeground(content);
- if(!desktop&&mangoDisplayLink&&mode==4&&MangoDouyin()&&active.window==content&&
-    (mangoHUDReacquiring||[mangoForegroundStatus hasPrefix:@"已恢复原信息流"])&&
-    MangoReadOwner()!=(uint64_t)getpid())MangoClaimOwner();
+ // Reparent/relayout the local HUD even if another split-screen app owns
+ // the edge launcher. Never steal the global owner just to draw this HUD.
+ if(!desktop&&MangoDouyin()&&mangoDisplayLink&&mode==4&&!horizontal&&
+    CACurrentMediaTime()>=mangoVideoCooldown&&!mangoHUDTouchPending)MangoHUDRender();
  // Never show when another process owns the overlay or ownership cannot be verified.
  if(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay()){
   [self hideOverlay];return;
@@ -2030,7 +2161,7 @@ static BOOL MangoRectValid(CGRect r){
   CGRect f=[self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES];self.button.frame=f;self.button.hidden=NO;
  }else self.button.hidden=YES;
  [parent bringSubviewToFront:self.button];
- if(!desktop&&mangoDisplayLink&&MangoDouyin()&&mode==4&&(mangoHUDPaused||mangoHUDReacquiring||MangoHUDFresh()))MangoHUDRender();
+
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
  UIWindow *w=self.button.window;if(!w)return;
@@ -2086,7 +2217,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.8 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.9 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@",mangoForegroundStatus];
