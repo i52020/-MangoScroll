@@ -1090,15 +1090,28 @@ static BOOL MangoHUDFresh(void){
 @implementation MangoCountdownHUD
 - (instancetype)initWithFrame:(CGRect)frame{
  if((self=[super initWithFrame:frame])){
-  // Plain, small countdown label; no blur/effect or interactive controls.
-  self.backgroundColor=[UIColor colorWithWhite:0 alpha:.54];
+  // Keep the glass styling extremely light so underlying captions remain legible.
+  // Only the background is translucent; the countdown text stays crisp.
+  self.backgroundColor=[UIColor colorWithWhite:0 alpha:.06];
+  self.clipsToBounds=YES;
   self.layer.cornerRadius=9;self.layer.cornerCurve=kCACornerCurveContinuous;
+  self.layer.borderWidth=.5;self.layer.borderColor=[UIColor colorWithWhite:1 alpha:.22].CGColor;
   self.layer.zPosition=1000;
+  UIVisualEffectView *blur=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+  blur.frame=self.bounds;blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+  blur.userInteractionEnabled=NO;blur.alpha=.18;
+  [self insertSubview:blur atIndex:0];
+  UIView *tint=[[UIView alloc]initWithFrame:self.bounds];
+  tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+  tint.backgroundColor=[UIColor colorWithRed:.80 green:.58 blue:.85 alpha:.035];
+  tint.userInteractionEnabled=NO;[self addSubview:tint];
   // A passive indicator never intercepts the app's own touches.
   self.userInteractionEnabled=NO;
   self.timeLabel=[[UILabel alloc]initWithFrame:self.bounds];
   self.timeLabel.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
   self.timeLabel.textColor=UIColor.whiteColor;
+  self.timeLabel.layer.shadowColor=UIColor.blackColor.CGColor;self.timeLabel.layer.shadowOpacity=.65;
+  self.timeLabel.layer.shadowRadius=1;self.timeLabel.layer.shadowOffset=CGSizeMake(0,.5);
   self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
   self.timeLabel.adjustsFontSizeToFitWidth=YES;self.timeLabel.minimumScaleFactor=.72;
   self.timeLabel.textAlignment=NSTextAlignmentCenter;
@@ -1858,7 +1871,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.4 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.5 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;

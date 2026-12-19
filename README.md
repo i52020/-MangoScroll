@@ -100,3 +100,6 @@ Resolve the center feed item through runtime-checked currentCell/currentAweme on
 
 ### 1.1beta9.4
 During Douyin smart scrolling, positively identified current ads (AWEAwemeModel.isAds, as used in public DYYY.xm) advance after a one-second dwell, via the existing paging engine and its consumed/cooldown checks. No ad filtering, networking changes or guessing based on product links. Simplify the passive countdown into a compact numeric label anchored to the content window's safe area instead of the media subview, with a high in-window layer order; retain keyboard hiding, touch-through and existing touch-to-stop behavior. Keep ordinary video, photo, live, animated-image timing and other app logic unchanged. Test the ad flag and actual visibility on device.
+
+### 1.1beta9.5
+Restore the countdown's subtle pink-purple glass appearance: ultra-thin dark material at 18% view alpha, 6% black backing, 3.5% pink-purple tint and a faint border. Keep the white numeric label independently legible with a small shadow. Preserve compact dimensions, high in-window z-order, safe-area placement, touch-through, keyboard handling and all 9.4 scrolling/ad logic. Actual caption readability and glass appearance require device testing.
