@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta11.2"
+#define MANGO_INSTALL_VERSION @"1.1beta11.3"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1536,34 +1536,53 @@ static UIScrollView *MangoShareFeedAtCenter(UIWindow *w){
 }
 // Only use a unique, visible control explicitly named Share on the
 // current feed. Never infer a recipient or a Send control from its position.
-static UIControl *MangoShareNativeButton(UIWindow *w,UIView *page){
+static UIControlEvents MangoShareControlEvent(UIView *v){
+ if(![v isKindOfClass:UIControl.class])return 0;
+ UIControl *c=(UIControl *)v;
+ UIControlEvents events=c.allControlEvents;
+ if(!c.enabled)return 0;
+ if(events&UIControlEventTouchUpInside)return UIControlEventTouchUpInside;
+ if(events&UIControlEventPrimaryActionTriggered)return UIControlEventPrimaryActionTriggered;
+ return 0;
+}
+static BOOL MangoShareAccessibilityAction(UIView *v){
+ if(!v||![v.accessibilityLabel isEqualToString:@"分享"]||
+    !(v.accessibilityTraits&UIAccessibilityTraitButton)||!v.isAccessibilityElement)return NO;
+ if([v isKindOfClass:UIControl.class]&&!((UIControl *)v).enabled)return NO;
+ SEL selector=@selector(accessibilityActivate);
+ Method own=class_getInstanceMethod(v.class,selector),base=class_getInstanceMethod(UIView.class,selector);
+ return own&&base&&method_getImplementation(own)!=method_getImplementation(base);
+}
+// Select only a uniquely labeled and hit-testable native Share entry.
+// A gesture-backed accessibility button may have zero UIControl events;
+// use its own public accessibility action if explicitly implemented.
+static UIView *MangoShareNativeButton(UIWindow *w,UIView *page){
  if(!w||!page||page.window!=w){mangoShareControlInfo=@"当前页面不可用";return nil;}
  NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:page];
- NSMutableArray<UIControl *> *matches=[NSMutableArray array];
+ NSMutableArray<UIView *> *matches=[NSMutableArray array];
  NSMutableOrderedSet<NSString *> *classes=[NSMutableOrderedSet orderedSet];
+ NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
  NSUInteger count=0;
  while(queue.count&&count++<2400){
   UIView *v=queue.lastObject;[queue removeLastObject];
   if(!MangoVisibleOnPage(v)||MangoQuickPanelView(v))continue;
   NSString *name=NSStringFromClass(v.class);
   if(classes.count<10&&[name.lowercaseString containsString:@"share"])[classes addObject:name];
-  if([v isKindOfClass:UIControl.class]){
-   UIControl *b=(UIControl *)v;
-   BOOL label=[b.accessibilityLabel isEqualToString:@"分享"];
-   if([b isKindOfClass:UIButton.class])label=label||[((UIButton *)b).currentTitle isEqualToString:@"分享"];
-   // Allow native UIControl subclasses, but never infer a share action
-   // from a generic tap handler or a coordinate. Do not activate Send.
-   UIControlEvents events=b.allControlEvents;
-   BOOL action=(events&UIControlEventTouchUpInside)||(events&UIControlEventPrimaryActionTriggered);
-   if(label&&action&&b.enabled&&b.userInteractionEnabled){
-    CGPoint p=[b convertPoint:CGPointMake(CGRectGetMidX(b.bounds),CGRectGetMidY(b.bounds)) toView:w];
-    UIView *hit=[w hitTest:p withEvent:nil];
-    if(hit&&(hit==b||[hit isDescendantOfView:b]))[matches addObject:b];
-   }
+  BOOL label=[v.accessibilityLabel isEqualToString:@"分享"];
+  if([v isKindOfClass:UIButton.class])label=label||[((UIButton *)v).currentTitle isEqualToString:@"分享"];
+  if(label&&v.userInteractionEnabled){
+   BOOL enabled=![v isKindOfClass:UIControl.class]||((UIControl *)v).enabled;
+   UIControlEvents event=MangoShareControlEvent(v);
+   BOOL access=MangoShareAccessibilityAction(v);
+   CGPoint p=[v convertPoint:CGPointMake(CGRectGetMidX(v.bounds),CGRectGetMidY(v.bounds)) toView:w];
+   UIView *hit=[w hitTest:p withEvent:nil];
+   BOOL visible=hit&&(hit==v||[hit isDescendantOfView:v]);
+   if(details.count<8)[details addObject:[NSString stringWithFormat:@"%@ · 事件 %llu · 无障碍动作 %@ · 手势 %lu · 命中 %@",name,(unsigned long long)event,access?@"有":@"无",(unsigned long)v.gestureRecognizers.count,visible?@"是":@"否"]];
+   if(enabled&&visible&&(event||access))[matches addObject:v];
   }
   [queue addObjectsFromArray:v.subviews];
  }
- mangoShareControlInfo=[NSString stringWithFormat:@"可见明确分享控件 %lu · 扫描 %@\n分享相关类：%@",(unsigned long)matches.count,queue.count?@"未完成":@"完成",classes.count?[classes.array componentsJoinedByString:@", "]:@"未识别"];
+ mangoShareControlInfo=[NSString stringWithFormat:@"可操作分享入口 %lu · 扫描 %@\n分享相关类：%@\n明确分享标签：%@",(unsigned long)matches.count,queue.count?@"未完成":@"完成",classes.count?[classes.array componentsJoinedByString:@", "]:@"未识别",details.count?[details.array componentsJoinedByString:@"\n"]:@"未识别"];
  return queue.count==0&&matches.count==1?matches.firstObject:nil;
 }
 // Read-only compatibility diagnostic. Record only class/selector names
@@ -1686,9 +1705,9 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
     !(v==presenter.viewIfLoaded||[v isDescendantOfView:presenter.viewIfLoaded])){
   mangoShareStatus=@"没有可用的原生分享页面，未触发";mangoShareTriggerInfo=@"当前可见作品与前台控制器不一致";return NO;
  }
- UIControl *button=MangoShareNativeButton(w,presenter.viewIfLoaded);
+ UIView *button=MangoShareNativeButton(w,presenter.viewIfLoaded);
  __weak UIScrollView *weakScroll=v;__weak UIWindow *weakWindow=w;
- __weak UIControl *weakButton=button;
+ __weak UIView *weakButton=button;
  // User opted in to opening the native share panel at the selected cadence.
  // Stop paging before opening it, and fail closed if identity changes.
  stop();
@@ -1706,18 +1725,26 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
  }else{
   mangoShareStatus=@"正在打开原生分享面板";
   dispatch_async(dispatch_get_main_queue(),^{
-   UIScrollView *scroll=weakScroll;UIWindow *window=weakWindow;UIControl *share=weakButton;
+   UIScrollView *scroll=weakScroll;UIWindow *window=weakWindow;UIView *share=weakButton;
    UIViewController *vc=MangoSharePresenter(window);
    if(token!=mangoShareProbeGeneration||!MangoShareReady()||mangoDisplayLink||!scroll||!window||
       scroll.window!=window||!share||!vc||![MangoShareCurrentVideo(scroll) isEqualToString:itemID]||
       MangoShareNativeButton(window,vc.viewIfLoaded)!=share){
     mangoShareStatus=@"页面或作品已变化，未打开分享";return;
    }
-   UIControlEvents event=(share.allControlEvents&UIControlEventTouchUpInside)?UIControlEventTouchUpInside:
-       ((share.allControlEvents&UIControlEventPrimaryActionTriggered)?UIControlEventPrimaryActionTriggered:0);
-   if(!event){mangoShareStatus=@"未匹配分享控件事件，请手动打开一次";return;}
-   mangoShareStatus=@"已请求打开原生分享面板，发送需手动确认";
-   [share sendActionsForControlEvents:event];
+   UIControlEvents event=MangoShareControlEvent(share);
+   if(event){
+    mangoShareStatus=@"已调用原生分享控件事件，发送需手动确认";
+    [(UIControl *)share sendActionsForControlEvents:event];
+   }else if(MangoShareAccessibilityAction(share)){
+    BOOL opened=NO;
+    @try{opened=[share accessibilityActivate];}@catch(NSException *e){}
+    mangoShareStatus=opened?@"已调用原生分享无障碍动作，等待面板":@"原生分享无障碍动作未响应，请手动打开";
+    if(!opened)MangoShareManualHint(window,token,@"分享入口未响应，请手动打开抖音分享面板。");
+   }else{
+    mangoShareStatus=@"未匹配可用分享动作，请手动打开";
+    MangoShareManualHint(window,token,@"未匹配可用分享动作，请手动打开分享面板。");
+   }
   });
  }
  // Sample only the visible, foreground share interface during this brief
@@ -2845,7 +2872,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.2 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.3 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
