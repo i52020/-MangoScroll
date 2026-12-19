@@ -122,6 +122,7 @@ static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqu
 @end
 static MangoCountdownHUD *mangoCountdownHUD;
 static BOOL mangoHUDKeyboard;
+static NSString *mangoHUDStatus=@"尚未启动";
 static NSInteger mangoHUDKind; // 1 video, 2 photo, 3 live, 4 animated photo
 static double mangoHUDRemaining;
 static CFTimeInterval mangoHUDSampleAt;
@@ -168,6 +169,16 @@ static NSInteger mangoTimedKind;
 static CGFloat mangoTimedOffset=NAN;
 static __weak UIView *mangoTimedAnchor;
 static NSString *mangoModelProbe=@"尚未扫描";
+static __weak id mangoCurrentFeedModel;
+static __weak id mangoCurrentFeedController;
+static __weak UIView *mangoCurrentFeedCell;
+static NSString *mangoCurrentFeedID;
+static CGFloat mangoCurrentFeedOffset=NAN;
+static __weak id mangoClockModel;
+static NSString *mangoClockID;
+static double mangoClockPrevious=-1;
+static CFTimeInterval mangoClockMotionAt;
+static NSString *mangoClockProbe=@"尚未读取";
 static NSString *mangoAWESurface=@"未启动";
 static __weak MangoAWEProgress *mangoAWEReadySample;
 static id MangoAWEObject(id obj,NSString *name){
@@ -274,6 +285,58 @@ static NSInteger MangoAWEInteger(id obj,NSString *name){
   default:return -1;
  }
 }
+static NSString *MangoAWEItemID(id model){
+ @try{id x=MangoAWEObject(model,@"itemID");return [x isKindOfClass:NSString.class]&&[x length]>0?x:nil;}@catch(NSException *e){return nil;}
+}
+static void MangoAWEInsertModel(NSMutableSet *models,id model){
+ if(!MangoAWEIsModel(model))return;
+ NSString *itemID=MangoAWEItemID(model);
+ if(itemID)for(id previous in models)if([MangoAWEItemID(previous) isEqualToString:itemID])return;
+ [models addObject:model];
+}
+static BOOL MangoAWECenterCell(UIView *cell,UIScrollView *scroll){
+ if(!cell||cell.window!=scroll.window||![cell isDescendantOfView:scroll]||!MangoVisibleOnPage(cell))return NO;
+ CGRect r=[cell convertRect:cell.bounds toView:scroll];
+ return CGRectContainsPoint(r,CGPointMake(CGRectGetMidX(scroll.bounds),CGRectGetMidY(scroll.bounds)))&&r.size.height>=scroll.bounds.size.height*.45;
+}
+// Public older AWE feed protocol declarations expose currentCell/currentAweme
+// on the feed controller and viewController.model on the cell. Resolve at runtime.
+static id MangoAWEFeedController(UIScrollView *scroll){
+ if(!scroll)return nil;
+ NSMutableArray *candidates=[NSMutableArray array];
+ if(scroll.delegate)[candidates addObject:scroll.delegate];
+ for(UIResponder *r=scroll.nextResponder;r;r=r.nextResponder){
+  if([r isKindOfClass:UIViewController.class])[candidates addObject:r];
+  if([r isKindOfClass:UIWindow.class])break;
+ }
+ for(id obj in candidates){
+  @try{
+   NSString *name=NSStringFromClass([obj class]);
+   if(![name hasPrefix:@"AWE"]||(![name containsString:@"Feed"]&&![name containsString:@"AwemeDetail"]))continue;
+   if([obj isKindOfClass:UIViewController.class]){
+    UIView *page=((UIViewController *)obj).viewIfLoaded;
+    if(!page||page.window!=scroll.window||![scroll isDescendantOfView:page])continue;
+   }
+   id cell=MangoAWEObject(obj,@"currentCell");
+   if([cell isKindOfClass:UIView.class]&&MangoAWECenterCell(cell,scroll))return obj;
+   // A feed controller on the scroll's responder chain owns the current model.
+   if([obj isKindOfClass:UIViewController.class]&&MangoAWEIsModel(MangoAWEObject(obj,@"currentAweme")))return obj;
+  }@catch(NSException *e){}
+ }
+ return nil;
+}
+static id MangoAWECellModel(UIView *cell){
+ if(!cell)return nil;
+ @try{
+  id vc=MangoAWEObject(cell,@"viewController");
+  id model=MangoAWEObject(vc,@"model");
+  if(MangoAWEIsModel(model))return model;
+  for(NSString *key in @[@"model",@"awemeModel",@"currentAweme"]){
+   model=MangoAWEObject(cell,key);if(MangoAWEIsModel(model))return model;
+  }
+ }@catch(NSException *e){}
+ return nil;
+}
 static void MangoAWEAddModel(id obj,NSMutableSet *models){
  if(!obj)return;
  @try{
@@ -281,11 +344,13 @@ static void MangoAWEAddModel(id obj,NSMutableSet *models){
   if(![name hasPrefix:@"AWE"]&&![name hasPrefix:@"AWED"])return;
   for(NSString *key in @[@"model",@"awemeModel",@"currentAweme"]){
    id model=MangoAWEObject(obj,key);
-   if(MangoAWEIsModel(model))[models addObject:model];
+   MangoAWEInsertModel(models,model);
   }
  }@catch(NSException *e){}
 }
 static UIView *MangoAWECurrentCell(UIScrollView *scroll){
+ id controller=MangoAWEFeedController(scroll);
+ @try{id x=MangoAWEObject(controller,@"currentCell");if([x isKindOfClass:UIView.class]&&MangoAWECenterCell(x,scroll))return x;}@catch(NSException *e){}
  if([scroll isKindOfClass:UITableView.class]){
   UITableView *table=(UITableView *)scroll;
   NSIndexPath *ip=[table indexPathForRowAtPoint:CGPointMake(CGRectGetMidX(table.bounds),CGRectGetMidY(table.bounds))];
@@ -367,9 +432,17 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
  if(now-mangoStaticLastScan>=.40||mangoStaticLastScan==0){
   mangoStaticLastScan=now;
   UIView *cell=MangoAWECurrentCell(scroll);
+  id controller=MangoAWEFeedController(scroll);
+  id directModel=MangoAWECellModel(cell),controllerModel=nil;
+  @try{controllerModel=MangoAWEObject(controller,@"currentAweme");} @catch(NSException *e){}
+  if(!MangoAWEIsModel(controllerModel))controllerModel=nil;
+  // Prefer the center cell's controller model. A currentAweme model is a
+  // fallback, not another competing preload candidate.
+  NSString *source=directModel?@"cell.viewController.model":controllerModel?@"feed.currentAweme":@"可见结构";
+  if(!directModel)directModel=controllerModel;
   NSMutableSet *models=[NSMutableSet set];NSMutableSet<NSString *> *markers=[NSMutableSet set];NSUInteger count=0;
-  // Prefer the center item over a whole feed full of preloaded models.
-  if(cell)MangoAWEFindModels(cell,models,markers,0,&count);
+  if(directModel)MangoAWEInsertModel(models,directModel);
+  else if(cell)MangoAWEFindModels(cell,models,markers,0,&count);
   if(!cell&&models.count==0){
    CGPoint center=CGPointMake(CGRectGetMidX(scroll.bounds),CGRectGetMidY(scroll.bounds));
    UIView *hit=[scroll hitTest:center withEvent:nil];
@@ -385,18 +458,25 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
    }
   }
   id model=models.count==1?models.anyObject:nil;NSInteger kind=MangoAWEModelKind(model);
-  // A feed-specific live badge inside the center cell is sufficient even if
-  // this app version does not expose the feed model. No generic text matching.
-  if(!kind&&!model&&models.count==0&&cell&&[markers containsObject:@"live"])kind=2;
-  NSString *itemID=nil;
-  if(model){@try{id x=MangoAWEObject(model,@"itemID");if([x isKindOfClass:NSString.class])itemID=x;}@catch(NSException *e){}}
-  mangoModelProbe=[NSString stringWithFormat:@"中心项 %@ · 模型 %lu · 标记 %@",cell?NSStringFromClass(cell.class):@"未识别",(unsigned long)models.count,markers.count?[[markers allObjects] componentsJoinedByString:@","]:@"无"];
+  // The exact feed live badges are usable even without the model.
+  // A large album-specific rendering view inside the center cell also
+  // provides positive photo evidence; never infer a photo merely from no player.
+  if(!kind&&!model&&models.count==0&&cell){
+   if([markers containsObject:@"live"])kind=2;
+   else if([markers containsObject:@"albumView"])kind=1;
+  }
+  NSString *itemID=MangoAWEItemID(model);
+  mangoCurrentFeedModel=model;mangoCurrentFeedCell=cell;mangoCurrentFeedController=controller;
+  mangoCurrentFeedID=[itemID copy];mangoCurrentFeedOffset=offset;
+  NSInteger rawType=-1;@try{rawType=MangoAWEInteger(model,@"awemeType");}@catch(NSException *e){}
+  mangoModelProbe=[NSString stringWithFormat:@"中心项 %@ · 控制器 %@\n来源 %@ · 模型 %lu · 类型 %ld · 标记 %@",cell?NSStringFromClass(cell.class):@"未识别",controller?NSStringFromClass([controller class]):@"未识别",source,(unsigned long)models.count,(long)rawType,markers.count?[[markers allObjects] componentsJoinedByString:@","]:@"无"];
   if(!kind){
    mangoStaticConfirmed=NO;mangoStaticSince=0;mangoTimedKind=0;
    mangoAWEContent=models.count>1?@"多个作品模型，等待":model?@"非已确认图文、动图或直播":@"未匹配当前作品模型";
    return NO;
   }
-  BOOL same=mangoTimedKind==kind&&mangoStaticModel==model&&mangoTimedAnchor==cell&&((!itemID&&!mangoStaticItemID)||[itemID isEqualToString:mangoStaticItemID]);
+  BOOL sameIdentity=itemID.length?[itemID isEqualToString:mangoStaticItemID]:(mangoStaticModel==model&&mangoTimedAnchor==cell);
+  BOOL same=mangoTimedKind==kind&&sameIdentity;
   if(!same){mangoStaticConsumed=NO;mangoStaticSince=0;mangoTimedOffset=offset;}
   if(!mangoStaticConfirmed||!mangoStaticSince){mangoStaticSince=now;mangoTimedOffset=offset;}
   mangoStaticModel=model;mangoStaticItemID=[itemID copy];mangoTimedAnchor=cell;mangoStaticConfirmed=YES;mangoTimedKind=kind;
@@ -461,6 +541,32 @@ static BOOL MangoTTReadDouble(id obj,NSString *name,double *out){
  else if(type[0]=='f'&&type[1]==0)*out=((float(*)(id,SEL))objc_msgSend)(obj,sel);
  else return NO;
  return isfinite(*out);
+}
+// An additional read-only clock for the HUD. No direct playback commands,
+// and no video paging decision is made using this supplemental clock.
+static void MangoAWEClockHUD(UIScrollView *scroll,CFTimeInterval now){
+ if(!MangoDouyin()||!scroll||horizontal||mangoHUDKind||!mangoCurrentFeedModel||
+    !isfinite(mangoCurrentFeedOffset)||fabs(scroll.contentOffset.y-mangoCurrentFeedOffset)>MAX(8,scroll.bounds.size.height*.15))return;
+ id model=mangoCurrentFeedModel;
+ @try{
+  if(MangoAWEModelKind(model)!=0||!MangoAWEObject(model,@"video"))return;
+  double rawDuration=0,p=0;
+  if(!MangoTTReadDouble(model,@"videoDuration",&rawDuration)||rawDuration<250)return;
+  double d=rawDuration/1000.0;
+  UIView *cell=mangoCurrentFeedCell;
+  id vc=MangoAWEObject(cell,@"viewController");
+  BOOL fromCell=MangoAWECenterCell(cell,scroll);
+  BOOL read=fromCell&&(MangoTTReadDouble(cell,@"currentPlaybackTime",&p)||MangoTTReadDouble(vc,@"currentPlaybackTime",&p));
+  if(!read)read=MangoTTReadDouble(mangoCurrentFeedController,@"currentPlayingTime",&p);
+  if(!read||p<0||p>d+.25){mangoClockProbe=@"当前作品时钟不可读";return;}
+  NSString *itemID=mangoCurrentFeedID;
+  BOOL same=itemID.length?[itemID isEqualToString:mangoClockID]:mangoClockModel==model;
+  if(!same){mangoClockPrevious=-1;mangoClockMotionAt=0;}
+  if(mangoClockPrevious>=0&&p>mangoClockPrevious+.002&&p-mangoClockPrevious<2.5)mangoClockMotionAt=now;
+  mangoClockModel=model;mangoClockID=[itemID copy];mangoClockPrevious=p;
+  mangoClockProbe=[NSString stringWithFormat:@"当前作品时钟 %.2f / %.2f 秒",p,d];
+  if(mangoClockMotionAt>0&&now-mangoClockMotionAt<.8&&p<d)MangoHUDReport(1,MAX(0,d-p));
+ }@catch(NSException *e){mangoClockProbe=@"当前作品时钟接口异常";}
 }
 static UIView *MangoTTView(id obj){
  SEL sel=NSSelectorFromString(@"playerView");
@@ -641,6 +747,8 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
 }
 static void stop(void){ MangoHUDHide();MangoHUDClearSample();[mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;mangoTTConsumedOffset=NAN;[mangoTTSamples removeAllObjects];
  mangoStaticModel=nil;mangoStaticItemID=nil;mangoStaticSince=0;mangoStaticLastScan=0;mangoStaticConfirmed=NO;mangoStaticConsumed=NO;mangoStaticReady=NO;mangoTimedKind=0;mangoTimedOffset=NAN;mangoTimedAnchor=nil;
+ mangoCurrentFeedModel=nil;mangoCurrentFeedCell=nil;mangoCurrentFeedController=nil;mangoCurrentFeedID=nil;mangoCurrentFeedOffset=NAN;
+ mangoClockModel=nil;mangoClockID=nil;mangoClockPrevious=-1;mangoClockMotionAt=0;
  resetVideo(); }
 static NSDictionary *config(void){
  CFPreferencesAppSynchronize((__bridge CFStringRef)Domain);
@@ -960,14 +1068,14 @@ static NSInteger MangoDouyinMode(UIScrollView *v){
 }
 static BOOL MangoHUDContextOK(void){
  UIScrollView *v=active;UIWindow *w=v.window;
- if(!mangoDisplayLink||mode!=4||horizontal||!w||w.hidden||w.alpha<.01||
-    !mangoActivePage||!MangoVisibleOnPage(mangoActivePage)||
-    !MangoVisibleOnPage(v)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
-    MangoReadOwner()!=(uint64_t)getpid()||mangoHUDKeyboard||MangoQuickPanelView(MangoPageView(w)))return NO;
- if(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)return NO;
+ if(!mangoDisplayLink||mode!=4||horizontal){mangoHUDStatus=@"非视频翻页状态";return NO;}
+ if(!w||w.hidden||w.alpha<.01||!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)||!MangoVisibleOnPage(v)){mangoHUDStatus=@"当前页面不可见";return NO;}
+ if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){mangoHUDStatus=@"应用或场景不在前台";return NO;}
+ if(MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
+ if(MangoQuickPanelView(MangoPageView(w))){mangoHUDStatus=@"快捷面板打开";return NO;}
  CGRect kb=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
- if(!CGRectIsNull(kb)&&!CGRectIsEmpty(kb)&&kb.size.height>MAX(12,w.safeAreaInsets.bottom+8))return NO;
- if(MangoDouyin()&&MangoDouyinMessageSurface(v))return NO;
+ if(mangoHUDKeyboard||(!CGRectIsNull(kb)&&!CGRectIsEmpty(kb)&&kb.size.height>MAX(12,w.safeAreaInsets.bottom+8))){mangoHUDStatus=@"键盘避让";return NO;}
+ if(MangoDouyin()&&MangoDouyinMessageSurface(v)){mangoHUDStatus=@"消息页面";return NO;}
  return YES;
 }
 static BOOL MangoHUDFresh(void){
@@ -1003,25 +1111,24 @@ static BOOL MangoHUDFresh(void){
 }
 @end
 static void MangoHUDRender(void){
- if(!MangoHUDContextOK()||!MangoHUDFresh()||mangoHUDRemaining<=0){
-  MangoHUDHide();return;
- }
+ if(!MangoHUDContextOK()){MangoHUDHide();return;}
+ if(!MangoHUDFresh()||mangoHUDRemaining<=0){mangoHUDStatus=@"未获得有效倒计时样本";MangoHUDHide();return;}
  UIScrollView *v=active;UIWindow *w=v.window;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
  CGRect feed=CGRectIntersection([v convertRect:v.bounds toView:w],safe);
- if(CGRectIsNull(feed)||CGRectIsEmpty(feed)||feed.size.height<160||feed.size.width<110){MangoHUDHide();return;}
+ if(CGRectIsNull(feed)||CGRectIsEmpty(feed)||feed.size.height<160||feed.size.width<110){mangoHUDStatus=@"可用区域过小";MangoHUDHide();return;}
  NSInteger seconds=(NSInteger)ceil(mangoHUDRemaining);
  NSString *verb=(mangoHUDKind==2||mangoHUDKind==4)?@"下条":mangoHUDKind==3?@"切换":@"剩余";
  NSString *time=seconds>=60?[NSString stringWithFormat:@"%ld:%02ld",(long)(seconds/60),(long)(seconds%60)]:[NSString stringWithFormat:@"%lds",(long)seconds];
  NSString *title=[NSString stringWithFormat:@"%@ %@",verb,time];
  CGFloat width=MAX(88,MIN(122,20+[title sizeWithAttributes:@{NSFontAttributeName:[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold]}].width));
  CGRect frame=CGRectMake(CGRectGetMidX(feed)-width/2,CGRectGetMaxY(feed)-48-28,width,28);
- if(!CGRectContainsRect(safe,frame)){MangoHUDHide();return;}
+ if(!CGRectContainsRect(safe,frame)){mangoHUDStatus=@"显示区域超出安全范围";MangoHUDHide();return;}
  if(!mangoCountdownHUD)mangoCountdownHUD=[[MangoCountdownHUD alloc]initWithFrame:frame];
  if(mangoCountdownHUD.superview!=w){[mangoCountdownHUD removeFromSuperview];[w addSubview:mangoCountdownHUD];}
  mangoCountdownHUD.frame=frame;
  if(![mangoCountdownHUD.timeLabel.text isEqualToString:title])mangoCountdownHUD.timeLabel.text=title;
- [w bringSubviewToFront:mangoCountdownHUD];
+ [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@",title];
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -1064,7 +1171,7 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(MangoDouyin()){
   mode=MangoDouyinMode(v);
   mangoAWESurface=NSStringFromClass(v.class);
-  mangoAWELastStart=[NSString stringWithFormat:@"已启动 %@ · %@",mangoAWESurface,mode==4?@"等待播放完成":@"连续滑动"];mangoAWELastAdvance=@"尚未执行翻页";
+  mangoAWELastStart=[NSString stringWithFormat:@"已启动 %@ · %@",mangoAWESurface,mode==4?@"等待播放完成":@"连续滑动"];mangoAWELastAdvance=@"尚未执行翻页";mangoHUDStatus=@"等待倒计时样本";mangoClockProbe=@"尚未读取";
   mangoVideoStatus=mode==0?@"抖音：消息或普通列表，连续滑动":@"抖音：视频页面，等待播放完成";
  }else mode=(v.pagingEnabled&&m!=4)?1:m;
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
@@ -1112,7 +1219,11 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
    if(s.timestamp<mangoVideoCooldown){MangoHUDHide();return;}
    BOOL due=s.timestamp-lastProgressCheck>=.08;
    BOOL ready=readyForVideoPage(v,s.timestamp);
-   if(!ready){if(due)MangoHUDRender();else if(!MangoHUDFresh())MangoHUDHide();return;}
+   if(!ready){
+    if(due){if(!mangoHUDKind)MangoAWEClockHUD(v,s.timestamp);MangoHUDRender();}
+    else if(!MangoHUDFresh())MangoHUDHide();
+    return;
+   }
    MangoHUDHide();MangoHUDClearSample();
   }else {MangoHUDHide();if(s.timestamp<nextPage)return;}
   if(isfinite(lastPageTarget)){
@@ -1748,9 +1859,9 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.2 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.3 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
- if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@",mangoModelProbe];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
