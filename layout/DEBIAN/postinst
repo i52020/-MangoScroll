@@ -9,7 +9,7 @@ fi
 [ -d "$dir" ] || exit 0
 path="$dir/com.mango.scroll.install-receipt"
 tmp=$(mktemp "$path.tmp.XXXXXX") || exit 0
-if printf '%s\n%s\n' '1.1beta11.0' "$(date +%s)-$$-${tmp##*/}" > "$tmp" &&
+if printf '%s\n%s\n' '1.1beta11.1' "$(date +%s)-$$-${tmp##*/}" > "$tmp" &&
    chown 501:501 "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$path"; then
     :
 else
