@@ -11,8 +11,9 @@
 #import <fcntl.h>
 #import <sys/file.h>
 #import <stdint.h>
+#import <mach/mach_time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta12.13"
+#define MANGO_INSTALL_VERSION @"1.1beta12.14"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -147,25 +148,43 @@ static void MangoShareAutoCancel(NSString *reason){
  mangoShareAutoRecipients=nil;mangoShareAutoWindow=nil;
  mangoShareAutoInfo=reason;
 }
+// Monotonic elapsed time including sleep; pauses never renew the deadline.
+static CFTimeInterval MangoShareAuthorizationClock(void){
+ static mach_timebase_info_data_t info;static dispatch_once_t once;
+ dispatch_once(&once,^{mach_timebase_info(&info);});
+ return (CFTimeInterval)mach_continuous_time()*(double)info.numer/(double)info.denom/1e9;
+}
+static BOOL MangoShareAutoAuthorized(void){
+ return mangoShareAutoRecipients.count>0&&mangoShareAutoUntil>0&&
+        (mangoShareAutoUnlimited||mangoShareAutoRemaining>0)&&MangoShareAuthorizationClock()<mangoShareAutoUntil;
+}
+static void MangoShareAutoPause(NSString *reason){
+ mangoShareAutoRun=NO;mangoShareRecentAutoToken=0;
+ mangoShareAutoInfo=reason;
+}
+static void MangoShareAutoRevokeAuthorization(void){
+ mangoShareAutoAuthGeneration++;mangoShareAutoRun=NO;mangoShareRecentAutoToken=0;
+ mangoShareAutoUntil=0;mangoShareAutoRemaining=0;mangoShareAutoUnlimited=NO;
+ mangoShareAutoInfo=@"已主动撤销本次授权，保留好友登记";
+}
 static BOOL MangoShareAutoRegistered(void){
  return mangoShareAutoMode&&mangoShareAutoRecipients.count>0&&mangoShareAutoWindow!=nil;
 }
 static BOOL MangoShareAutoValid(void){
- return MangoShareAutoRegistered()&&mangoShareAutoRun&&(mangoShareAutoUnlimited||mangoShareAutoRemaining>0)&&
-        CACurrentMediaTime()<mangoShareAutoUntil;
+ return MangoShareAutoRegistered()&&mangoShareAutoRun&&MangoShareAutoAuthorized();
 }
 static NSString *MangoShareAutoStateText(void){
- if(MangoShareAutoValid())return [NSString stringWithFormat:@"已授权 · 剩余%.0f秒",ceil(MAX(0,mangoShareAutoUntil-CACurrentMediaTime()))];
+ if(MangoShareAutoAuthorized())return [NSString stringWithFormat:@"已授权 · %@ · 剩余%.0f秒 · %@",mangoShareAutoRun?@"运行中":@"已暂停",ceil(MAX(0,mangoShareAutoUntil-MangoShareAuthorizationClock())),MangoShareAutoCountText(mangoShareAutoRemaining,mangoShareAutoUnlimited)];
  if(MangoShareAutoRegistered())return @"已登记，待手动授权";
  if(mangoShareAutoEnrollUntil>CACurrentMediaTime())return @"登记中，待原生发送";
  if(mangoShareAutoMode)return @"未登记或登记失败";
  return @"未启用自动分享";
 }
-// Expiration revokes the authorization; retain enrollment only in this
-// foreground session. A new explicit user action is required to renew.
+// Expiration is independent of the running state, including background/lock pauses.
+// Enrollment remains in memory; a fresh explicit action is required for renewal.
 static BOOL MangoShareAutoExpireIfDue(void){
- if(!mangoShareAutoRun)return NO;
- BOOL expired=CACurrentMediaTime()>=mangoShareAutoUntil;
+ if(mangoShareAutoUntil<=0)return NO;
+ BOOL expired=MangoShareAuthorizationClock()>=mangoShareAutoUntil;
  BOOL used=!mangoShareAutoUnlimited&&mangoShareAutoRemaining==0;
  if(!expired&&!used)return NO;
  mangoShareAutoAuthGeneration++;mangoShareAutoRun=NO;mangoShareAutoUntil=0;
@@ -205,7 +224,7 @@ static void MangoSetShareInitialized(BOOL ready){
  if(!ready)[NSUserDefaults.standardUserDefaults setInteger:0 forKey:MangoShareEveryKey];
 }
 static void MangoSetShareEvery(NSInteger n){
- if(mangoShareAutoMode)MangoShareAutoCancel(@"分享频率已修改，请重新登记");
+ if(mangoShareAutoMode)MangoShareAutoPause(@"分享间隔已修改，原授权及有效期保留");
  [NSUserDefaults.standardUserDefaults setInteger:n forKey:MangoShareEveryKey];
  mangoShareCount=0;
  mangoShareProbeGeneration++;
@@ -1940,7 +1959,7 @@ static BOOL MangoShareAutoCheckExpiry(void){
  return YES;
 }
 // Called only from the explicit authorization action in the quick panel.
-static BOOL MangoShareAutoGrant(UIWindow *w){
+static BOOL MangoShareAutoGrant(UIWindow *w,BOOL resumeOnly){
  if(!NSThread.isMainThread||!MangoShareAutoRegistered()||!MangoShareReady()){
   mangoShareAutoDecision=@"授权失败：尚未完成登记或分享未启用";return NO;
  }
@@ -1948,11 +1967,17 @@ static BOOL MangoShareAutoGrant(UIWindow *w){
     (w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){
   mangoShareAutoDecision=@"授权失败：登记窗口或前台状态变化";return NO;
  }
+ MangoShareAutoCheckExpiry();
+ if(MangoShareAutoAuthorized()){
+  mangoShareAutoRun=YES;mangoShareAutoDecision=@"用户主动恢复分享，沿用原授权";
+  mangoShareAutoInfo=@"已恢复原授权，未重置有效期、次数或发送间隔";return YES;
+ }
+ if(resumeOnly){mangoShareAutoDecision=@"原授权已到期，请重新主动授权";return NO;}
  NSUInteger minutes=MangoShareAutoMinutesSetting();
  mangoShareAutoRemaining=MangoShareAutoCountSetting();
  mangoShareAutoUnlimited=mangoShareAutoRemaining==0;
  mangoShareAutoSessionInterval=MangoShareAutoIntervalSetting();
- mangoShareAutoUntil=CACurrentMediaTime()+(CFTimeInterval)minutes*60.0;
+ mangoShareAutoUntil=MangoShareAuthorizationClock()+(CFTimeInterval)minutes*60.0;
  mangoShareAutoRun=YES;
  mangoShareAutoDecision=@"用户已主动授权，等待分享面板";
  NSUInteger generation=++mangoShareAutoAuthGeneration;
@@ -2128,7 +2153,7 @@ static NSDictionary<NSString *,NSString *> *MangoShareSelectedRecipients(UIWindo
 }
 static void MangoResumeAfterManualSend(NSUInteger token,NSUInteger generation,CFTimeInterval deadline);
 static BOOL MangoShareAutoDispatch(UIWindow *w,UIControl *c,NSUInteger token){
- if(!NSThread.isMainThread||!MangoShareAutoValid()||!mangoShareAutoRun||w!=mangoShareAutoWindow||!MangoShareReady()){
+ if(!NSThread.isMainThread||!MangoShareAutoValid()||!mangoShareAutoRun||w!=mangoShareAutoWindow||!MangoShareReady()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){
   mangoShareAutoDecision=@"未发送：授权无效或前台窗口变化";return NO;
  }
  if(token!=mangoShareProbeGeneration||token!=mangoShareRecentAutoToken||token!=mangoShareResumeToken||
@@ -2167,7 +2192,7 @@ static BOOL MangoShareAutoDispatch(UIWindow *w,UIControl *c,NSUInteger token){
  mangoShareSendInfo=@"已请求发送，等待面板关闭；非服务器回执";
  NSUInteger generation=gestureGeneration;
  @try{[c sendActionsForControlEvents:event];}
- @catch(NSException *e){MangoClearShareResume();MangoShareAutoCancel(@"原生发送异常，已结束自动分享，不重试");return YES;}
+ @catch(NSException *e){MangoClearShareResume();MangoShareAutoPause(@"原生发送异常，已暂停，不自动重试");return YES;}
  MangoShareAutoCheckExpiry();
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
   MangoResumeAfterManualSend(token,generation,CACurrentMediaTime()+8);
@@ -2260,7 +2285,7 @@ static void MangoShareProbe(UIWindow *w,NSUInteger token){
    if(MangoShareAutoCheckExpiry()||!mangoShareAutoRun)return;
    NSString *reason=mangoShareAutoDecision;
    mangoShareRecentAutoToken=0;
-   MangoShareAutoCancel([NSString stringWithFormat:@"未通过自动发送校验：%@",reason?:@"控件或会话状态不符"]);
+   MangoShareAutoPause([NSString stringWithFormat:@"未通过自动发送校验，已暂停：%@",reason?:@"控件或会话状态不符"]);
    mangoShareStatus=@"固定好友未通过验证，未发送，已暂停";
    MangoShareManualHint(w,token,[NSString stringWithFormat:@"%@。自动分享已暂停。",reason?:@"发送状态无法验证"]);
    return;
@@ -2392,7 +2417,7 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
  if(mangoShareAutoMode){
   MangoShareAutoCheckExpiry();
   if(!mangoShareAutoRun||!MangoShareAutoValid()||v.window!=mangoShareAutoWindow){
-   if(mangoShareAutoRun)MangoShareAutoCancel(@"本次自动分享已结束；继续滑动");
+   if(mangoShareAutoRun)MangoShareAutoPause(@"当前分享条件不符，已暂停分享；继续滑动");
    return NO;
   }
   if(CACurrentMediaTime()-mangoShareAutoLastAt<mangoShareAutoSessionInterval)return NO;
@@ -2697,7 +2722,7 @@ static void MangoResumeAfterManualSend(NSUInteger token,NSUInteger generation,CF
  if(generation!=gestureGeneration||!v||!w||!page||v.window!=w||page.window!=w||
     !MangoShareReady()||mangoDisplayLink||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
     (w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)||CACurrentMediaTime()>=deadline){
-  MangoClearShareResume();if(MangoShareAutoRegistered())MangoShareAutoCancel(@"发送后未确认返回原作品，自动分享停止");mangoShareSendInfo=@"恢复取消或超时，保持停止";return;
+  MangoClearShareResume();if(MangoShareAutoRegistered())MangoShareAutoPause(@"发送后未确认返回原作品，已暂停分享");mangoShareSendInfo=@"恢复取消或超时，保持停止";return;
  }
  if(MangoShareSheetGone(w)&&!MangoQuickPanelView(MangoPageView(w))&&!v.tracking&&!v.dragging&&!v.decelerating&&
     fabs(v.contentOffset.y-mangoShareResumeOffset)<MAX(8,v.bounds.size.height*.15)&&
@@ -2720,7 +2745,7 @@ static void MangoResumeAfterManualSend(NSUInteger token,NSUInteger generation,CF
    }
    mangoShareStatus=@"确认发送后面板已关闭，恢复自动切换";
    mangoShareSendInfo=@"已恢复原作品；不代表服务器发送回执";
-  }else{stop();if(MangoShareAutoRegistered())MangoShareAutoCancel(@"原作品恢复失败，自动分享停止");mangoShareSendInfo=@"原作品恢复失败";}
+  }else{stop();if(MangoShareAutoRegistered())MangoShareAutoPause(@"原作品恢复失败，已暂停分享");mangoShareSendInfo=@"原作品恢复失败";}
   return;
  }
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoResumeAfterManualSend(token,generation,deadline);});
@@ -2816,7 +2841,8 @@ static void MangoDetachForeground(void){
  mangoForegroundStatus=@"滚动视图暂时脱离，等待生命周期确认";
 }
 static void MangoSuspendForeground(void){
- if(mangoShareAutoMode)MangoShareAutoCancel(@"应用离开前台，自动分享授权已结束");
+ if(mangoShareAutoMode){MangoShareAutoCheckExpiry();MangoShareAutoPause(@"应用离开前台，暂停分享；原授权时间继续计算");}
+ mangoShareAutoEnrollUntil=0;
  MangoClearShareResume();mangoShareRecentAutoToken=0;
  if(mangoForegroundSession&&!mangoDisplayLink)return;
  MangoForegroundSession *record=nil;
@@ -3218,6 +3244,7 @@ static BOOL MangoDesktopVisible(void){
   NSString *title=before?@"播放前（进入视频时）":@"播放后（看完再分享）";
   if(before==MangoShareBefore())title=[title stringByAppendingString:@" ✓"];
   [alert addAction:[MangoGlassAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+   if(mangoShareAutoMode)MangoShareAutoPause(@"分享时机已修改，原授权保留");
    [NSUserDefaults.standardUserDefaults setBool:before forKey:MangoShareBeforeKey];
    mangoShareStatus=before?@"分享时机：进入视频时":@"分享时机：播放结束后";
    [weakSelf updateShareEntry];
@@ -3227,7 +3254,7 @@ static BOOL MangoDesktopVisible(void){
  [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showAutoShareLimits{
- MangoGlassSheet *alert=[MangoGlassSheet alertControllerWithTitle:@"自动发送设置" message:@"授权有效期1–120分钟；次数填0表示无限制；最短发送间隔1–60秒。保存后下次登记生效，授权到期停止。" preferredStyle:UIAlertControllerStyleAlert];
+ MangoGlassSheet *alert=[MangoGlassSheet alertControllerWithTitle:@"自动发送设置" message:@"授权有效期1–120分钟；次数填0表示无限制；最短发送间隔1–60秒。保存后下次新授权生效，当前授权的期限、剩余次数及最短间隔保持不变。" preferredStyle:UIAlertControllerStyleAlert];
  [alert addTextFieldWithConfigurationHandler:^(UITextField *f){
   f.keyboardType=UIKeyboardTypeNumberPad;f.placeholder=@"授权有效期（1–120分钟）";
   f.text=[NSString stringWithFormat:@"%lu",(unsigned long)MangoShareAutoMinutesSetting()];
@@ -3266,7 +3293,7 @@ static BOOL MangoDesktopVisible(void){
   [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)minutes forKey:MangoShareAutoMinutesKey];
   [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)count forKey:MangoShareAutoCountKey];
   [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)interval forKey:MangoShareAutoIntervalKey];
-  if(mangoShareAutoMode)MangoShareAutoCancel(@"自动发送参数已修改，请重新登记好友");
+  if(mangoShareAutoMode)MangoShareAutoPause(@"参数已保存，下次新授权生效；当前授权保留");
   mangoShareProbeGeneration++;
   [weakSelf updateShareEntry];
  }]];
@@ -3283,7 +3310,8 @@ static BOOL MangoDesktopVisible(void){
   [self presentViewController:setup animated:YES completion:nil];
   return;
  }
- NSString *state=[NSString stringWithFormat:@"状态：%@\n%@\n先登记并打开分享面板，选择好友并手动发送一次；登记成功后点击授权并开始。只在接收对象可验证且授权有效时发送；不会自动续期。",MangoShareAutoStateText(),mangoShareAutoInfo];
+ MangoShareAutoCheckExpiry();
+ NSString *state=[NSString stringWithFormat:@"状态：%@\n%@\n首次登记后手动授权。普通暂停不撤销授权；有效期持续计算，恢复时不续期。",MangoShareAutoStateText(),mangoShareAutoInfo];
  MangoGlassSheet *alert=[MangoGlassSheet alertControllerWithTitle:@"分享辅助" message:state preferredStyle:UIAlertControllerStyleAlert];
  __weak typeof(self) weakSelf=self;
  NSInteger every=MangoShareEvery();
@@ -3297,19 +3325,21 @@ static BOOL MangoDesktopVisible(void){
  }]];
  if(MangoShareReady()){
   if(MangoShareAutoRegistered()){
-   NSString *grantTitle=[NSString stringWithFormat:@"手动授权并开始 · %lu分钟 / %@ / %lu秒",(unsigned long)MangoShareAutoMinutesSetting(),MangoShareAutoCountText(MangoShareAutoCountSetting(),MangoShareAutoCountSetting()==0),(unsigned long)MangoShareAutoIntervalSetting()];
+   BOOL resumeOnly=MangoShareAutoAuthorized();
+   NSString *grantTitle=resumeOnly?@"恢复分享（沿用原授权）":[NSString stringWithFormat:@"手动授权并开始 · %lu分钟 / %@ / %lu秒",(unsigned long)MangoShareAutoMinutesSetting(),MangoShareAutoCountText(MangoShareAutoCountSetting(),MangoShareAutoCountSetting()==0),(unsigned long)MangoShareAutoIntervalSetting()];
    [alert addAction:[MangoGlassAction actionWithTitle:grantTitle style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
      MangoQuickPanel *panel=weakSelf;
-     if(!panel||!MangoShareAutoGrant(panel.view.window)){
-      if(panel){MangoShareAutoCancel(@"授权条件变化，请重新登记好友");[panel updateShareEntry];}
+     if(!panel||!MangoShareAutoGrant(panel.view.window,resumeOnly)){
+      if(panel){MangoShareAutoPause(@"当前窗口或授权条件不符，未恢复分享");[panel updateShareEntry];}
       return;
      }
      [panel start];
     });
    }]];
   }
-  [alert addAction:[MangoGlassAction actionWithTitle:(MangoShareAutoRegistered()?@"重新登记好友":@"登记好友") style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+  if(!MangoShareAutoAuthorized())[alert addAction:[MangoGlassAction actionWithTitle:(MangoShareAutoRegistered()?@"重新登记好友":@"登记好友") style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+   if(MangoShareAutoAuthorized())return;
    MangoShareAutoCancel(@"等待手动登记");mangoShareAutoMode=YES;
    mangoShareAutoEnrollUntil=CACurrentMediaTime()+300;
    mangoShareAutoEnrollTrace=@"已进入登记，等待用户选择并触发原生发送";
@@ -3321,13 +3351,17 @@ static BOOL MangoDesktopVisible(void){
     [panel dismissViewControllerAnimated:YES completion:^{if(test)test();}];
    });
   }]];
-  if(mangoShareAutoMode)[alert addAction:[MangoGlassAction actionWithTitle:@"停止分享" style:UIAlertActionStyleDestructive handler:^(__unused MangoGlassAction *a){
-   MangoShareAutoCancel(@"已退出自动分享");mangoShareAutoMode=NO;[weakSelf updateShareEntry];
+  if(mangoShareAutoMode)[alert addAction:[MangoGlassAction actionWithTitle:@"停止分享（保留授权）" style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+   MangoShareAutoPause(@"已停止分享，原授权继续计时");[weakSelf updateShareEntry];
   }]];
   [alert addAction:[MangoGlassAction actionWithTitle:(mangoShareAutoMode?@"仅开始滑动":@"开始普通分享（手动发送）") style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+   if(mangoShareAutoMode)MangoShareAutoPause(@"仅开始滑动，分享暂停，保留授权");
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf start];});
   }]];
  }
+ if(MangoShareAutoAuthorized())[alert addAction:[MangoGlassAction actionWithTitle:@"紧急撤销授权" style:UIAlertActionStyleDestructive handler:^(__unused MangoGlassAction *a){
+  MangoShareAutoRevokeAuthorization();[weakSelf updateShareEntry];
+ }]];
  [alert addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  [self presentViewController:alert animated:YES completion:nil];
 }
@@ -3482,7 +3516,7 @@ static BOOL MangoDesktopVisible(void){
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
- if(MangoDouyin()){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · 视频看完再滑\n图文、动图、直播每 %.0f 秒翻页%@",self.seconds,mangoShareAutoMode?@"\n自动分享须在分享辅助中手动授权":MangoShareReady()?@"\n分享设置已保存，请点击开始滑动并分享":@""];return;}
+ if(MangoDouyin()){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · 视频看完再滑\n图文、动图、直播每 %.0f 秒翻页%@",self.seconds,mangoShareAutoMode?(MangoShareAutoAuthorized()?@"\n授权有效，分享辅助中可恢复":@"\n自动分享须在分享辅助中手动授权"):MangoShareReady()?@"\n分享设置已保存，请点击开始滑动并分享":@""];return;}
  if(MangoNovelApp()&&self.chosenMode==5){self.hint.text=[NSString stringWithFormat:@"章末等待 %.0f 秒后翻章（试验）\n请关闭自动订阅及自动购买",self.seconds];return;}
  if(self.chosenMode==4)self.hint.text=@"等待视频播放完毕，不提前跳过";
  else if(self.chosenMode==1)self.hint.text=[NSString stringWithFormat:@"每 %.0f 秒翻一页 · 间隔在设置中调整",self.seconds];
@@ -3836,7 +3870,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.13 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.14 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
@@ -3849,11 +3883,11 @@ static BOOL MangoRectValid(CGRect r){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
   mangoSessionMode=MangoDouyin()?4:m;
   if(MangoDouyin()&&mangoShareAutoMode&&mangoShareAutoRun&&(!MangoShareAutoValid()||weakWindow!=mangoShareAutoWindow)){
-   if(!MangoShareAutoCheckExpiry())MangoShareAutoCancel(@"授权或前台窗口无效，请重新登记");
+   if(!MangoShareAutoCheckExpiry())MangoShareAutoPause(@"当前前台窗口不符，分享暂停");
   }
   if(MangoNovelApp())[NSUserDefaults.standardUserDefaults setBool:m==5 forKey:MangoNovelModeKey];
   [weakSelf mangoStartFromWindow:weakWindow direction:1];
-  if(MangoDouyin()&&mangoShareAutoRun&&(!mangoDisplayLink||mode!=4))MangoShareAutoCancel(@"智能滑动未成功启动，授权已取消");
+  if(MangoDouyin()&&mangoShareAutoRun&&(!mangoDisplayLink||mode!=4))MangoShareAutoPause(@"智能滑动未成功启动，分享暂停，授权保留");
  };
  [vc presentViewController:panel animated:YES completion:nil];
 }
@@ -4039,7 +4073,7 @@ static MangoTouchResult MangoObserve(UIEvent *event){
   MangoObserveManualShare(t);
  }}
  for(UITouch *t in touches)if(t.phase==UITouchPhaseBegan){
-  if(mangoShareAutoRun)MangoShareAutoCancel(@"检测到用户操作，自动分享已停止");
+  if(mangoShareAutoRun)MangoShareAutoPause(@"检测到用户操作，暂停分享，保留授权");
   mangoShareRecentAutoToken=0;
  }
  if(live>1||touches.count>1){mangoManualContinuation=nil;mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;mangoStopTouch=YES;if(mangoDisplayLink)MangoStopForTouch();return result;}
