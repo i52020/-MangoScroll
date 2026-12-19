@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta12.12"
+#define MANGO_INSTALL_VERSION @"1.1beta12.13"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2085,7 +2085,15 @@ static NSDictionary<NSString *,NSString *> *MangoShareSelectedRecipients(UIWindo
  if(q.count||collections.count!=1){if(why)*why=@"原生联系人集合未唯一确认";return nil;}
  UICollectionView *cv=collections.firstObject;
  NSArray<NSIndexPath *> *paths=cv.indexPathsForSelectedItems;
- if(paths.count<1||paths.count>10){if(why)*why=@"原生已选好友数量不可确认或超过10人";return nil;}
+ if(paths.count>15){if(why)*why=[NSString stringWithFormat:@"原生已选 %lu 人，超过15人上限",(unsigned long)paths.count];return nil;}
+ if(paths.count<1){
+  NSUInteger selectedCells=0,selectedTraits=0,targetCells=0;
+  for(UICollectionViewCell *cell in cv.visibleCells){
+   if(![NSStringFromClass(cell.class) isEqualToString:@"AWEIMShareImpl.ShareContactListTargetCell"])continue;
+   targetCells++;if(cell.isSelected)selectedCells++;if(cell.accessibilityTraits&UIAccessibilityTraitSelected)selectedTraits++;
+  }
+  if(why)*why=[NSString stringWithFormat:@"原生选中索引为0（可见联系人%lu，选中单元%lu，无障碍选中%lu）",(unsigned long)targetCells,(unsigned long)selectedCells,(unsigned long)selectedTraits];return nil;
+ }
  NSMutableDictionary<NSString *,NSString *> *chosen=[NSMutableDictionary dictionary];
  NSMutableSet<NSString *> *visibleIDs=[NSMutableSet set];
  NSSet<NSIndexPath *> *selected=[NSSet setWithArray:paths];
@@ -2097,6 +2105,7 @@ static NSDictionary<NSString *,NSString *> *MangoShareSelectedRecipients(UIWindo
   BOOL selectedPath=[selected containsObject:ip];
   BOOL marked=(cell.accessibilityTraits&UIAccessibilityTraitSelected)!=0;
   if(cell.isSelected!=selectedPath||marked!=selectedPath){if(why)*why=@"原生选择状态与无障碍选中状态不一致";return nil;}
+  if(!selectedPath)continue;
   NSString *identifier=cell.accessibilityIdentifier;
   NSString *label=cell.accessibilityLabel;
   // Only accept identifiers explicitly marked as a user/recipient identifier.
@@ -2107,7 +2116,6 @@ static NSDictionary<NSString *,NSString *> *MangoShareSelectedRecipients(UIWindo
    if(why)*why=@"可见联系人未提供唯一明确用户标识";return nil;
   }
   [visibleIDs addObject:identifier];
-  if(!selectedPath)continue;
   if(!MangoVisibleOnPage(cell)||!label.length||label.length>256){if(why)*why=@"已选联系人未完整显示";return nil;}
   CGPoint p=[cell convertPoint:CGPointMake(CGRectGetMidX(cell.bounds),CGRectGetMidY(cell.bounds)) toView:w];
   UIView *hit=[w hitTest:p withEvent:nil];
@@ -2717,6 +2725,21 @@ static void MangoResumeAfterManualSend(NSUInteger token,NSUInteger generation,CF
  }
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoResumeAfterManualSend(token,generation,deadline);});
 }
+static __weak UITouch *mangoEnrollSnapshotTouch;
+static __weak UIControl *mangoEnrollSnapshotControl;
+static NSDictionary<NSString *,NSString *> *mangoEnrollSnapshot;
+static NSString *mangoEnrollSnapshotReason;
+static void MangoCaptureEnrollmentTouch(UITouch *touch){
+ mangoEnrollSnapshotTouch=nil;mangoEnrollSnapshotControl=nil;mangoEnrollSnapshot=nil;mangoEnrollSnapshotReason=nil;
+ if(!touch||touch.phase!=UITouchPhaseEnded||!mangoShareAutoMode||mangoShareAutoEnrollUntil<=CACurrentMediaTime()||!MangoShareReady())return;
+ for(UIView *v=touch.view;v&&v!=touch.window;v=v.superview){
+  if(![v isKindOfClass:UIControl.class]||!MangoSeparateButton((UIControl *)v))continue;
+  UIControl *c=(UIControl *)v;
+  if(c.window!=touch.window||!CGRectContainsPoint(c.bounds,[touch locationInView:c]))return;
+  NSString *why=nil;mangoEnrollSnapshot=MangoShareSelectedRecipients(c.window,&why);mangoEnrollSnapshotReason=why;
+  mangoEnrollSnapshotTouch=touch;mangoEnrollSnapshotControl=c;return;
+ }
+}
 static void MangoNoteManualSend(id sender,UIEvent *event){
  // Some UIKit controls dispatch their action with a nil event. Accept
  // only the real single-touch event currently being delivered by UIKit.
@@ -2731,6 +2754,13 @@ static void MangoNoteManualSend(id sender,UIEvent *event){
   mangoShareAutoEnrollUntil=0;
   NSString *why=nil;
   NSDictionary *chosen=allowed?MangoShareSelectedRecipients(c.window,&why):nil;
+  BOOL sameTouch=mangoEnrollSnapshotTouch==t&&mangoEnrollSnapshotControl==c;
+  if(allowed&&!chosen.count&&sameTouch&&mangoEnrollSnapshot.count&&[why hasPrefix:@"原生选中索引为0"]){
+   chosen=mangoEnrollSnapshot;why=@"已使用同一次手动发送事件分发前的已核验选中快照";
+  }else if(allowed&&!chosen.count&&sameTouch&&mangoEnrollSnapshotReason.length){
+   why=[NSString stringWithFormat:@"分发前：%@；发送动作时：%@",mangoEnrollSnapshotReason,why?:@"未知"];
+  }
+  mangoEnrollSnapshotTouch=nil;mangoEnrollSnapshotControl=nil;mangoEnrollSnapshot=nil;mangoEnrollSnapshotReason=nil;
   if(chosen.count){
    mangoShareAutoEnrollTrace=[NSString stringWithFormat:@"原生发送动作已识别，已核验%lu名接收对象",(unsigned long)chosen.count];
    mangoShareAutoRecipients=chosen;mangoShareAutoWindow=c.window;
@@ -3168,13 +3198,13 @@ static BOOL MangoDesktopVisible(void){
  [self updateHint];
 }
 - (void)shareCustom{
- MangoGlassSheet *alert=[MangoGlassSheet alertControllerWithTitle:@"自定义分享间隔" message:@"按当前分享时机，每隔指定数量的普通视频、图文、动图、文字作品打开原生分享面板。无每日上限；好友与发送仍由你确认。" preferredStyle:UIAlertControllerStyleAlert];
- [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.keyboardType=UIKeyboardTypeNumberPad;field.placeholder=@"视频数量";field.text=MangoShareEvery()>0?[NSString stringWithFormat:@"%ld",(long)MangoShareEvery()]:@"1";}];
+ MangoGlassSheet *alert=[MangoGlassSheet alertControllerWithTitle:@"分享间隔" message:@"输入作品数量：1为每个作品，0为关闭分享辅助。" preferredStyle:UIAlertControllerStyleAlert];
+ [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.keyboardType=UIKeyboardTypeNumberPad;field.placeholder=@"作品数量（0为关闭）";field.text=[NSString stringWithFormat:@"%ld",(long)MangoShareEvery()];}];
  __weak typeof(self) weakSelf=self;__weak MangoGlassSheet *weakAlert=alert;
  [alert addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  [alert addAction:[MangoGlassAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
   NSString *value=weakAlert.textFields.firstObject.text;
-  if(value.length&&value.length<=7&&[value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound&&value.integerValue>=1&&value.integerValue<=1000000){
+  if(value.length&&value.length<=7&&[value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound&&value.integerValue>=0&&value.integerValue<=1000000){
    MangoSetShareEvery(value.integerValue);[weakSelf updateShareEntry];
   }
  }]];
@@ -3256,12 +3286,9 @@ static BOOL MangoDesktopVisible(void){
  NSString *state=[NSString stringWithFormat:@"状态：%@\n%@\n先登记并打开分享面板，选择好友并手动发送一次；登记成功后点击授权并开始。只在接收对象可验证且授权有效时发送；不会自动续期。",MangoShareAutoStateText(),mangoShareAutoInfo];
  MangoGlassSheet *alert=[MangoGlassSheet alertControllerWithTitle:@"分享辅助" message:state preferredStyle:UIAlertControllerStyleAlert];
  __weak typeof(self) weakSelf=self;
- for(NSNumber *value in @[@0,@1,@5,@10]){
-  NSInteger n=value.integerValue;
-  NSString *title=n==0?@"关闭":n==1?@"每个作品都分享":[NSString stringWithFormat:@"每 %ld 个作品",(long)n];
-  [alert addAction:[MangoGlassAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){MangoSetShareEvery(n);[weakSelf updateShareEntry];}]];
- }
- [alert addAction:[MangoGlassAction actionWithTitle:@"自定义间隔" style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf shareCustom];});}]];
+ NSInteger every=MangoShareEvery();
+ NSString *interval=every?[NSString stringWithFormat:@"分享间隔 · 每 %ld 个作品  ›",(long)every]:@"分享间隔 · 关闭  ›";
+ [alert addAction:[MangoGlassAction actionWithTitle:interval style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf shareCustom];});}]];
  NSString *timing=MangoShareBefore()?@"分享时机 · 播放前  ›":@"分享时机 · 播放后  ›";
  [alert addAction:[MangoGlassAction actionWithTitle:timing style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf showShareTiming];});}]];
  NSString *limits=[NSString stringWithFormat:@"自动发送 · %lu分/%@/%lu秒  ›",(unsigned long)MangoShareAutoMinutesSetting(),MangoShareAutoCountText(MangoShareAutoCountSetting(),MangoShareAutoCountSetting()==0),(unsigned long)MangoShareAutoIntervalSetting()];
@@ -3269,13 +3296,6 @@ static BOOL MangoDesktopVisible(void){
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf showAutoShareLimits];});
  }]];
  if(MangoShareReady()){
-  [alert addAction:[MangoGlassAction actionWithTitle:@"测试打开分享面板" style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-    MangoQuickPanel *panel=weakSelf;if(!panel)return;
-    void (^test)(void)=panel.testShare;
-    [panel dismissViewControllerAnimated:YES completion:^{if(test)test();}];
-   });
-  }]];
   if(MangoShareAutoRegistered()){
    NSString *grantTitle=[NSString stringWithFormat:@"手动授权并开始 · %lu分钟 / %@ / %lu秒",(unsigned long)MangoShareAutoMinutesSetting(),MangoShareAutoCountText(MangoShareAutoCountSetting(),MangoShareAutoCountSetting()==0),(unsigned long)MangoShareAutoIntervalSetting()];
    [alert addAction:[MangoGlassAction actionWithTitle:grantTitle style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
@@ -3289,7 +3309,7 @@ static BOOL MangoDesktopVisible(void){
     });
    }]];
   }
-  [alert addAction:[MangoGlassAction actionWithTitle:@"登记好友并打开分享面板" style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+  [alert addAction:[MangoGlassAction actionWithTitle:(MangoShareAutoRegistered()?@"重新登记好友":@"登记好友") style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
    MangoShareAutoCancel(@"等待手动登记");mangoShareAutoMode=YES;
    mangoShareAutoEnrollUntil=CACurrentMediaTime()+300;
    mangoShareAutoEnrollTrace=@"已进入登记，等待用户选择并触发原生发送";
@@ -3301,14 +3321,13 @@ static BOOL MangoDesktopVisible(void){
     [panel dismissViewControllerAnimated:YES completion:^{if(test)test();}];
    });
   }]];
-  if(mangoShareAutoMode)[alert addAction:[MangoGlassAction actionWithTitle:@"退出自动分享模式" style:UIAlertActionStyleDestructive handler:^(__unused MangoGlassAction *a){
+  if(mangoShareAutoMode)[alert addAction:[MangoGlassAction actionWithTitle:@"停止分享" style:UIAlertActionStyleDestructive handler:^(__unused MangoGlassAction *a){
    MangoShareAutoCancel(@"已退出自动分享");mangoShareAutoMode=NO;[weakSelf updateShareEntry];
   }]];
-  [alert addAction:[MangoGlassAction actionWithTitle:(mangoShareAutoMode?@"仅开始滑动（未授权不发送）":@"开始普通分享辅助（手动发送）") style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
+  [alert addAction:[MangoGlassAction actionWithTitle:(mangoShareAutoMode?@"仅开始滑动":@"开始普通分享（手动发送）") style:UIAlertActionStyleDefault handler:^(__unused MangoGlassAction *a){
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf start];});
   }]];
  }
- [alert addAction:[MangoGlassAction actionWithTitle:@"重置首次分享" style:UIAlertActionStyleDestructive handler:^(__unused MangoGlassAction *a){MangoSetShareInitialized(NO);[weakSelf updateShareEntry];}]];
  [alert addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  [self presentViewController:alert animated:YES completion:nil];
 }
@@ -3479,6 +3498,12 @@ static BOOL MangoDesktopVisible(void){
  UIPasteboard.generalPasteboard.string=info;
  UIAlertController *report=[UIAlertController alertControllerWithTitle:@"运行诊断（已复制）" message:info preferredStyle:UIAlertControllerStyleAlert];
  [report addAction:[UIAlertAction actionWithTitle:@"复制" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){UIPasteboard.generalPasteboard.string=info;}]];
+ if(MangoDouyin()&&MangoShareReady()){
+  __weak typeof(self) weakSelf=self;
+  [report addAction:[UIAlertAction actionWithTitle:@"测试打开分享面板" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoQuickPanel *panel=weakSelf;if(!panel)return;void (^test)(void)=panel.testShare;[panel dismissViewControllerAnimated:YES completion:^{if(test)test();}];});
+  }]];
+ }
  [report addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
  [self presentViewController:report animated:YES completion:nil];
 }
@@ -3811,7 +3836,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.12 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.13 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
@@ -4010,6 +4035,7 @@ static MangoTouchResult MangoObserve(UIEvent *event){
     }
    }
   }
+  if(MangoDouyin())MangoCaptureEnrollmentTouch(t);
   MangoObserveManualShare(t);
  }}
  for(UITouch *t in touches)if(t.phase==UITouchPhaseBegan){
