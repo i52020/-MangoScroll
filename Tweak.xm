@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta10.7"
+#define MANGO_INSTALL_VERSION @"1.1beta10.8"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -86,7 +86,7 @@ static NSInteger MangoShareEvery(void){
 static void MangoSetShareEvery(NSInteger n){
  [NSUserDefaults.standardUserDefaults setInteger:n forKey:MangoShareEveryKey];
  mangoShareCount=0;
- mangoShareStatus=n?(MangoShareBefore()?@"已开启分享辅助，等待进入新视频":@"已开启分享辅助，等待视频结束"):@"分享辅助已关闭";
+ mangoShareStatus=n?(MangoShareBefore()?@"已开启分享辅助，等待进入新作品":@"已开启分享辅助，等待视频结束"):@"分享辅助已关闭";
 }
 static NSString *const MangoNovelIntervalKey=@"com.mango.scroll.quick.novel.interval.v1";
 static NSString *const MangoNovelModeKey=@"com.mango.scroll.quick.novel.enabled.v1";
@@ -1460,13 +1460,44 @@ static UIViewController *MangoSharePresenter(UIWindow *w){
  }
  return vc.viewIfLoaded.window==w&&![vc isKindOfClass:UIAlertController.class]&&!vc.isBeingDismissed&&!vc.isBeingPresented?vc:nil;
 }
-static NSString *MangoShareCurrentVideo(UIScrollView *v){
+static id MangoShareVisibleModel(UIScrollView *v){
  if(!v.window||!MangoVisibleOnPage(v)||!MangoDouyinFeedSurface(v)||MangoDouyinMessageSurface(v))return nil;
  UIView *cell=MangoAWECurrentCell(v);
+ if(!MangoAWECenterCell(cell,v))return nil;
  id model=MangoAWECellModel(cell);
  if(!model){@try{model=MangoAWEObject(MangoAWEFeedController(v),@"currentAweme");}@catch(NSException *e){return nil;}}
- if(!MangoAWEIsModel(model)||MangoAWEModelKind(model)!=0||!MangoAWEObject(model,@"video"))return nil;
+ return MangoAWEIsModel(model)?model:nil;
+}
+static NSString *MangoShareCurrentVideo(UIScrollView *v){
+ id model=MangoShareVisibleModel(v);
+ if(!model)return nil;
+ NSInteger kind=MangoAWEModelKind(model);
+ if(kind==2||kind==4)return nil;
+ if(kind==0&&!MangoAWEObject(model,@"video"))return nil;
  return MangoAWEItemID(model);
+}
+// Prefer the currently touched, visible feed, not a stale IM skeleton.
+static UIScrollView *MangoShareFeedAtHit(UIWindow *w,UIView *hit){
+ if(!w||!hit||hit.window!=w||MangoQuickPanelView(hit)||MangoBlockedTouch(hit))return nil;
+ for(UIView *view=hit;view&&view!=w;view=view.superview){
+  if(![view isKindOfClass:UIScrollView.class])continue;
+  UIScrollView *candidate=(UIScrollView *)view;
+  if(!usable(candidate,NO)||MangoDouyinMessageSurface(candidate)||!MangoDouyinFeedSurface(candidate))continue;
+  UIView *cell=MangoAWECurrentCell(candidate);
+  if(!MangoAWECenterCell(cell,candidate)||!(hit==cell||[hit isDescendantOfView:cell]))continue;
+  if(MangoAWEItemID(MangoShareVisibleModel(candidate)).length)return candidate;
+ }
+ return nil;
+}
+static UIScrollView *MangoShareFeedAtCenter(UIWindow *w){
+ if(!w)return nil;
+ CGRect b=w.bounds;
+ for(NSNumber *y in @[@.50,@.40,@.60]){
+  CGPoint p=CGPointMake(CGRectGetMinX(b)+b.size.width*.48,CGRectGetMinY(b)+b.size.height*y.doubleValue);
+  UIScrollView *v=MangoShareFeedAtHit(w,[w hitTest:p withEvent:nil]);
+  if(v)return v;
+ }
+ return nil;
 }
 static UIButton *MangoShareNativeButton(UIWindow *w,UIView *page){
  if(!w||!page||page.window!=w)return nil;
@@ -1491,13 +1522,20 @@ static UIButton *MangoShareNativeButton(UIWindow *w,UIView *page){
 }
 static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
  NSInteger every=MangoShareEvery();
- if(!MangoDouyin()||!every||before!=MangoShareBefore()||horizontal||direction<=0||mangoStaticReady||mangoHUDKeyboard)return NO;
+ if(!MangoDouyin()||!every||before!=MangoShareBefore()||horizontal||direction<=0)return NO;
+ if(mangoHUDKeyboard){mangoShareStatus=@"键盘避让：未触发分享提示";return NO;}
  // "Before" means first confirmed entry into a visible video, not a
  // guarantee that the host player's autoplay has not yet started.
+ id model=MangoShareVisibleModel(v);
+ NSInteger kind=MangoAWEModelKind(model);
+ if(kind==2||kind==4){mangoShareStatus=@"当前为直播或广告，跳过分享辅助";return NO;}
  NSString *itemID=MangoShareCurrentVideo(v);
  if(!itemID.length||![itemID isEqualToString:mangoCurrentFeedID]||
     !isfinite(mangoCurrentFeedOffset)||fabs(v.contentOffset.y-mangoCurrentFeedOffset)>MAX(8,v.bounds.size.height*.15)){
-  mangoShareStatus=@"当前普通视频身份未确认，跳过分享辅助";return NO;
+  mangoShareStatus=@"当前可见作品身份未确认，未触发分享提示";return NO;
+ }
+ if(!before&&(kind==1||kind==3)&&(!mangoStaticReady||mangoTimedKind!=kind)){
+  mangoShareStatus=@"等待图文、文字或动图倒计时结束";return NO;
  }
  if(!mangoShareSeen)mangoShareSeen=[NSMutableSet set];
  if([mangoShareSeen containsObject:itemID])return NO;
@@ -1514,7 +1552,7 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
  stop();
  mangoShareStatus=@"已暂停翻页，等待用户在抖音确认好友和发送";
  UIAlertController *alert=[UIAlertController alertControllerWithTitle:before?@"播放前分享":@"播放后分享"
-  message:before?@"已识别当前视频，暂停自动翻页。抖音可能已开始自动播放。请在原生分享面板选择好友并确认发送；返回后可继续观看，轻滑下一条恢复智能切换。":@"视频已播放结束。请选择抖音好友并确认发送。完成后轻滑下一条，继续智能切换。"
+  message:before?@"已识别当前作品，暂停自动翻页。视频可能已开始自动播放。请在抖音分享面板选择好友并确认发送。返回后轻滑恢复智能切换。":@"视频播放或图文阅读倒计时已结束。请选择好友并确认发送。完成后轻滑下一条恢复智能切换。"
   preferredStyle:UIAlertControllerStyleAlert];
  [alert addAction:[UIAlertAction actionWithTitle:@"稍后分享" style:UIAlertActionStyleCancel handler:nil]];
  [alert addAction:[UIAlertAction actionWithTitle:@"打开分享" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
@@ -1553,6 +1591,11 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
   if(m==5)mangoNovelStatus=@"未识别纵向连续阅读区";
   return NO;
  }
+ if(MangoDouyin()&&MangoShareEvery()&&!axisX&&[NSStringFromClass(v.class) isEqualToString:@"AWEIMTabSkeletonCollectionView"]){
+  UIScrollView *feed=MangoShareFeedAtCenter(v.window);
+  if(!feed){mangoShareStatus=@"消息骨架容器不可作为分享来源，未启动";return NO;}
+  v=feed;
+ }
  stop();active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)|| (m==4&&MangoChatSurface(v)))m=0;
  if(MangoDouyin()){
@@ -1572,6 +1615,11 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
  UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
+ if(MangoDouyin()&&MangoShareEvery()){
+  UIScrollView *feed=MangoShareFeedAtCenter(window);
+  if(feed){candidate=feed;axisX=NO;mangoShareStatus=@"已优先匹配当前可见作品容器";}
+  else if([NSStringFromClass(candidate.class) isEqualToString:@"AWEIMTabSkeletonCollectionView"])candidate=nil;
+ }
  if(candidate)axisX=!usable(candidate,NO);
  if(!candidate){CGFloat score=0;findSurface(page,NO,YES,0,&candidate,&score);}
  if(!candidate&&(MangoIsSettings()||MangoTelegramProcess()||MangoDouyin())){
@@ -1679,6 +1727,10 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
  }else if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)return;
  UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
  if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
+ if(MangoDouyin()&&MangoShareEvery()&&!axisX){
+  UIScrollView *feed=MangoShareFeedAtHit(window,[window hitTest:mangoTouchOrigin withEvent:nil]);
+  if(feed)candidate=feed;
+ }
  if(!candidate){mangoGestureStatus=@"识别手势，但当前页面未找到可滚动区域";return;}
  // A downward finger swipe on a vertical Douyin video feed is a request
  // to revisit the previous work, never to start reverse autoplay.
@@ -2029,13 +2081,13 @@ static BOOL MangoDesktopVisible(void){
 }
 - (void)updateShareEntry{
  NSInteger n=MangoShareEvery();
- NSString *value=!n?@"关闭":n==1?@"每个视频":[NSString stringWithFormat:@"每 %ld 个视频",(long)n];
+ NSString *value=!n?@"关闭":n==1?@"每个作品":[NSString stringWithFormat:@"每 %ld 个作品",(long)n];
  [self.shareEntry setTitle:[NSString stringWithFormat:@"分享辅助 · %@%@  ›",value,n?(MangoShareBefore()?@" · 播放前":@" · 播放后"):@""] forState:UIControlStateNormal];
  self.shareEntry.titleLabel.adjustsFontSizeToFitWidth=YES;
  self.shareEntry.titleLabel.minimumScaleFactor=.75;
 }
 - (void)shareCustom{
- UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义分享间隔" message:@"按当前分享时机，每隔指定数量的普通视频暂停翻页并提示分享。无每日上限；好友与发送仍由你确认。" preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义分享间隔" message:@"按当前分享时机，每隔指定数量的普通视频、图文、动图、文字作品暂停翻页并提示分享。无每日上限；好友与发送仍由你确认。" preferredStyle:UIAlertControllerStyleAlert];
  [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.keyboardType=UIKeyboardTypeNumberPad;field.placeholder=@"视频数量";field.text=MangoShareEvery()>0?[NSString stringWithFormat:@"%ld",(long)MangoShareEvery()]:@"1";}];
  __weak typeof(self) weakSelf=self;__weak UIAlertController *weakAlert=alert;
  [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -2068,7 +2120,7 @@ static BOOL MangoDesktopVisible(void){
  __weak typeof(self) weakSelf=self;
  for(NSNumber *value in @[@0,@1,@5,@10]){
   NSInteger n=value.integerValue;
-  NSString *title=n==0?@"关闭":n==1?@"每个视频都分享":[NSString stringWithFormat:@"每 %ld 个视频",(long)n];
+  NSString *title=n==0?@"关闭":n==1?@"每个作品都分享":[NSString stringWithFormat:@"每 %ld 个作品",(long)n];
   [alert addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){MangoSetShareEvery(n);[weakSelf updateShareEntry];}]];
  }
  [alert addAction:[UIAlertAction actionWithTitle:@"自定义间隔" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf shareCustom];});}]];
@@ -2576,7 +2628,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.7 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.8 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n分享辅助：%@",mangoForegroundStatus,mangoShareStatus];
