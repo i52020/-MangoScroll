@@ -290,6 +290,33 @@ static __weak id mangoTTConsumed;
 static double mangoTTPrevious=-1,mangoTTDuration=0,mangoTTConsumedDuration=0;
 static BOOL mangoTTArmed;
 static BOOL mangoTTHookInstalled;
+static NSString *mangoTTDetails=@"尚未采样";
+static CGFloat mangoTTConsumedOffset=NAN;
+@interface MangoTTSample : NSObject
+@property(nonatomic) double progress;
+@property(nonatomic) double duration;
+@property(nonatomic) CFTimeInterval timestamp;
+@property(nonatomic) CFTimeInterval lastMotion;
+@end
+@implementation MangoTTSample
+@end
+static NSMapTable *mangoTTSamples;
+static NSInteger MangoTTState(id engine){
+ SEL sel=NSSelectorFromString(@"playbackState");
+ NSMethodSignature *sig=[engine methodSignatureForSelector:sel];
+ if(!sig||sig.numberOfArguments!=2)return -1;
+ const char *t=sig.methodReturnType;
+ if(t[1]!=0)return -1;
+ switch(t[0]){
+  case 'q':return (NSInteger)((long long(*)(id,SEL))objc_msgSend)(engine,sel);
+  case 'Q':return (NSInteger)((unsigned long long(*)(id,SEL))objc_msgSend)(engine,sel);
+  case 'l':return (NSInteger)((long(*)(id,SEL))objc_msgSend)(engine,sel);
+  case 'L':return (NSInteger)((unsigned long(*)(id,SEL))objc_msgSend)(engine,sel);
+  case 'i':return (NSInteger)((int(*)(id,SEL))objc_msgSend)(engine,sel);
+  case 'I':return (NSInteger)((unsigned int(*)(id,SEL))objc_msgSend)(engine,sel);
+  default:return -1;
+ }
+}
 static void MangoRememberTT(id engine){
  if(!engine)return;
  __weak id weak=engine;
@@ -317,43 +344,97 @@ static UIView *MangoTTView(id obj){
 static BOOL MangoTTReady(UIScrollView *scroll,BOOL *recognized){
  *recognized=NO;
  if(!MangoDouyin())return NO;
- UIWindow *w=scroll.window;id chosen=nil;double duration=0,progress=0;NSUInteger visibleCount=0;
+ UIWindow *w=scroll.window;
+ if(!w)return NO;
+ CFTimeInterval now=CACurrentMediaTime();
+ if(!mangoTTSamples)mangoTTSamples=[NSMapTable weakToStrongObjectsMapTable];
+ NSMutableArray<NSString *> *details=[NSMutableArray array];
+ NSMutableArray *visibleActive=[NSMutableArray array],*detachedActive=[NSMutableArray array];
+ NSUInteger playingCount=0,validCount=0,visibleCount=0,unknownMovingCount=0;
+ id finishedCandidate=nil;
  for(id engine in mangoTTEngines.allObjects){
   @try{
-   UIView *view=MangoTTView(engine);
-   if(!view||view.window!=w||!MangoVisibleOnPage(view))continue;
-   CGRect rect=[view convertRect:view.bounds toView:w],visible=CGRectIntersection(rect,w.bounds);
-   CGFloat area=rect.size.width*rect.size.height,shown=visible.size.width*visible.size.height;
-   if(!isfinite(area)||!isfinite(shown)||area<=0||shown<area*.65||shown<w.bounds.size.width*w.bounds.size.height*.15)continue;
-   visibleCount++;
+   // Read times first even when playerView is nil/detached. The previous
+   // implementation discarded such engines before querying their clock.
    double d=0,p=0;
-   if(!MangoTTReadDouble(engine,@"duration",&d)||!MangoTTReadDouble(engine,@"currentPlaybackTime",&p)||d<1||p<0||p>d+1)continue;
-   if(chosen){mangoVideoStatus=@"TTVideoEngine：多个有效播放器，等待中";*recognized=YES;return NO;}
-   chosen=engine;duration=d;progress=p;
-  }@catch(NSException *e){continue;}
+   BOOL hasD=MangoTTReadDouble(engine,@"duration",&d),hasP=MangoTTReadDouble(engine,@"currentPlaybackTime",&p);
+   NSInteger state=MangoTTState(engine);
+   if(state==1)playingCount++;
+   UIView *view=MangoTTView(engine);
+   BOOL sameWindow=view&&view.window==w;
+   BOOL visible=sameWindow&&MangoVisibleOnPage(view);
+   CGRect r=visible?CGRectIntersection([view convertRect:view.bounds toView:w],w.bounds):CGRectNull;
+   BOOL large=visible&&!CGRectIsNull(r)&&!CGRectIsEmpty(r)&&r.size.width*r.size.height>=w.bounds.size.width*w.bounds.size.height*.08;
+   BOOL detached=!view||!view.window;
+   NSString *location=!view?@"无view":!view.window?@"未挂载":!sameWindow?@"其他窗口":large?@"可见":visible?@"小视图":@"不可见";
+   BOOL valid=hasD&&hasP&&d>0.25&&p>=0&&p<=d+1;
+   if(details.count<8)[details addObject:[NSString stringWithFormat:@"TT%lu %@ state=%ld t=%@/%@",(unsigned long)(details.count+1),location,(long)state,hasP?[NSString stringWithFormat:@"%.2f",p]:@"不可读",hasD?[NSString stringWithFormat:@"%.2f",d]:@"不可读"]];
+   if(!valid)continue;
+   validCount++;
+   if(large)visibleCount++;
+   MangoTTSample *sample=[mangoTTSamples objectForKey:engine];
+   if(!sample){sample=[MangoTTSample new];sample.progress=p;sample.duration=d;[mangoTTSamples setObject:sample forKey:engine];}
+   BOOL sameDuration=fabs(sample.duration-d)<.20;
+   BOOL forward=sample.timestamp>0&&sameDuration&&now-sample.timestamp<1.0&&p>sample.progress+.002&&p-sample.progress<2.5;
+   if(!sameDuration)sample.lastMotion=0;
+   if(forward)sample.lastMotion=now;
+   BOOL moving=sample.lastMotion>0&&now-sample.lastMotion<.7;
+   if(state<0&&moving)unknownMovingCount++;
+   if(engine==mangoTTObserved&&mangoTTArmed&&sameDuration){
+    double edge=MIN(.50,d*.20);
+    BOOL reached=p>=d&&sample.progress<d;
+    BOOL looped=sample.progress>=d-edge&&p<=edge&&sample.progress-p>d*.45&&state==1;
+    if((reached||looped)&&(large||detached||(sameWindow&&visible)))finishedCandidate=engine;
+   }
+   sample.progress=p;sample.duration=d;sample.timestamp=now;
+   if(state==1&&moving){
+    if(large)[visibleActive addObject:engine];
+    else if(detached||(sameWindow&&visible))[detachedActive addObject:engine];
+   }
+  }@catch(NSException *e){if(details.count<8)[details addObject:@"TT：读取接口异常"];}
+ }
+ mangoTTDetails=[NSString stringWithFormat:@"有效时长 %lu · 可见 %lu · 播放中 %lu\n%@",(unsigned long)validCount,(unsigned long)visibleCount,(unsigned long)playingCount,[details componentsJoinedByString:@"\n"]];
+ id chosen=nil;BOOL fallback=NO;
+ // A confirmed visible player may be selected among preloaded players.
+ if(visibleActive.count==1)chosen=visibleActive.firstObject;
+ else if(visibleActive.count>1){*recognized=YES;mangoVideoStatus=@"TT：多个可见播放实例，等待";return NO;}
+ // Detached/small internal rendering view: require exactly one playing engine,
+ // actual forward time motion, and no competing unknown-state moving engine.
+ else if(playingCount==1&&unknownMovingCount==0&&detachedActive.count==1){
+  chosen=detachedActive.firstObject;fallback=YES;
+ }
+ if(finishedCandidate&&(!chosen||chosen==finishedCandidate)&&
+    (playingCount==0||(playingCount==1&&unknownMovingCount==0))){
+  chosen=finishedCandidate;
  }
  if(!chosen){
-  if(visibleCount){*recognized=YES;mangoVideoStatus=@"TTVideoEngine：当前时长不可读";}
+  if(validCount||playingCount){*recognized=YES;mangoVideoStatus=@"TT：等待唯一正在播放的实例";}
   return NO;
  }
  *recognized=YES;
- mangoVideoStatus=[NSString stringWithFormat:@"TTVideoEngine：%.1f / %.1f 秒",progress,duration];
+ MangoTTSample *sample=[mangoTTSamples objectForKey:chosen];
+ double d=sample.duration,p=sample.progress;
  if(chosen==mangoTTConsumed){
-  // A reused engine must show fresh low progress before another page may advance.
-  if(progress<=MIN(.8,duration*.15)&&fabs(duration-mangoTTConsumedDuration)>.1){
-   mangoTTConsumed=nil;mangoTTArmed=NO;mangoTTPrevious=-1;
-  }else if(progress<=.5&&mangoTTPrevious>=0&&progress<mangoTTPrevious-.5){
-   mangoTTConsumed=nil;mangoTTArmed=NO;mangoTTPrevious=-1;
-  }else{mangoTTPrevious=progress;return NO;}
+  CGFloat offset=horizontal?scroll.contentOffset.x:scroll.contentOffset.y;
+  CGFloat page=horizontal?scroll.bounds.size.width:scroll.bounds.size.height;
+  BOOL advanced=isfinite(mangoTTConsumedOffset)&&fabs(offset-mangoTTConsumedOffset)>=MAX(40,page*.55);
+  BOOL fresh=p<=MIN(1.0,d*.25)||fabs(d-mangoTTConsumedDuration)>.2;
+  if(advanced&&fresh&&chosen!=finishedCandidate){
+   mangoTTConsumed=nil;mangoTTObserved=nil;mangoTTArmed=NO;
+  }else{mangoVideoStatus=advanced?@"TT：等待新作品时间轴":@"TT：等待翻页位置变化";return NO;}
  }
- if(chosen!=mangoTTObserved||fabs(duration-mangoTTDuration)>.2){
-  mangoTTObserved=chosen;mangoTTDuration=duration;mangoTTPrevious=-1;mangoTTArmed=NO;
+ if(chosen!=mangoTTObserved){
+  mangoTTObserved=chosen;mangoTTArmed=NO;
  }
- // Require forward playback progress, then actual endpoint or a near-end loop wrap.
- if(mangoTTPrevious>=0&&progress>mangoTTPrevious+.005&&progress-mangoTTPrevious<2)mangoTTArmed=YES;
- BOOL complete=mangoTTArmed&&(progress>=duration||(mangoTTPrevious>=duration-.40&&progress<=.35&&mangoTTPrevious-progress>.5));
- mangoTTPrevious=progress;
- if(complete){mangoTTConsumed=chosen;mangoTTConsumedDuration=duration;mangoTTArmed=NO;}
+ if(sample.lastMotion>0&&now-sample.lastMotion<.7)mangoTTArmed=YES;
+ mangoTTDuration=d;mangoTTPrevious=p;
+ mangoVideoStatus=[NSString stringWithFormat:@"TT%@ %.2f / %.2f 秒",fallback?@"唯一播放实例":@"播放进度",p,d];
+ BOOL complete=mangoTTArmed&&chosen==finishedCandidate;
+ if(complete){
+  mangoTTConsumed=chosen;mangoTTConsumedDuration=d;
+  mangoTTConsumedOffset=horizontal?scroll.contentOffset.x:scroll.contentOffset.y;
+  mangoTTArmed=NO;mangoVideoStatus=@"TT：检测到播放完成";
+ }
  return complete;
 }
 static void resetVideo(void){
@@ -424,7 +505,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  previousProgress=progress;
  return reached||looped;
 }
-static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;
+static void stop(void){ [mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;mangoTTConsumedOffset=NAN;[mangoTTSamples removeAllObjects];
  mangoStaticModel=nil;mangoStaticItemID=nil;mangoStaticSince=0;mangoStaticLastScan=0;mangoStaticConfirmed=NO;mangoStaticConsumed=NO;mangoStaticReady=NO;
  resetVideo(); }
 static NSDictionary *config(void){
@@ -1458,8 +1539,8 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.6 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
- if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta8.7 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.launch=^(NSInteger m){
   NSDictionary *latest=config();if([latest[@"selectionMissing"] boolValue])mangoSessionOptIn=YES;
