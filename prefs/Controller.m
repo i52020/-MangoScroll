@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import <math.h>
 #import <QuartzCore/QuartzCore.h>
+#import <CoreImage/CoreImage.h>
 
 static NSString *const MangoDomain=@"com.mango.scroll.settings";
 static UIColor *MangoAccent(void) {
@@ -272,7 +273,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta8.8", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta8.9", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -346,7 +347,7 @@ static BOOL MangoBlankIcon(UIImage *image){
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table{return self.mangoBid.length?2:4;}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section{
  if(self.mangoBid.length)return section==0?1:5;
- return section==0?1:section==1?3:section==2?self.mangoResults.count:3;
+ return section==0?1:section==1?5:section==2?self.mangoResults.count:3;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section{
  if(self.mangoBid.length)return section==1?@"滚动参数":nil;
@@ -365,8 +366,12 @@ static BOOL MangoBlankIcon(UIImage *image){
  c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;c.imageView.tintColor=MangoAccent();
  if(!self.mangoBid.length){
   if(p.section==0){c.textLabel.text=@"启用自动滚动";c.detailTextLabel.text=@"全局开关";c.imageView.image=[UIImage systemImageNamed:@"power"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();id enabled=MangoRead(@"Enabled");sw.on=[enabled isKindOfClass:NSNumber.class]?[enabled boolValue]:YES;[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
-  else if(p.section==1){c.textLabel.text=@[@"全选应用",@"取消全选",@"手动添加应用"][p.row];c.detailTextLabel.text=p.row==2?@"输入 Bundle ID":p.row==0?@"启用全部合规应用":@"关闭全部合规应用";c.imageView.image=[UIImage systemImageNamed:@[@"checkmark.circle.fill",@"minus.circle",@"plus.circle.fill"][p.row]];}
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta8.8",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==1){
+   c.textLabel.text=@[@"全选应用",@"加入 QQ 群 · 推荐",@"添加 Mango 微信",@"取消全选",@"手动添加应用"][p.row];
+   c.detailTextLabel.text=@[@"启用全部合规应用",@"获取更新 · 交流与反馈",@"查看微信二维码",@"关闭全部合规应用",@"输入 Bundle ID"][p.row];
+   c.imageView.image=[UIImage systemImageNamed:@[@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"minus.circle",@"plus.circle.fill"][p.row]];
+  }
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta8.9",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.row<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
    MangoAppSwitch *sw=[MangoAppSwitch new];sw.mangoBundleID=bid;sw.onTintColor=MangoAccent();sw.on=[MangoSettings(bid)[@"enabled"] boolValue];[sw addTarget:self action:@selector(mangoAppToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;
@@ -396,12 +401,111 @@ static BOOL MangoBlankIcon(UIImage *image){
  self.mangoBid=nil;self.mangoName=nil;self.title=@"芒果自动滑动";
  [self mangoLoadApps];[self mangoApplyFilter];[self mangoRefreshHeader];[self.mangoTable reloadData];[self.mangoTable setContentOffset:CGPointMake(0,-self.mangoTable.adjustedContentInset.top) animated:NO];
 }
+- (NSDictionary *)community {
+    NSString *path = [[NSBundle bundleForClass:self.class] pathForResource:@"Community" ofType:@"plist"];
+    return path ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+}
+- (void)joinQQ {
+    NSDictionary *info = [self community];
+    NSString *link = info[@"QQInviteURL"];
+    NSURL *url = link.length ? [NSURL URLWithString:link] : nil;
+    if (!url) return;
+    __weak typeof(self) weakSelf = self;
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL success) {
+        if (success) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"加入 QQ 群（推荐）" message:[NSString stringWithFormat:@"无法打开邀请链接，请在 QQ 搜索群号 %@，或复制链接后打开。", info[@"QQGroupNumber"]] preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"复制群号" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) { UIPasteboard.generalPasteboard.string = info[@"QQGroupNumber"]; }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"复制链接" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) { UIPasteboard.generalPasteboard.string = link; }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+            [strongSelf presentViewController:alert animated:YES completion:nil];
+        });
+    }];
+}
+- (void)showWeChat {
+    NSString *payload = [self community][@"WeChatQRPayload"];
+    if (!payload.length) return;
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setValue:[payload dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
+    CIImage *qr = filter.outputImage;
+    if (!qr) return;
+    CIImage *scaled = [qr imageByApplyingTransform:CGAffineTransformMakeScale(12, 12)];
+    CGImageRef rendered = [[CIContext contextWithOptions:nil] createCGImage:scaled fromRect:scaled.extent];
+    if (!rendered) return;
+    UIImage *image = [UIImage imageWithCGImage:rendered];
+    CGImageRelease(rendered);
+
+    UIViewController *page = [UIViewController new];
+    page.title = @"添加 Mango 微信";
+    page.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    page.view.tintColor = MangoAccent();
+    UILabel *name = [UILabel new];
+    name.text = @"🥭 Mango";
+    name.textColor = MangoAccent();
+    name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1];
+    name.textAlignment = NSTextAlignmentCenter;
+    UIImageView *code = [[UIImageView alloc] initWithImage:image];
+    code.contentMode = UIViewContentModeScaleAspectFit;
+    code.layer.magnificationFilter = @"nearest";
+    UIView *whiteCard = [UIView new];
+    whiteCard.backgroundColor = UIColor.whiteColor;
+    whiteCard.layer.cornerRadius = 24;
+    whiteCard.layer.cornerCurve = kCACornerCurveContinuous;
+    whiteCard.layer.masksToBounds = YES;
+    code.translatesAutoresizingMaskIntoConstraints = NO;
+    [whiteCard addSubview:code];
+    [NSLayoutConstraint activateConstraints:@[
+        
+        [whiteCard.heightAnchor constraintEqualToAnchor:whiteCard.widthAnchor],
+        [code.topAnchor constraintEqualToAnchor:whiteCard.topAnchor constant:22],
+        [code.bottomAnchor constraintEqualToAnchor:whiteCard.bottomAnchor constant:-22],
+        [code.leadingAnchor constraintEqualToAnchor:whiteCard.leadingAnchor constant:22],
+        [code.trailingAnchor constraintEqualToAnchor:whiteCard.trailingAnchor constant:-22]
+    ]];
+    UILabel *note = [UILabel new];
+    note.text = @"请截图后在微信扫一扫中识别二维码，或用另一台设备扫码添加好友。\n推荐优先加入 QQ 群获取更新及反馈问题。";
+    note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    note.textColor = UIColor.secondaryLabelColor;
+    note.numberOfLines = 0;
+    note.textAlignment = NSTextAlignmentCenter;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[name, whiteCard, note]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 18;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [page.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:page.view.centerXAnchor],
+        [stack.topAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.topAnchor constant:24],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:page.view.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:page.view.trailingAnchor constant:-20],
+        [note.widthAnchor constraintLessThanOrEqualToAnchor:page.view.widthAnchor constant:-40],
+        [whiteCard.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:page.view.widthAnchor multiplier:0.70]
+    ]];
+    if(self.navigationController)[self.navigationController pushViewController:page animated:YES];
+    else{
+        page.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(mangoCloseCommunity)];
+        UINavigationController *nav=[[UINavigationController alloc]initWithRootViewController:page];
+        [self presentViewController:nav animated:YES completion:nil];
+    }
+}
+- (void)mangoCloseCommunity{[self dismissViewControllerAnimated:YES completion:nil];}
+
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)p{
  [table deselectRowAtIndexPath:p animated:YES];
  if(!self.mangoBid.length){
   if(p.section==0||p.section==3)return;
   if(p.section==2){if(p.row<(NSInteger)self.mangoResults.count){NSDictionary *app=self.mangoResults[p.row];[self mangoOpen:app[@"id"] name:app[@"name"]];}return;}
-  if(p.section==1&&p.row<2){[self mangoSetAll:p.row==0];return;}
+  if(p.section==1){
+   if(p.row==0||p.row==3){[self mangoSetAll:p.row==0];return;}
+   if(p.row==1){[self joinQQ];return;}
+   if(p.row==2){[self showWeChat];return;}
+   if(p.row!=4)return;
+  }
   [self.view endEditing:YES];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"添加应用" message:@"输入应用的 Bundle ID" preferredStyle:UIAlertControllerStyleAlert];
   [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"com.example.app";f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.autocorrectionType=UITextAutocorrectionTypeNo;}];
   __weak UIAlertController *weak=a;__weak typeof(self) weakSelf=self;

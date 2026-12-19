@@ -1,4 +1,4 @@
-name: 芒果自动滑动 1.1beta8.8 编译
+name: 芒果自动滑动 1.1beta8.9 编译
 
 on:
   push:
@@ -50,11 +50,14 @@ jobs:
         run: |
           set -euo pipefail
           dest=layout/Library/PreferenceLoader/Preferences
-          sips -s format png -z 87 87 prefs/Resources/MangoScrollIcon.jpg --out "$dest/MangoScrollIcon.png"
-          test -s "$dest/MangoScrollIcon.png"
+          for pair in '29 com.mango.scroll.tweak-icon.png' '58 com.mango.scroll.tweak-icon@2x.png' '87 com.mango.scroll.tweak-icon@3x.png'; do
+            set -- $pair
+            sips -s format png -z "$1" "$1" prefs/Resources/MangoScrollIcon.jpg --out "prefs/Resources/$2" >/dev/null
+            cp "prefs/Resources/$2" "$dest/$2"
+          done
       - name: Validate project plists
         run: |
-          plutil -lint MangoScroll.plist prefs/Resources/Info.plist layout/Library/PreferenceLoader/Preferences/MangoScrollPrefs.plist
+          plutil -lint MangoScroll.plist prefs/Resources/Info.plist prefs/Resources/Community.plist layout/Library/PreferenceLoader/Preferences/MangoScrollPrefs.plist
       - name: Compile and package
         env:
           SCHEME: ${{ matrix.scheme }}
@@ -76,16 +79,21 @@ jobs:
           test "$(dpkg-deb -f "$deb" Description)" = "Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
-          test "$version" = "1.1beta8.8"
+          test "$version" = "1.1beta8.9"
           dpkg-deb -c "$deb"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
           find "$RUNNER_TEMP/package" -name MangoScrollPrefs.bundle -print | grep .
-          find "$RUNNER_TEMP/package" -name MangoScrollIcon.png -print | grep .
+          for icon in com.mango.scroll.tweak-icon.png com.mango.scroll.tweak-icon@2x.png com.mango.scroll.tweak-icon@3x.png; do
+            test -n "$(find "$RUNNER_TEMP/package" -path "*/MangoScrollPrefs.bundle/$icon" -print -quit)"
+            test -n "$(find "$RUNNER_TEMP/package" -path "*/PreferenceLoader/Preferences/$icon" -print -quit)"
+          done
+          test -n "$(find "$RUNNER_TEMP/package" -path '*/MangoScrollPrefs.bundle/Community.plist' -print -quit)"
+          test "$(dpkg-deb -f "$deb" Author)" = Mango
           find "$RUNNER_TEMP/package" -name MangoScrollIcon.jpg -print | grep .
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoScroll-1.1beta8.8-${{ matrix.scheme }}
+          name: MangoScroll-1.1beta8.9-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error

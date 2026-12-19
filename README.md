@@ -82,3 +82,6 @@ Targeted Douyin 41.5.0 device diagnostic follow-up. Read TTVideoEngine duration,
 
 ### 1.1beta8.8
 Douyin 41.5.0 photo/live diagnostic follow-up: center-feed-cell model discovery using known AWE model getters and view/controller relationships; classify confirmed photo/text or live content before TT/AV checks so background players cannot block the timed mode. Live and positively identified static photo/text posts advance using the existing configured interval; ordinary videos retain playback completion. Unknown and animated-video content remain waiting. The center item and model/offset identity prevent repeated advances. Dedicated diagnostics show model count, center cell class, and structural markers, not content. Includes 8.7 TT fixes; installed app model getters and live-room variants still require device verification.
+
+### 1.1beta8.9
+Community links immediately after Select All, reused from Mango-SilentShortcuts17 Community.plist. Settings icon uses unique 1x/2x/3x assets in both PreferenceLoader and preference bundle, verified at package time. Package Author display is Mango; original UIScroller by Dega remains credited here and existing source/license notices are retained. Includes 8.8 Douyin changes unchanged; actual Settings icon rendering and community links need device validation.

@@ -13,9 +13,11 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleVersion</key>
-	<string>1.1.0b28</string>
+	<string>1.1.0b29</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.1.0</string>
+	<key>CFBundleIconFile</key>
+	<string>com.mango.scroll.tweak-icon.png</string>
 	<key>NSPrincipalClass</key>
 	<string>MangoScrollPrefsController</string>
 </dict>
