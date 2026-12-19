@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta12.0"
+#define MANGO_INSTALL_VERSION @"1.1beta12.1"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -561,12 +561,12 @@ static BOOL MangoDouyinMessageSurface(UIScrollView *v);
 static NSUInteger MangoCouponLabel(NSString *raw){
  if(![raw isKindOfClass:NSString.class])return 0;
  NSString *t=[[raw componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@""];
- if([@[@"领券下单",@"快来买它",@"立即购买",@"立即下单",@"去购买",@"去下单",@"马上购买"] containsObject:t])return 1;
+ if([@[@"领券下单",@"快来买它",@"立即购买",@"立即下单",@"去购买",@"去下单",@"马上购买",@"赶快入手",@"立即入手",@"马上入手",@"抢购",@"立即抢购"] containsObject:t])return 1;
  if([t isEqualToString:@"不感兴趣"])return 2;
  if([t isEqualToString:@"上滑继续看视频"]||[t isEqualToString:@"上滑继续观看视频"])return 4;
  if([t isEqualToString:@"查看视频"]||[t isEqualToString:@"查看视频>"]||[t isEqualToString:@"查看视频›"]||[t isEqualToString:@"查看视频＞"])return 8;
  if([t containsString:@"消费券"]&&[t containsString:@"送你"])return 16;
- if([t isEqualToString:@"运费险"]||[t hasPrefix:@"运费险"]||[t containsString:@"店铺销量超"])return 32;
+ if([t isEqualToString:@"运费险"]||[t hasPrefix:@"运费险"]||[t containsString:@"店铺销量"])return 32;
  if([t hasPrefix:@"¥"]||[t hasPrefix:@"￥"]||[t hasPrefix:@"券后价"])return 64;
  if([t isEqualToString:@"24小时精选热点"])return 128;
  if([t isEqualToString:@"订阅精选热点"])return 256;
@@ -680,7 +680,7 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   }
   id model=models.count==1?models.anyObject:nil;NSInteger kind=MangoAWEModelKind(model);
   NSInteger cardKind=MangoSpecialCard(scroll,cell);
-  if(cardKind){kind=cardKind;[markers addObject:cardKind==6?@"hotCard":@"couponCard"];if(!cell)cell=scroll;}
+  if(cardKind){mangoShareRecentAutoToken=0; mangoShareStatus=@"当前为特殊推荐卡，跳过分享辅助";kind=cardKind;[markers addObject:cardKind==6?@"hotCard":@"couponCard"];if(!cell)cell=scroll;}
   // The exact feed live badges are usable even without the model.
   // A large album-specific rendering view inside the center cell also
   // provides positive photo evidence; never infer a photo merely from no player.
@@ -3300,7 +3300,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.0 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.1 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
