@@ -127,3 +127,6 @@ New installation receipt notice: postinst writes a package-specific, unique rece
 
 ### 1.1beta10.3
 修复用户报告安装注销后不弹窗：版本、安装文件标识及可选凭据回退；延迟读取；通过 SpringBoard 设置记录已提示状态，不再依赖删除安装凭据；增加解锁桌面兼容检测、独立非 key 触摸穿透窗口。诊断：/var/mobile/Library/Preferences/com.mango.scroll.install-status.txt。保留原滑动功能，实际根因待真机确认。
+
+### 1.1beta10.4
+安装提示移至屏幕底部安全区域上方18pt；倒计时6.6秒，一位小数显示。保留手动关闭、QQ入口、安装去重及双插件顺序显示，不改原滑动功能。实际底部布局与计时需真机确认。
