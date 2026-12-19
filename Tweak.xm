@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta12.1"
+#define MANGO_INSTALL_VERSION @"1.1beta12.2"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1381,8 +1381,8 @@ static BOOL MangoHUDFresh(void){
 static void MangoHUDRender(void){
  if(!MangoHUDContextOK()){MangoHUDHide();return;}
  UIScrollView *v=active;UIWindow *w=v.window;
- if(mangoHUDTouchPending)return;
- if(v.tracking||v.dragging||v.decelerating){MangoHUDHide();return;}
+ if(mangoHUDTouchPending){mangoHUDStatus=@"等待悬浮控件触摸结束";return;}
+ if(v.tracking||v.dragging||v.decelerating){mangoHUDStatus=@"等待滚动稳定";MangoHUDHide();return;}
  BOOL validTime=MangoHUDFresh()&&mangoHUDRemaining>0;
  BOOL waiting=!validTime&&(MangoDouyin()||mangoHUDReacquiring);
  if(!mangoHUDPaused&&!waiting&&!validTime){mangoHUDStatus=@"未获得有效倒计时样本";MangoHUDHide();return;}
@@ -1405,6 +1405,8 @@ static void MangoHUDRender(void){
  if(!mangoCountdownHUD)mangoCountdownHUD=[[MangoCountdownHUD alloc]initWithFrame:frame];
  if(mangoCountdownHUD.superview!=w){[mangoCountdownHUD removeFromSuperview];[w addSubview:mangoCountdownHUD];}
  mangoCountdownHUD.frame=frame;
+ mangoCountdownHUD.hidden=NO;mangoCountdownHUD.alpha=1;
+ [mangoCountdownHUD setNeedsLayout];
  mangoCountdownHUD.nextButton.accessibilityLabel=mode==5?@"下一章":@"下一条作品";
  if(![mangoCountdownHUD.timeLabel.text isEqualToString:title])mangoCountdownHUD.timeLabel.text=title;
  NSString *pauseLabel=mangoHUDPaused?@"继续自动切换":@"暂停自动切换";
@@ -2444,6 +2446,19 @@ static void MangoResumeAfterManualSend(NSUInteger token,NSUInteger generation,CF
   MangoClearShareResume();mangoShareProbeGeneration++;
   if([driver startIn:v axisX:NO direction:1 velocity:150]&&mode==4){
    mangoVideoCooldown=CACurrentMediaTime()+.35;
+   mangoHUDTouchPending=NO;mangoHUDPaused=NO;mangoHUDReacquiring=YES;
+   MangoHUDHide();MangoHUDClearSample();
+   MangoHUDRender();
+   NSUInteger resumedGeneration=gestureGeneration;
+   __weak UIScrollView *resumedScroll=v;
+   for(NSNumber *delay in @[@0.4,@0.8,@1.4]){
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+     UIScrollView *current=resumedScroll;
+     if(!current||active!=current||gestureGeneration!=resumedGeneration||!mangoDisplayLink||mode!=4||horizontal||mangoHUDTouchPending)return;
+     if(!MangoShareSheetGone(current.window))return;
+     MangoHUDRender();
+    });
+   }
    mangoShareStatus=@"手动发送后面板已关闭，恢复自动切换";
    mangoShareSendInfo=@"已恢复原作品；不代表服务器发送回执";
   }else{stop();mangoShareSendInfo=@"原作品恢复失败";}
@@ -3300,7 +3315,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.1 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.2 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
