@@ -1391,6 +1391,13 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
  if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
  if(!candidate){mangoGestureStatus=@"识别手势，但当前页面未找到可滚动区域";return;}
+ // A downward finger swipe on a vertical Douyin video feed is a request
+ // to revisit the previous work, never to start reverse autoplay.
+ if(MangoDouyin()&&!axisX&&distance>0&&MangoDouyinMode(candidate)==4){
+  stop();mangoStartedGeneration=generation;mangoGestureAllowed=NO;
+  mangoGestureStatus=@"返回上一条作品，已停止自动切换";
+  return;
+ }
  mangoGestureStatus=[NSString stringWithFormat:@"已识别：%@ · %@",NSStringFromClass(candidate.class),axisX?@"横向":@"纵向"];
  lastTouchedScroll=candidate;
  __weak UIScrollView *weakView=candidate;
@@ -2217,7 +2224,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.9 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.0 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@",mangoForegroundStatus];
@@ -2303,14 +2310,22 @@ static void MangoManualCheck(MangoManualContinuation *record){
     mangoHUDKeyboard||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||mangoDisplayLink){
   mangoManualContinuation=nil;return;
  }
- BOOL moved=fabs(v.contentOffset.y-record.offset)>=MAX(32,v.bounds.size.height*.45);
+ // Increasing vertical offset means the next work; decreasing offset
+ // means the previous work. Wait for UIKit's native page to settle.
+ CGFloat delta=v.contentOffset.y-record.offset;
+ CGFloat threshold=MAX(32,v.bounds.size.height*.45);
  BOOL settling=v.tracking||v.dragging||v.decelerating;
- if(!settling&&moved){
-  BOOL paused=record.wasPaused;CGFloat sign=record.sign;
+ if(!settling&&delta<=-threshold){
+  stop();mangoStartedGeneration=record.generation;mangoGestureAllowed=NO;
+  mangoGestureStatus=@"返回上一条作品，已停止自动切换";
+  return;
+ }
+ if(!settling&&delta>=threshold){
+  BOOL paused=record.wasPaused;
   mangoManualContinuation=nil;
-  if([driver startIn:v axisX:NO direction:sign velocity:150]){
+  if([driver startIn:v axisX:NO direction:1 velocity:150]){
    mangoHUDPaused=paused;mangoVideoCooldown=CACurrentMediaTime()+.35;
-   mangoGestureStatus=paused?@"手动换页，保持暂停":@"手动换页，自动切换继续";
+   mangoGestureStatus=paused?@"手动切换下一条，保持暂停":@"手动切换下一条，自动切换继续";
   }
   return;
  }
@@ -2343,7 +2358,7 @@ static void MangoBeginTouch(UITouch *t){
   mangoStopTouch=mangoDisplayLink!=nil;
   gestureGeneration++;mangoManualContinuation=nil;
   if(mangoStopTouch){
-   // In Douyin smart mode a real manual page change should continue the session.
+   // In Douyin smart mode only a real forward manual page change continues the session.
    // Ordinary taps still stop, and other apps retain their original touch policy.
    UIScrollView *v=active;UIView *page=mangoActivePage;UIWindow *w=t.window;
    CGPoint point=[t locationInView:w];
