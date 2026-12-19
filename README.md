@@ -91,3 +91,6 @@ Adds a compact bottom-center pink-purple glass countdown only during active, ver
 
 ### 1.1beta9.1
 Douyin positively identified animated-image/live-photo posts (isLivePhoto, animatedImageVideoInfo, or an album with a clipVideo) now use the configured reading interval and bottom countdown instead of waiting for a regular video completion event. Other unknown media remain strict wait-for-playback. The HUD tap only stops automatic scrolling; removes direct AVPlayer and TTVideoEngine pause commands. User confirmed existing landscape behavior, so no landscape/scroll geometry changes. Douyin 41.5.0 model recognition still needs device verification.
+
+### 1.1beta9.2
+Make the bottom countdown a passive UIView/UILabel with interaction disabled; remove its stop icon, tap target and HUD-specific touch dispatch. Underlying app touches pass through unchanged, including the existing global touch-to-stop behavior. Keep animated-image handling, placement, countdown logic and all other features unchanged.

@@ -117,11 +117,11 @@ static BOOL MangoVisibleOnPage(UIView *v);
 static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.ss.iphone.ugc.Aweme"];}
 // Countdown uses the same verified sample as the automatic paging decision.
 // It never invents a duration from elapsed wall-clock time for ordinary video.
-@interface MangoCountdownHUD : UIButton
+@interface MangoCountdownHUD : UIView
+@property(nonatomic,strong) UILabel *timeLabel;
 @end
 static MangoCountdownHUD *mangoCountdownHUD;
-static BOOL mangoHUDKeyboard,mangoHUDTouchPending;
-static __weak UITouch *mangoHUDTouch;
+static BOOL mangoHUDKeyboard;
 static NSInteger mangoHUDKind; // 1 video, 2 photo, 3 live, 4 animated photo
 static double mangoHUDRemaining;
 static CFTimeInterval mangoHUDSampleAt;
@@ -639,7 +639,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  if(!reached&&!looped)MangoHUDReport(1,MAX(0,duration-progress));
  return reached||looped;
 }
-static void stop(void){ MangoHUDHide();MangoHUDClearSample();mangoHUDTouchPending=NO;mangoHUDTouch=nil;[mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;mangoTTConsumedOffset=NAN;[mangoTTSamples removeAllObjects];
+static void stop(void){ MangoHUDHide();MangoHUDClearSample();[mangoDisplayLink invalidate]; mangoDisplayLink=nil; active=nil; last=0; nextPage=0; startedAt=0; stalledSince=0; pageFailures=0; lastPageTarget=NAN; mangoConsumedItem=nil;mangoVideoCooldown=0;mangoTTObserved=nil;mangoTTConsumed=nil;mangoTTPrevious=-1;mangoTTDuration=0;mangoTTArmed=NO;mangoTTConsumedOffset=NAN;[mangoTTSamples removeAllObjects];
  mangoStaticModel=nil;mangoStaticItemID=nil;mangoStaticSince=0;mangoStaticLastScan=0;mangoStaticConfirmed=NO;mangoStaticConsumed=NO;mangoStaticReady=NO;mangoTimedKind=0;mangoTimedOffset=NAN;mangoTimedAnchor=nil;
  resetVideo(); }
 static NSDictionary *config(void){
@@ -986,19 +986,20 @@ static BOOL MangoHUDFresh(void){
   UIView *tint=[[UIView alloc]initWithFrame:blur.bounds];tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
   tint.backgroundColor=[UIColor colorWithRed:.80 green:.58 blue:.85 alpha:.28];tint.userInteractionEnabled=NO;
   [blur.contentView addSubview:tint];[self insertSubview:blur atIndex:0];
-  [self setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-  self.titleLabel.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold];
-  self.titleLabel.adjustsFontSizeToFitWidth=YES;self.titleLabel.minimumScaleFactor=.72;
-  self.titleLabel.textAlignment=NSTextAlignmentCenter;
-  self.accessibilityTraits=UIAccessibilityTraitButton;
-  [self addTarget:self action:@selector(mangoActivate) forControlEvents:UIControlEventTouchUpInside];
+  // A passive indicator never intercepts the app's own touches.
+  self.userInteractionEnabled=NO;
+  self.timeLabel=[[UILabel alloc]initWithFrame:self.bounds];
+  self.timeLabel.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+  self.timeLabel.textColor=UIColor.whiteColor;
+  self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold];
+  self.timeLabel.adjustsFontSizeToFitWidth=YES;self.timeLabel.minimumScaleFactor=.72;
+  self.timeLabel.textAlignment=NSTextAlignmentCenter;
+  self.timeLabel.userInteractionEnabled=NO;
+  [self addSubview:self.timeLabel];
+  self.isAccessibilityElement=NO;
+  self.accessibilityElementsHidden=YES;
  }
  return self;
-}
-- (void)mangoActivate{
- if(self!=mangoCountdownHUD||!mangoDisplayLink)return;
- stop();
- mangoGestureStatus=@"倒计时：停止自动滑动";
 }
 @end
 static void MangoHUDRender(void){
@@ -1012,23 +1013,15 @@ static void MangoHUDRender(void){
  NSInteger seconds=(NSInteger)ceil(mangoHUDRemaining);
  NSString *verb=(mangoHUDKind==2||mangoHUDKind==4)?@"下条":mangoHUDKind==3?@"切换":@"剩余";
  NSString *time=seconds>=60?[NSString stringWithFormat:@"%ld:%02ld",(long)(seconds/60),(long)(seconds%60)]:[NSString stringWithFormat:@"%lds",(long)seconds];
- NSString *title=[NSString stringWithFormat:@"%@ %@  ■",verb,time];
+ NSString *title=[NSString stringWithFormat:@"%@ %@",verb,time];
  CGFloat width=MAX(88,MIN(122,20+[title sizeWithAttributes:@{NSFontAttributeName:[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold]}].width));
  CGRect frame=CGRectMake(CGRectGetMidX(feed)-width/2,CGRectGetMaxY(feed)-48-28,width,28);
  if(!CGRectContainsRect(safe,frame)){MangoHUDHide();return;}
  if(!mangoCountdownHUD)mangoCountdownHUD=[[MangoCountdownHUD alloc]initWithFrame:frame];
  if(mangoCountdownHUD.superview!=w){[mangoCountdownHUD removeFromSuperview];[w addSubview:mangoCountdownHUD];}
  mangoCountdownHUD.frame=frame;
- if(![mangoCountdownHUD.currentTitle isEqualToString:title])[mangoCountdownHUD setTitle:title forState:UIControlStateNormal];
- mangoCountdownHUD.accessibilityLabel=[NSString stringWithFormat:@"%@ %@",verb,time];
- mangoCountdownHUD.accessibilityHint=@"停止自动滑动";
+ if(![mangoCountdownHUD.timeLabel.text isEqualToString:title])mangoCountdownHUD.timeLabel.text=title;
  [w bringSubviewToFront:mangoCountdownHUD];
-}
-static BOOL MangoHUDHit(UITouch *touch){
- if(!mangoCountdownHUD||!mangoCountdownHUD.window||touch.window!=mangoCountdownHUD.window)return NO;
- UIView *hit=touch.view;
- if(!hit)hit=[touch.window hitTest:[touch locationInView:touch.window] withEvent:nil];
- return hit&&(hit==mangoCountdownHUD||[hit isDescendantOfView:mangoCountdownHUD]);
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -1104,7 +1097,6 @@ static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
   if(MangoQuickPanelView(page)||MangoPanelVisible(page,0)!=MangoOwnPanel(v)){stop();return;}
  }
  // A display-link tick can arrive before UIKit clears tracking after gesture end.
- if(mangoHUDTouchPending)return;
  if(v.tracking||v.dragging||v.decelerating){
   MangoHUDHide();
   if(s.timestamp-startedAt>5.0 && (v.tracking||v.dragging)){stop();return;}
@@ -1756,7 +1748,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.1 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.2 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@",mangoModelProbe];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
@@ -1828,14 +1820,6 @@ static void MangoStopForTouch(void){
  mangoGestureStatus=@"触摸停止，下一次滑动才重新启动";
 }
 static void MangoBeginTouch(UITouch *t){
- if(mangoHUDTouchPending&&t==mangoHUDTouch)return;
- if(mangoDisplayLink&&MangoHUDHit(t)){
-  // Do not remove the control in the pre-dispatch touch-began hook:
-  // let UIKit deliver the actual tap to its button.
-  mangoHUDTouchPending=YES;mangoHUDTouch=t;mangoStopTouch=YES;mangoGestureAllowed=NO;mangoTrackedTouch=nil;
-  mangoLastBeganTouch=t;mangoLastBeganTimestamp=t.timestamp;gestureGeneration++;
-  return;
- }
  if(t==mangoLastBeganTouch&&t.timestamp==mangoLastBeganTimestamp){
   if(mangoStopTouch||mangoGestureAllowed)return;
  }else{
@@ -1858,7 +1842,7 @@ static void MangoBeginTouch(UITouch *t){
  mangoTrackedTouch=t;mangoTouchOrigin=p;mangoTouchTime=t.timestamp;
  mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
 }
-typedef struct { BOOL ended; BOOL hudEnded; CGPoint delta; CGPoint velocity; NSUInteger generation; } MangoTouchResult;
+typedef struct { BOOL ended; CGPoint delta; CGPoint velocity; NSUInteger generation; } MangoTouchResult;
 static MangoTouchResult MangoObserve(UIEvent *event){
  MangoTouchResult result={0};
  if(event.type!=UIEventTypeTouches)return result;
@@ -1868,7 +1852,6 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  if(live>1||touches.count>1){mangoGestureAllowed=NO;mangoTrackedTouch=nil;gestureGeneration++;mangoStopTouch=YES;if(mangoDisplayLink)MangoStopForTouch();return result;}
  for(UITouch *t in touches){
   if(t.phase==UITouchPhaseBegan)MangoBeginTouch(t);
-  else if(mangoHUDTouchPending&&t==mangoHUDTouch&&(t.phase==UITouchPhaseEnded||t.phase==UITouchPhaseCancelled))result.hudEnded=YES;
   else if(t==mangoTrackedTouch){
    if(t.phase==UITouchPhaseCancelled){mangoGestureAllowed=NO;mangoTrackedTouch=nil;}
    else if(t.phase==UITouchPhaseEnded){
@@ -1883,7 +1866,6 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  return result;
 }
 static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
- if(result.hudEnded&&mangoHUDTouchPending){stop();mangoGestureStatus=@"倒计时：停止自动滑动";}
  if(event.type==UIEventTypeTouches&&event.allTouches.count==1){
   UITouch *touch=event.allTouches.anyObject;
   if(touch.phase==UITouchPhaseBegan&&touch.window&&touch.window.windowLevel==UIWindowLevelNormal)[edge interaction];
