@@ -88,3 +88,6 @@ Community links immediately after Select All, reused from Mango-SilentShortcuts1
 
 ### 1.1beta9.0
 Adds a compact bottom-center pink-purple glass countdown only during active, verified video-completion or confirmed photo/live timed paging. Uses the exact playback/reading sample, not a guessed video timer; hides on missing data, page change, keyboard, background, stop, or lost overlay ownership. Tap pauses the selected current video via AVPlayer or runtime-checked visible TTVideoEngine pause and stops auto-scroll; if the player cannot be safely controlled, the square icon indicates stop-auto-scroll only. Ordinary touches retain click-to-stop behavior. One countdown per current owner, no extra window. Actual rendering, playback pause, and Douyin model/player compatibility require real-device tests.
+
+### 1.1beta9.1
+Douyin positively identified animated-image/live-photo posts (isLivePhoto, animatedImageVideoInfo, or an album with a clipVideo) now use the configured reading interval and bottom countdown instead of waiting for a regular video completion event. Other unknown media remain strict wait-for-playback. The HUD tap only stops automatic scrolling; removes direct AVPlayer and TTVideoEngine pause commands. User confirmed existing landscape behavior, so no landscape/scroll geometry changes. Douyin 41.5.0 model recognition still needs device verification.
