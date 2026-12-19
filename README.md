@@ -124,3 +124,6 @@ Experimental opt-in 小说阅读 mode for the iOS bundle IDs of 番茄小说, �
 
 ### 1.1beta10.2
 New installation receipt notice: postinst writes a package-specific, unique receipt on configure (including reinstall/upgrade/downgrade with supported package), and SpringBoard snapshots it at injection. On confirmed unlocked home screen, display a compact pink glass card with app icon, package version, QQ group link when resource is available, and 3-second manual/automatic close. Consume receipt once; postrm removes on uninstall. Two Mango tweaks coordinate through a process-wide associated-object queue. No forced respring, network requests or notification hooks changed. Rootless and RootHide package script verification is included; actual installation/unlock/UI compatibility needs device testing.
+
+### 1.1beta10.3
+修复用户报告安装注销后不弹窗：版本、安装文件标识及可选凭据回退；延迟读取；通过 SpringBoard 设置记录已提示状态，不再依赖删除安装凭据；增加解锁桌面兼容检测、独立非 key 触摸穿透窗口。诊断：/var/mobile/Library/Preferences/com.mango.scroll.install-status.txt。保留原滑动功能，实际根因待真机确认。
