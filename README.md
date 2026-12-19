@@ -130,3 +130,6 @@ New installation receipt notice: postinst writes a package-specific, unique rece
 
 ### 1.1beta10.4
 安装提示移至屏幕底部安全区域上方18pt；倒计时6.6秒，一位小数显示。保留手动关闭、QQ入口、安装去重及双插件顺序显示，不改原滑动功能。实际底部布局与计时需真机确认。
+
+### 1.1beta10.5
+安装弹窗使用独立文字 UILabel 显示 7→1 秒整数倒计时，每秒只更新一次。弹窗窗口缩为卡片尺寸，层级改为 UIWindowLevelNormal+2；桌面悬浮按钮窗口降至 UIWindowLevelNormal+1，避免重复设置窗口显隐及相同 frame，降低对系统状态栏窗口合成的潜在干扰。保留非 key 和触摸穿透，不调用状态栏隐藏接口，不修改抖音或其他 App 滑动逻辑。状态栏偶发消失尚未确认归因，需设备隔离测试。

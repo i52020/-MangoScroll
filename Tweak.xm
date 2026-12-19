@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta10.4"
+#define MANGO_INSTALL_VERSION @"1.1beta10.5"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2240,7 +2240,7 @@ static BOOL MangoRectValid(CGRect r){
  if(!MangoDouyin()&&!(MangoNovelApp()&&mode==5))MangoHUDHide();
  self.button.hidden=YES;
  [self.button removeFromSuperview];
- self.desktopWindow.hidden=YES;
+ if(self.desktopWindow&&!self.desktopWindow.hidden)self.desktopWindow.hidden=YES;
  MangoUnlockOverlay();
 }
 - (void)interaction{
@@ -2322,13 +2322,14 @@ static BOOL MangoRectValid(CGRect r){
   if(!self.desktopWindow||self.desktopWindow.windowScene!=content.windowScene){
    self.desktopWindow.hidden=YES;
    self.desktopWindow=[[MangoOverlayWindow alloc]initWithWindowScene:content.windowScene];
-   self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelStatusBar+1;
+   self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelNormal+1;
    UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;
    self.desktopWindow.rootViewController=vc;self.desktopWindow.mangoControl=self.button;
   }
-  self.desktopWindow.frame=content.windowScene.coordinateSpace.bounds;
+  CGRect desktopFrame=content.windowScene.coordinateSpace.bounds;
+  if(!CGRectEqualToRect(self.desktopWindow.frame,desktopFrame))self.desktopWindow.frame=desktopFrame;
   target=self.desktopWindow;parent=target.rootViewController.view;
- }else self.desktopWindow.hidden=YES;
+ }else if(self.desktopWindow&&!self.desktopWindow.hidden)self.desktopWindow.hidden=YES;
  // A window change reparents the same instance, never creates a second button.
  if(self.button.superview!=parent){[self.button removeFromSuperview];[parent addSubview:self.button];}
  // Remove stale duplicate instances in this process (including previous scene windows).
@@ -2338,7 +2339,7 @@ static BOOL MangoRectValid(CGRect r){
    for(UIView *child in [w.subviews copy])if(child!=self.button&&[child isKindOfClass:MangoGlassButton.class])[child removeFromSuperview];
   }
  }
- if(desktop)self.desktopWindow.hidden=NO;
+ if(desktop&&self.desktopWindow.hidden)self.desktopWindow.hidden=NO;
  UIGestureRecognizerState state=self.button.gestureRecognizers.firstObject.state;
  if(state!=UIGestureRecognizerStateChanged&&state!=UIGestureRecognizerStateBegan)[self place:target];
  else if(!CGRectIsNull([self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES])){
@@ -2401,7 +2402,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.4 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta10.5 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@",mangoForegroundStatus];
