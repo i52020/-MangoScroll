@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta12.5"
+#define MANGO_INSTALL_VERSION @"1.1beta12.6"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -101,12 +101,23 @@ static NSString *mangoShareSendInfo=@"尚未识别分别发送按钮";
 static BOOL mangoShareAutoMode,mangoShareAutoRun;
 static CFTimeInterval mangoShareAutoEnrollUntil,mangoShareAutoUntil,mangoShareAutoLastAt;
 static NSUInteger mangoShareAutoRemaining;
+static NSUInteger mangoShareAutoSessionInterval=60;
+static NSString *const MangoShareAutoCountKey=@"com.mango.scroll.quick.douyin.share.auto.count.v1";
+static NSString *const MangoShareAutoIntervalKey=@"com.mango.scroll.quick.douyin.share.auto.interval.v1";
+static NSUInteger MangoShareAutoCountSetting(void){
+ NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:MangoShareAutoCountKey];
+ return n>=1&&n<=3?(NSUInteger)n:3;
+}
+static NSUInteger MangoShareAutoIntervalSetting(void){
+ NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:MangoShareAutoIntervalKey];
+ return n>=60&&n<=240?(NSUInteger)n:60;
+}
 static NSDictionary<NSString *,NSString *> *mangoShareAutoRecipients;
 static __weak UIWindow *mangoShareAutoWindow;
 static NSString *mangoShareAutoInfo=@"未启用固定好友自动分享";
 static void MangoShareAutoCancel(NSString *reason){
  mangoShareAutoRun=NO;mangoShareAutoEnrollUntil=0;mangoShareAutoUntil=0;
- mangoShareAutoRemaining=0;mangoShareAutoLastAt=0;
+ mangoShareAutoRemaining=0;mangoShareAutoLastAt=0;mangoShareAutoSessionInterval=60;
  mangoShareAutoRecipients=nil;mangoShareAutoWindow=nil;
  mangoShareAutoInfo=reason;
 }
@@ -2033,7 +2044,7 @@ static BOOL MangoShareAutoDispatch(UIWindow *w,UIControl *c,NSUInteger token){
     token!=mangoShareProbeGeneration||token!=mangoShareRecentAutoToken||token!=mangoShareResumeToken||
     token!=mangoShareRecentAttemptToken||mangoShareResumeArmed||mangoDisplayLink||!MangoShareReady()||
     !MangoSharePresenter(w)||!c||c.window!=w||!MangoSeparateButton(c)||
-    CACurrentMediaTime()-mangoShareAutoLastAt<60)return NO;
+    CACurrentMediaTime()-mangoShareAutoLastAt<mangoShareAutoSessionInterval)return NO;
  UIControlEvents event=MangoShareControlEvent(c);
  if(!event)return NO;
  NSString *why=nil;
@@ -2277,7 +2288,7 @@ static BOOL MangoOfferShare(UIScrollView *v,BOOL before){
    if(mangoShareAutoRun)MangoShareAutoCancel(@"本次自动分享已结束；继续滑动");
    return NO;
   }
-  if(CACurrentMediaTime()-mangoShareAutoLastAt<60)return NO;
+  if(CACurrentMediaTime()-mangoShareAutoLastAt<mangoShareAutoSessionInterval)return NO;
  }
  if(mangoHUDKeyboard){mangoShareStatus=@"键盘避让：未触发分享提示";return NO;}
  // "Before" means first confirmed entry into a visible video, not a
@@ -2623,9 +2634,11 @@ static void MangoNoteManualSend(id sender,UIEvent *event){
   NSDictionary *chosen=allowed?MangoShareSelectedRecipients(c.window,&why):nil;
   if(chosen.count){
    mangoShareAutoRecipients=chosen;mangoShareAutoWindow=c.window;
-   mangoShareAutoRemaining=3;mangoShareAutoUntil=CACurrentMediaTime()+900;
+   mangoShareAutoRemaining=MangoShareAutoCountSetting();
+   mangoShareAutoSessionInterval=MangoShareAutoIntervalSetting();
+   mangoShareAutoUntil=CACurrentMediaTime()+900;
    mangoShareAutoLastAt=CACurrentMediaTime();
-   mangoShareAutoInfo=[NSString stringWithFormat:@"已登记 %lu 名好友，返回芒果点击开始滑动以启用本次自动分享",(unsigned long)chosen.count];
+   mangoShareAutoInfo=[NSString stringWithFormat:@"已登记 %lu 名好友 · 最多 %lu 次 · 至少 %lu 秒；返回芒果开始滑动",(unsigned long)chosen.count,(unsigned long)mangoShareAutoRemaining,(unsigned long)mangoShareAutoSessionInterval];
   }else MangoShareAutoCancel(why?:@"登记超时或分享配置已变化");
  }
  if(!mangoShareResumeToken||mangoShareResumeArmed||mangoShareResumeToken!=mangoShareProbeGeneration||c.window!=mangoShareResumeWindow)return;
@@ -2936,6 +2949,49 @@ static BOOL MangoDesktopVisible(void){
  [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  [self presentViewController:alert animated:YES completion:nil];
 }
+- (void)showAutoShareLimits{
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自动发送设置" message:@"单次授权最多发送 1–3 次；最短发送间隔 60–240 秒。授权有效期仍为 15 分钟。保存后下次登记生效。" preferredStyle:UIAlertControllerStyleAlert];
+ [alert addTextFieldWithConfigurationHandler:^(UITextField *f){
+  f.keyboardType=UIKeyboardTypeNumberPad;f.placeholder=@"单次授权发送次数（1–3）";
+  f.text=[NSString stringWithFormat:@"%lu",(unsigned long)MangoShareAutoCountSetting()];
+  f.clearButtonMode=UITextFieldViewModeWhileEditing;
+ }];
+ [alert addTextFieldWithConfigurationHandler:^(UITextField *f){
+  f.keyboardType=UIKeyboardTypeNumberPad;f.placeholder=@"最短发送间隔（秒）";
+  f.text=[NSString stringWithFormat:@"%lu",(unsigned long)MangoShareAutoIntervalSetting()];
+  f.clearButtonMode=UITextFieldViewModeWhileEditing;
+ }];
+ __weak typeof(self) weakSelf=self;__weak UIAlertController *weakAlert=alert;
+ [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+  NSArray<UITextField *> *fields=weakAlert.textFields;
+  if(fields.count!=2)return;
+  NSString *count=[fields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSString *interval=[fields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSCharacterSet *nonDigits=[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
+  BOOL valid=count.length>0&&count.length<=1&&interval.length>0&&interval.length<=3&&
+   [count rangeOfCharacterFromSet:nonDigits].location==NSNotFound&&[interval rangeOfCharacterFromSet:nonDigits].location==NSNotFound&&
+   count.integerValue>=1&&count.integerValue<=3&&interval.integerValue>=60&&interval.integerValue<=240;
+  if(!valid){
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    MangoQuickPanel *panel=weakSelf;if(!panel)return;
+    UIAlertController *note=[UIAlertController alertControllerWithTitle:@"输入超出范围" message:@"次数请输入 1–3，间隔请输入 60–240 秒。原设置未修改。" preferredStyle:UIAlertControllerStyleAlert];
+    [note addAction:[UIAlertAction actionWithTitle:@"重新设置" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *b){
+     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf showAutoShareLimits];});
+    }]];
+    [note addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [panel presentViewController:note animated:YES completion:nil];
+   });
+   return;
+  }
+  [NSUserDefaults.standardUserDefaults setInteger:count.integerValue forKey:MangoShareAutoCountKey];
+  [NSUserDefaults.standardUserDefaults setInteger:interval.integerValue forKey:MangoShareAutoIntervalKey];
+  if(mangoShareAutoMode)MangoShareAutoCancel(@"自动发送参数已修改，请重新登记好友");
+  mangoShareProbeGeneration++;
+  [weakSelf updateShareEntry];
+ }]];
+ [self presentViewController:alert animated:YES completion:nil];
+}
 - (void)showShareSettings{
  if(!MangoShareInitialized()){
   UIAlertController *setup=[UIAlertController alertControllerWithTitle:@"首次分享初始化" message:@"请先返回抖音，手动选择希望分享的好友并成功发送一次作品。发送完成后重新打开芒果快捷面板，在此确认。芒果不会代替你首次选择好友，也不会未经确认发送。" preferredStyle:UIAlertControllerStyleAlert];
@@ -2947,7 +3003,7 @@ static BOOL MangoDesktopVisible(void){
   [self presentViewController:setup animated:YES completion:nil];
   return;
  }
- UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"分享辅助" message:@"首次分享已由你确认。按所选频率和时机自动打开抖音原生分享面板，并尝试进入唯一可见的最近分享入口。普通辅助保留原生发送。选择登记本次固定好友后，5分钟内手动发送一次，再返回芒果开始滑动。仅在能验证相同好友时自动发送，15分钟内最多3次、每次间隔至少60秒；触摸或离开前台即结束，验证失败不发送。" preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"分享辅助" message:@"首次分享已由你确认。按所选频率和时机自动打开抖音原生分享面板，并尝试进入唯一可见的最近分享入口。普通辅助保留原生发送。选择登记本次固定好友后，5分钟内手动发送一次，再返回芒果开始滑动。仅在能验证相同好友时自动发送。次数及最短间隔可在自动发送设置中修改，15分钟有效期不变；触摸或离开前台即结束，验证失败不发送。" preferredStyle:UIAlertControllerStyleAlert];
  __weak typeof(self) weakSelf=self;
  for(NSNumber *value in @[@0,@1,@5,@10]){
   NSInteger n=value.integerValue;
@@ -2957,6 +3013,10 @@ static BOOL MangoDesktopVisible(void){
  [alert addAction:[UIAlertAction actionWithTitle:@"自定义间隔" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf shareCustom];});}]];
  NSString *timing=MangoShareBefore()?@"分享时机 · 播放前  ›":@"分享时机 · 播放后  ›";
  [alert addAction:[UIAlertAction actionWithTitle:timing style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf showShareTiming];});}]];
+ NSString *limits=[NSString stringWithFormat:@"自动发送设置 · %lu次 / %lu秒  ›",(unsigned long)MangoShareAutoCountSetting(),(unsigned long)MangoShareAutoIntervalSetting()];
+ [alert addAction:[UIAlertAction actionWithTitle:limits style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf showAutoShareLimits];});
+ }]];
  if(MangoShareReady()){
   [alert addAction:[UIAlertAction actionWithTitle:@"测试打开分享面板" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -3482,12 +3542,12 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.5 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.6 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n最近分享阶段：%@\n分别发送：%@\n手动分享跟踪：%@",mangoShareRecentInfo,mangoShareSendInfo,mangoShareManualTrace];
- if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n固定好友自动分享：%@",mangoShareAutoInfo];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n固定好友自动分享：%@\n自动发送设置：%lu次 / 最短%lu秒",mangoShareAutoInfo,(unsigned long)MangoShareAutoCountSetting(),(unsigned long)MangoShareAutoIntervalSetting()];
  if(MangoNovelApp())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n小说：%@\n章末等待：%.0f 秒",mangoNovelStatus,panel.seconds];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
  panel.testShare=^{MangoTestSharePanel(weakWindow);};
