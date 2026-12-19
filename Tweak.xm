@@ -12,7 +12,7 @@
 #import <sys/file.h>
 #import <stdint.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
-#define MANGO_INSTALL_VERSION @"1.1beta11.5"
+#define MANGO_INSTALL_VERSION @"1.1beta11.6"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1619,6 +1619,74 @@ static BOOL MangoShareAccessibilityAction(UIView *v){
  Method own=class_getInstanceMethod(v.class,selector),base=class_getInstanceMethod(UIView.class,selector);
  return own&&base&&method_getImplementation(own)!=method_getImplementation(base);
 }
+// Track real native single-tap target/action registrations. No guessed
+// selectors, private UIKit target ivars, synthetic touch or send actions.
+@interface MangoShareTapBinding : NSObject
+@property(nonatomic,weak) UIGestureRecognizer *gesture;
+@property(nonatomic,weak) id target;
+@property(nonatomic,assign) SEL action;
+@end
+@implementation MangoShareTapBinding
+@end
+static char mangoShareTapBindingKey;
+static NSMutableArray<MangoShareTapBinding *> *MangoShareTapBindings(UIGestureRecognizer *g,BOOL create){
+ if(!g)return nil;
+ NSMutableArray *a=objc_getAssociatedObject(g,&mangoShareTapBindingKey);
+ if(!a&&create){a=[NSMutableArray array];objc_setAssociatedObject(g,&mangoShareTapBindingKey,a,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+ return a;
+}
+static void MangoShareRememberTap(UIGestureRecognizer *g,id target,SEL action){
+ if(![g isKindOfClass:UITapGestureRecognizer.class]||!target||!action||!NSThread.isMainThread)return;
+ NSMutableArray *a=MangoShareTapBindings(g,YES);
+ for(MangoShareTapBinding *b in a)if(b.target==target&&b.action==action)return;
+ MangoShareTapBinding *b=[MangoShareTapBinding new];b.gesture=g;b.target=target;b.action=action;[a addObject:b];
+}
+static void MangoShareForgetTap(UIGestureRecognizer *g,id target,SEL action){
+ if(!NSThread.isMainThread)return;
+ NSMutableArray *a=MangoShareTapBindings(g,NO);
+ for(MangoShareTapBinding *b in [a copy])if(!b.target||((!target||b.target==target)&&(!action||b.action==action)))[a removeObjectIdenticalTo:b];
+}
+static BOOL MangoShareTapSignature(id target,SEL action){
+ if(!target||!action||![target respondsToSelector:action])return NO;
+ NSMethodSignature *sig=[target methodSignatureForSelector:action];
+ if(!sig||strcmp(sig.methodReturnType,@encode(void))!=0)return NO;
+ return sig.numberOfArguments==2||(sig.numberOfArguments==3&&[sig getArgumentTypeAtIndex:2][0]=='@');
+}
+static MangoShareTapBinding *MangoShareTapForButton(UIView *v,NSString **diagnostic){
+ if(diagnostic)*diagnostic=@"无";
+ if(!v||![NSStringFromClass(v.class) isEqualToString:@"AWEFeedVideoButton"]||![v.accessibilityLabel isEqualToString:@"分享"])return nil;
+ NSMutableArray<MangoShareTapBinding *> *matches=[NSMutableArray array];
+ NSMutableArray<NSString *> *details=[NSMutableArray array];
+ for(UIGestureRecognizer *g in v.gestureRecognizers){
+  NSArray<MangoShareTapBinding *> *bindings=[MangoShareTapBindings(g,NO) copy];
+  NSMutableArray *live=[NSMutableArray array];
+  for(MangoShareTapBinding *b in bindings){
+   id target=b.target;if(!target)continue;[live addObject:b];
+   if(details.count<8)[details addObject:[NSString stringWithFormat:@"%@ → %@.%@",NSStringFromClass(g.class),NSStringFromClass([target class]),NSStringFromSelector(b.action)]];
+  }
+  if(![g isKindOfClass:UITapGestureRecognizer.class]||!g.enabled||g.view!=v)continue;
+  UITapGestureRecognizer *tap=(UITapGestureRecognizer *)g;
+  if(tap.numberOfTapsRequired!=1||tap.numberOfTouchesRequired!=1||live.count!=1)continue;
+  MangoShareTapBinding *b=live.firstObject;id target=b.target;
+  NSString *targetClass=NSStringFromClass([target class]);
+  NSString *action=NSStringFromSelector(b.action).lowercaseString;
+  // A single observed AWE action on the exact labeled feed button only.
+  // Exclude anything that looks like dispatching a message or transaction.
+  if(![targetClass hasPrefix:@"AWE"]||[action containsString:@"send"]||[action containsString:@"forward"]||[action containsString:@"pay"]||[action containsString:@"purchase"]||!MangoShareTapSignature(target,b.action))continue;
+  [matches addObject:b];
+ }
+ if(diagnostic)*diagnostic=[NSString stringWithFormat:@"单击候选 %lu · %@",(unsigned long)matches.count,details.count?[details componentsJoinedByString:@"; "]:@"尚未捕获注册"];
+ return matches.count==1?matches.firstObject:nil;
+}
+static BOOL MangoShareInvokeTap(UIView *v){
+ MangoShareTapBinding *b=MangoShareTapForButton(v,NULL);
+ id target=b.target;UIGestureRecognizer *g=b.gesture;SEL action=b.action;
+ if(!target||!g||!MangoShareTapSignature(target,action))return NO;
+ NSMethodSignature *sig=[target methodSignatureForSelector:action];
+ if(sig.numberOfArguments==2)((void(*)(id,SEL))objc_msgSend)(target,action);
+ else ((void(*)(id,SEL,id))objc_msgSend)(target,action,g);
+ return YES;
+}
 // Select only a uniquely labeled and hit-testable native Share entry.
 // A gesture-backed accessibility button may have zero UIControl events;
 // use its own public accessibility action if explicitly implemented.
@@ -1643,8 +1711,9 @@ static UIView *MangoShareNativeButton(UIWindow *w,UIView *page){
    CGPoint p=[v convertPoint:CGPointMake(CGRectGetMidX(v.bounds),CGRectGetMidY(v.bounds)) toView:w];
    UIView *hit=[w hitTest:p withEvent:nil];
    BOOL visible=hit&&(hit==v||[hit isDescendantOfView:v]);
-   if(details.count<8)[details addObject:[NSString stringWithFormat:@"%@ · 事件 %llu · 无障碍动作 %@ · 手势 %lu · 命中 %@",name,(unsigned long long)event,access?@"有":@"无",(unsigned long)v.gestureRecognizers.count,visible?@"是":@"否"]];
-   if(enabled&&visible&&(event||access))[matches addObject:v];
+   NSString *tapInfo=nil;BOOL tap=MangoShareTapForButton(v,&tapInfo)!=nil;
+   if(details.count<8)[details addObject:[NSString stringWithFormat:@"%@ · 事件 %llu · 无障碍动作 %@ · 手势 %lu · 命中 %@ · %@",name,(unsigned long long)event,access?@"有":@"无",(unsigned long)v.gestureRecognizers.count,visible?@"是":@"否",tapInfo?:@"无"]];
+   if(enabled&&visible&&(event||access||tap))[matches addObject:v];
   }
   [queue addObjectsFromArray:v.subviews];
  }
@@ -1785,7 +1854,8 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
  }
  UIControlEvents event=MangoShareControlEvent(button);
  BOOL access=MangoShareAccessibilityAction(button);
- if(!event&&!access){mangoShareStatus=@"无可用分享动作，继续自动切换";return NO;}
+ BOOL tap=MangoShareTapForButton(button,NULL)!=nil;
+ if(!event&&!access&&!tap){mangoShareStatus=@"无可用分享动作，继续自动切换";return NO;}
  NSUInteger token=++mangoShareProbeGeneration;
  __weak UIWindow *weakWindow=w;
  mangoSharePanelInfo=@"等待原生分享控件诊断";
@@ -1800,6 +1870,7 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
  @try{
   if(event){[(UIControl *)button sendActionsForControlEvents:event];requested=YES;}
   else if(access)requested=[button accessibilityActivate];
+  else if(tap)requested=MangoShareInvokeTap(button);
  }@catch(NSException *e){requested=NO;}
  if(!requested){
   mangoSharePendingToken=0;mangoSharePendingUntil=0;
@@ -1807,7 +1878,7 @@ static BOOL MangoOpenSharePanel(UIScrollView *v,NSString *itemID){
   mangoShareAvailability=@"未打开分享面板";
   return NO;
  }
- mangoShareStatus=@"已请求打开原生分享面板，等待确认";
+ mangoShareStatus=tap&&!event&&!access?@"已调用原生单击手势回调，等待分享面板确认":@"已请求打开原生分享面板，等待确认";
  // Sample only the visible, foreground share interface during this brief
  // compatibility test. There are no autonomous send calls or retry loops.
  for(NSNumber *delay in @[@0.5,@1.5,@2.5,@4,@6,@9,@12,@20]){
@@ -2939,7 +3010,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.5 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta11.6 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
@@ -3173,6 +3244,24 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
 @interface TTVideoEngine : NSObject
 - (void)play;
 @end
+%group MangoShareGesture
+%hook UIGestureRecognizer
+- (instancetype)initWithTarget:(id)target action:(SEL)action{
+ UIGestureRecognizer *g=%orig;
+ MangoShareRememberTap(g,target,action);
+ return g;
+}
+- (void)addTarget:(id)target action:(SEL)action{
+ %orig;
+ MangoShareRememberTap(self,target,action);
+}
+- (void)removeTarget:(id)target action:(SEL)action{
+ %orig;
+ MangoShareForgetTap(self,target,action);
+}
+%end
+%end
+
 %group MangoTT
 %hook TTVideoEngine
 - (void)play{ %orig; MangoRememberTT(self); }
@@ -3219,7 +3308,7 @@ static void MangoInstallTT(void){
  if(!bid||(!MangoDesktopProcess()&&![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]))return;
  if(MangoDesktopProcess())MangoInstallNoticeStart();
  if(!MangoDesktopProcess()){
-  driver=[MangoScrollDriver new]; %init; MangoInstallTT();MangoInstallAWE();
+  driver=[MangoScrollDriver new]; %init; if(MangoDouyin()){ %init(MangoShareGesture); } MangoInstallTT();MangoInstallAWE();
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
  }
