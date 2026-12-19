@@ -123,7 +123,7 @@ static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqu
 static MangoCountdownHUD *mangoCountdownHUD;
 static BOOL mangoHUDKeyboard;
 static NSString *mangoHUDStatus=@"尚未启动";
-static NSInteger mangoHUDKind; // 1 video, 2 photo, 3 live, 4 animated photo
+static NSInteger mangoHUDKind; // 1 video, 2 photo/text, 3 live, 4 animated photo, 5 advertisement
 static double mangoHUDRemaining;
 static CFTimeInterval mangoHUDSampleAt;
 static CGFloat mangoHUDSampleOffset;
@@ -398,8 +398,11 @@ static void MangoAWEFindModels(UIView *view,NSMutableSet *models,NSMutableSet<NS
 static NSInteger MangoAWEModelKind(id model){
  if(!MangoAWEIsModel(model))return 0;
  @try{
-  BOOL live=NO,livePhoto=NO,text=NO;
+  BOOL live=NO,livePhoto=NO,text=NO,ad=NO;
   id room=nil,tag=nil,images=nil,animated=nil;
+  // Only a positive ad flag on the current work qualifies for fast paging.
+  // Product links and ordinary creator videos are not ad evidence.
+  if(MangoAWECheckedBool(model,@"isAds",&ad)&&ad)return 4;
   MangoAWECheckedBool(model,@"isLive",&live);
   MangoAWECheckedObject(model,@"cellRoom",&room);
   MangoAWECheckedObject(model,@"videoFeedTag",&tag);
@@ -472,7 +475,7 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   mangoModelProbe=[NSString stringWithFormat:@"中心项 %@ · 控制器 %@\n来源 %@ · 模型 %lu · 类型 %ld · 标记 %@",cell?NSStringFromClass(cell.class):@"未识别",controller?NSStringFromClass([controller class]):@"未识别",source,(unsigned long)models.count,(long)rawType,markers.count?[[markers allObjects] componentsJoinedByString:@","]:@"无"];
   if(!kind){
    mangoStaticConfirmed=NO;mangoStaticSince=0;mangoTimedKind=0;
-   mangoAWEContent=models.count>1?@"多个作品模型，等待":model?@"非已确认图文、动图或直播":@"未匹配当前作品模型";
+   mangoAWEContent=models.count>1?@"多个作品模型，等待":model?@"非已确认图文、动图、直播或广告":@"未匹配当前作品模型";
    return NO;
   }
   BOOL sameIdentity=itemID.length?[itemID isEqualToString:mangoStaticItemID]:(mangoStaticModel==model&&mangoTimedAnchor==cell);
@@ -483,13 +486,14 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
  }
  if(!mangoStaticConfirmed||(!mangoStaticModel&&!mangoTimedAnchor))return NO;
  *recognized=YES;
- NSString *kind=mangoTimedKind==2?@"直播":mangoTimedKind==3?@"动图":@"图文";
+ NSString *kind=mangoTimedKind==4?@"广告":mangoTimedKind==2?@"直播":mangoTimedKind==3?@"动图":@"图文";
  mangoAWEContent=[NSString stringWithFormat:@"已确认%@",kind];
  if(mangoStaticConsumed){mangoVideoStatus=[NSString stringWithFormat:@"%@：等待下一条作品",kind];return NO;}
- double remaining=MAX(0,(double)interval-(now-mangoStaticSince));
+ double dwell=mangoTimedKind==4?1.0:(double)interval;
+ double remaining=MAX(0,dwell-(now-mangoStaticSince));
  mangoVideoStatus=[NSString stringWithFormat:@"%@：剩余 %.1f 秒",kind,remaining];
  mangoStaticReady=remaining<=0;
- if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
+ if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==4?5:mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
  return mangoStaticReady;
 }
 static NSHashTable *mangoTTEngines;
@@ -1086,20 +1090,16 @@ static BOOL MangoHUDFresh(void){
 @implementation MangoCountdownHUD
 - (instancetype)initWithFrame:(CGRect)frame{
  if((self=[super initWithFrame:frame])){
-  self.backgroundColor=UIColor.clearColor;self.clipsToBounds=YES;
-  self.layer.cornerRadius=14;self.layer.cornerCurve=kCACornerCurveContinuous;
-  self.layer.borderWidth=.75;self.layer.borderColor=[UIColor colorWithWhite:1 alpha:.65].CGColor;
-  UIVisualEffectView *blur=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];
-  blur.frame=self.bounds;blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;blur.userInteractionEnabled=NO;
-  UIView *tint=[[UIView alloc]initWithFrame:blur.bounds];tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-  tint.backgroundColor=[UIColor colorWithRed:.80 green:.58 blue:.85 alpha:.28];tint.userInteractionEnabled=NO;
-  [blur.contentView addSubview:tint];[self insertSubview:blur atIndex:0];
+  // Plain, small countdown label; no blur/effect or interactive controls.
+  self.backgroundColor=[UIColor colorWithWhite:0 alpha:.54];
+  self.layer.cornerRadius=9;self.layer.cornerCurve=kCACornerCurveContinuous;
+  self.layer.zPosition=1000;
   // A passive indicator never intercepts the app's own touches.
   self.userInteractionEnabled=NO;
   self.timeLabel=[[UILabel alloc]initWithFrame:self.bounds];
   self.timeLabel.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
   self.timeLabel.textColor=UIColor.whiteColor;
-  self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold];
+  self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
   self.timeLabel.adjustsFontSizeToFitWidth=YES;self.timeLabel.minimumScaleFactor=.72;
   self.timeLabel.textAlignment=NSTextAlignmentCenter;
   self.timeLabel.userInteractionEnabled=NO;
@@ -1115,20 +1115,19 @@ static void MangoHUDRender(void){
  if(!MangoHUDFresh()||mangoHUDRemaining<=0){mangoHUDStatus=@"未获得有效倒计时样本";MangoHUDHide();return;}
  UIScrollView *v=active;UIWindow *w=v.window;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
- CGRect feed=CGRectIntersection([v convertRect:v.bounds toView:w],safe);
- if(CGRectIsNull(feed)||CGRectIsEmpty(feed)||feed.size.height<160||feed.size.width<110){mangoHUDStatus=@"可用区域过小";MangoHUDHide();return;}
+ // The current work may be drawn in a short photo/live container. Anchor the
+ // passive time label to the visible content window, not the media subview.
+ if(CGRectIsEmpty(safe)||safe.size.height<100||safe.size.width<80){mangoHUDStatus=@"可用区域过小";MangoHUDHide();return;}
  NSInteger seconds=(NSInteger)ceil(mangoHUDRemaining);
- NSString *verb=(mangoHUDKind==2||mangoHUDKind==4)?@"下条":mangoHUDKind==3?@"切换":@"剩余";
- NSString *time=seconds>=60?[NSString stringWithFormat:@"%ld:%02ld",(long)(seconds/60),(long)(seconds%60)]:[NSString stringWithFormat:@"%lds",(long)seconds];
- NSString *title=[NSString stringWithFormat:@"%@ %@",verb,time];
- CGFloat width=MAX(88,MIN(122,20+[title sizeWithAttributes:@{NSFontAttributeName:[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold]}].width));
- CGRect frame=CGRectMake(CGRectGetMidX(feed)-width/2,CGRectGetMaxY(feed)-48-28,width,28);
+ NSString *title=seconds>=60?[NSString stringWithFormat:@"%ld:%02ld",(long)(seconds/60),(long)(seconds%60)]:[NSString stringWithFormat:@"%lds",(long)seconds];
+ CGFloat width=MAX(42,MIN(80,16+[title sizeWithAttributes:@{NSFontAttributeName:[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold]}].width));
+ CGRect frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMaxY(safe)-48-20,width,20);
  if(!CGRectContainsRect(safe,frame)){mangoHUDStatus=@"显示区域超出安全范围";MangoHUDHide();return;}
  if(!mangoCountdownHUD)mangoCountdownHUD=[[MangoCountdownHUD alloc]initWithFrame:frame];
  if(mangoCountdownHUD.superview!=w){[mangoCountdownHUD removeFromSuperview];[w addSubview:mangoCountdownHUD];}
  mangoCountdownHUD.frame=frame;
  if(![mangoCountdownHUD.timeLabel.text isEqualToString:title])mangoCountdownHUD.timeLabel.text=title;
- [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@",title];
+ [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -1859,7 +1858,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.3 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta9.4 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoClockProbe,mangoHUDStatus];
  __weak UIWindow *weakWindow=window;__weak typeof(self) weakSelf=self;
