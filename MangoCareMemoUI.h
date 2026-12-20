@@ -1,6 +1,10 @@
 // Compact, single-card settings navigation. No stacked configuration modals.
 @interface MangoCareMemoPanel : MangoGlassSheet <UIDocumentPickerDelegate,PHPickerViewControllerDelegate>
 @property(nonatomic) NSInteger page;
+@property(nonatomic) BOOL settingsEntry;
+@property(nonatomic,copy) NSArray<NSDictionary *> *settingsApps;
+@property(nonatomic,copy) NSString *settingsBid;
+@property(nonatomic,copy) NSString *settingsName;
 @property(nonatomic) BOOL selectingBackground;
 @property(nonatomic,strong) UIStackView *memoFooter;
 @property(nonatomic,strong) NSLayoutConstraint *memoScrollBottom;
@@ -95,11 +99,36 @@
    [tile addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[tiles addObject:tile];
   }
   [self row:tiles];UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[[UIImage systemImageNamed:@"waveform.path.ecg"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];diagnostic.tintColor=accent;diagnostic.backgroundColor=[UIColor colorWithWhite:1 alpha:.56];[self.stack addArrangedSubview:diagnostic];
+ }else if(self.page==12){
+  [self header:@"芒果悬浮功能" sub:@"MANGO · 与悬浮面板共用设置"];
+  [self addButton:@"◈ 自动滑动与视频设置  ›" block:^{[ws go:13];}];
+  [self addButton:@"♡ 小芒关心你  ›" block:^{[ws go:0];}];
+  [self addButton:@"▤ 小芒备忘录  ›" block:^{[ws go:5];}];
+  if(!MangoMemoShared())[self.stack addArrangedSubview:[self caption:@"备忘录独立保存已开启；此处管理系统设置内的独立备忘录，其他应用请在各自悬浮面板管理。"]];
+  [self addButton:@"诊断信息  ›" block:^{[ws go:10];}];
+  [self addButton:@"返回" block:^{[ws closePanel];}];
+ }else if(self.page==13){
+  [self header:@"应用滑动设置" sub:@"选择应用 · 设置与该应用悬浮面板同步"];
+  for(NSDictionary *app in self.settingsApps){NSString *bid=app[@"id"];if(!bid.length)continue;NSString *name=app[@"name"]?:bid;
+   [self addButton:[NSString stringWithFormat:@"%@  ›",name] block:^{ws.settingsBid=bid;ws.settingsName=name;[ws go:14];}];
+  }
+  [self addButton:@"返回" block:^{[ws go:12];}];
+ }else if(self.page==14){
+  NSString *bid=self.settingsBid;NSDictionary *base=MangoSharedSnapshot(Domain)[@"Apps"][bid]?:@{};
+  [self header:self.settingsName?:@"应用滑动设置" sub:bid];
+  NSInteger sp=[MangoAppOption(bid,@"speed") integerValue];if(sp<10||sp>400)sp=[base[@"speed"] integerValue]?:65;
+  NSInteger sec=[MangoAppOption(bid,@"interval") integerValue];if(sec<2||sec>4000)sec=[base[@"interval"] integerValue]?:10;
+  [self addButton:[NSString stringWithFormat:@"滑动速度 · %ld pt/s  ›",(long)sp] block:^{[ws number:@"滑动速度（10–400 pt/s）" value:sp max:400 done:^(NSInteger n){MangoSetAppOption(bid,@"speed",@(MAX(10,n)));[ws render];}];}];
+  [self addButton:[NSString stringWithFormat:@"倒计时 · %ld秒  ›",(long)sec] block:^{[ws number:@"自定义倒计时（2–4000秒）" value:sec max:4000 done:^(NSInteger n){MangoSetAppOption(bid,@"interval",@(MAX(2,n)));[ws render];}];}];
+  id watch=MangoAppOption(bid,@"watch");[self switchRow:@"看完就滑" on:!watch||[watch boolValue] block:^(BOOL on){MangoSetAppOption(bid,@"watch",@(on));}];
+  if([bid isEqualToString:@"com.ss.iphone.ugc.Aweme"]){id ad=MangoAppOption(bid,@"ad");[self switchRow:@"广告秒滑" on:!ad||[ad boolValue] block:^(BOOL on){MangoSetAppOption(bid,@"ad",@(on));}];}
+  [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
+  [self addButton:@"返回" block:^{[ws go:13];}];
  }else if(self.page==10){
-  NSString *info=[NSString stringWithFormat:@"1.1beta12.50 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.51 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
   UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
-  [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:9];}];
+  [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:ws.settingsEntry?12:9];}];
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
   [self switchRow:@"启用暖心提醒" on:![d boolForKey:@"MangoCareOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}];
@@ -111,7 +140,7 @@
   [self switchRow:@"每10分钟重复提醒" on:![d boolForKey:@"MangoCareRepeatOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareRepeatOff"];}];
   [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];
   [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;[ws dismissViewControllerAnimated:NO completion:^{[parent dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;MangoCareShow(w);}];}];}];
-  [self addButton:@"返回" block:^{if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[ws go:9];else [ws closePanel];}];
+  [self addButton:@"返回" block:^{if(ws.settingsEntry)[ws go:12];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[ws go:9];else [ws closePanel];}];
  }else if(self.page==1){
   [self header:@"提醒内容" sub:nil];
   [self.stack addArrangedSubview:[self caption:@"提醒来源"]];
@@ -135,28 +164,34 @@
   [self row:@[[self button:@"取消" selected:NO block:^{[ws go:2];}],[self button:@"保存" selected:YES block:^{NSString *t=ws.input.text;if(![t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;NSMutableArray *a=[MangoCareMessages() mutableCopy];if(old&&i<(NSInteger)a.count)a[i]=t;else[a addObject:t];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}]]];
   if(old)[self addButton:@"删除此条文案" block:^{NSMutableArray *a=[MangoCareMessages() mutableCopy];if(i<(NSInteger)a.count)[a removeObjectAtIndex:i];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}];
  }else if(self.page==5){
-  NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/10 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
+  NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/150 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
   [self switchRow:@"备忘录总开关" on:MangoMemoOn() block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];if(!on&&[mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];}];
 
-  [self addButton:[NSString stringWithFormat:@"提醒时间 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
+  [self addButton:[NSString stringWithFormat:@"◷ 全局提醒 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
+  [self.stack addArrangedSubview:[self caption:@"每条备忘录支持独立提醒，点击对应备忘录设置时间；未单独设置的条目使用全局提醒。"]];
+  [self addButton:[NSString stringWithFormat:@"◷ 显示时长 · %ld秒  ›",(long)MangoMemoSeconds()] block:^{[ws number:@"自定义显示时长（秒）" value:MangoMemoSeconds() max:60 done:^(NSInteger n){[d setInteger:n forKey:@"MangoMemoSeconds"];[ws render];}];}];
+  [self.stack addArrangedSubview:[self caption:@"点击上方自定义备忘录停留时间"]];
   if(items.count){
    BOOL all=selected==items.count;
-   [self row:@[[self button:all?@"✓  全选":@"○  全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}],[self button:[NSString stringWithFormat:@"显示 %ld秒",(long)MangoMemoSeconds()] selected:NO block:^{[ws number:@"显示时长（秒）" value:MangoMemoSeconds() max:60 done:^(NSInteger n){[d setInteger:n forKey:@"MangoMemoSeconds"];[ws render];}];}]]];
+   [self.stack addArrangedSubview:[self button:all?@"✓  全选":@"○  全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}]];
   }
+  if(items.count<150)[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];
   for(NSDictionary *m in items){
    BOOL on=![m[@"off"] boolValue];NSString *title=m[@"title"];if(!title.length)title=[m[@"body"] length]?m[@"body"]:@"附件备忘";
    UIButton *check=[self button:on?@"✓":@"○" selected:on block:^{MangoMemoSetSelected(m[@"id"],!on,NO);[ws render];}];[check.widthAnchor constraintEqualToConstant:40].active=YES;check.accessibilityLabel=on?@"取消勾选":@"勾选";
    UIButton *edit=[self button:[NSString stringWithFormat:@"%@  ›",title] selected:NO block:^{[ws beginMemo:m];}];
-   UIStackView *col=[[UIStackView alloc]initWithArrangedSubviews:@[edit]];col.axis=UILayoutConstraintAxisVertical;col.spacing=2;
+   NSTimeInterval remind=[m[@"remindAt"] doubleValue];NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"MM月dd日 HH:mm";
+   NSString *status=remind>0?[NSString stringWithFormat:@"◷ 独立提醒 · %@",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"◷ 未设置独立提醒 · 点击编辑";
+   UILabel *hint=[self caption:status];hint.textColor=[UIColor colorWithRed:.57 green:.36 blue:.48 alpha:1];hint.font=[UIFont systemFontOfSize:11];
+   UIStackView *col=[[UIStackView alloc]initWithArrangedSubviews:@[edit,hint]];col.axis=UILayoutConstraintAxisVertical;col.spacing=2;
    UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[check,col]];r.axis=UILayoutConstraintAxisHorizontal;r.alignment=UIStackViewAlignmentTop;r.spacing=8;[self.stack addArrangedSubview:r];
   }
-  if(items.count<10)[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];
   [self addButton:[NSString stringWithFormat:@"立即测试已选备忘录（%lu）",(unsigned long)selected] block:^{
    if(!MangoMemoEnabled().count){[ws error:@"请先勾选至少一条备忘录。"];return;}
    UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;
    MangoMemoStartTest();[ws dismissViewControllerAnimated:YES completion:^{[parent dismissViewControllerAnimated:YES completion:^{mangoMemoSettingsOpen=NO;MangoMemoTick(w);}];}];
   }];
-  [self addButton:@"返回" block:^{if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[ws go:9];else [ws closePanel];}];
+  [self addButton:@"返回" block:^{if(ws.settingsEntry)[ws go:12];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[ws go:9];else [ws closePanel];}];
  }else if(self.page==6){
   [self header:@"编辑备忘录" sub:self.imports?@"正在导入附件":nil];self.stack.spacing=6;
   self.memoTitle=[self field:self.draft[@"title"] placeholder:@"标题（可选）"];
@@ -220,7 +255,7 @@
   NSTimeInterval t=[self.draft[@"remindAt"] doubleValue];if(t>0)picker.date=[NSDate dateWithTimeIntervalSince1970:t];picker.minimumDate=NSDate.date;[picker.heightAnchor constraintEqualToConstant:168].active=YES;[self.stack addArrangedSubview:picker];self.memoDatePicker=picker;
   [self row:@[[self button:@"取消" selected:NO block:^{[ws go:6];}],[self button:@"确定" selected:YES block:^{NSTimeInterval value=floor(ws.memoDatePicker.date.timeIntervalSince1970/60)*60;if(value<=NSDate.date.timeIntervalSince1970){[ws error:@"请选择未来时间。"];return;}ws.draft[@"remindAt"]=@(value);[ws go:6];}]]];
  }else if(self.page==7){
-  [self header:@"提醒时间" sub:@"调整日期、小时与分钟"];
+  [self header:@"全局提醒时间" sub:@"仅用于未设置独立提醒时间的备忘录"];
   UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"zh_CN"];picker.minuteInterval=1;
   NSTimeInterval time=MangoMemoGlobalDate();picker.date=time>0?[NSDate dateWithTimeIntervalSince1970:time]:[NSDate dateWithTimeIntervalSinceNow:60];[picker.heightAnchor constraintEqualToConstant:168].active=YES;[self.stack addArrangedSubview:picker];self.memoDatePicker=picker;
   [self row:@[[self button:@"取消" selected:NO block:^{[ws go:5];}],[self button:@"确定" selected:YES block:^{NSTimeInterval t=floor(ws.memoDatePicker.date.timeIntervalSince1970/60)*60;if(t!=MangoMemoGlobalDate()){[d setDouble:t forKey:@"MangoMemoGlobalDate"];[d removeObjectForKey:@"MangoMemoGlobalDelivered"];}[ws go:5];}]]];
@@ -228,7 +263,7 @@
  [self.stack addArrangedSubview:MangoCredits()];[self updateMemoFooter];[self.view setNeedsLayout];
 }
 - (void)beginMemo:(NSDictionary *)m{
- if(!m&&MangoMemoItems().count>=10)return;
+ if(!m&&MangoMemoItems().count>=150)return;
  self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;
  self.draft=m?[m mutableCopy]:[@{@"id":NSUUID.UUID.UUIDString,@"title":@"",@"body":@"",@"attachments":@[],@"off":@NO} mutableCopy];
  self.originalAttachments=[MangoMemoAttachments(self.draft) copy];[self go:6];
@@ -244,7 +279,7 @@
  if(self.imports)return;[self captureDraft];
  if(![self.draft[@"title"] length]&&![self.draft[@"body"] length]&&!MangoMemoAttachments(self.draft).count){[self error:@"请输入文字或添加附件。"];return;}
  NSMutableArray *a=[MangoMemoItems() mutableCopy];NSUInteger idx=[a indexOfObjectPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:self.draft[@"id"]];}];
- if(idx!=NSNotFound)a[idx]=[self.draft copy];else if(a.count<10)[a addObject:[self.draft copy]];else{[self error:@"最多保存10条备忘录。"];return;}
+ if(idx!=NSNotFound)a[idx]=[self.draft copy];else if(a.count<150)[a addObject:[self.draft copy]];else{[self error:@"最多保存150条备忘录。"];return;}
  [[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];if(![MangoMemoItems() isEqual:a]){[self error:@"保存失败，请检查共享存储权限。"];return;}for(NSDictionary *item in self.originalAttachments)if(![MangoMemoAttachments(self.draft) containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
 }
 - (void)deleteMemo{

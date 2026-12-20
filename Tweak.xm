@@ -17,7 +17,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.50"
+#define MANGO_INSTALL_VERSION @"1.1beta12.51"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -416,8 +416,10 @@ static BOOL MangoVisibleOnPage(UIView *v);
 static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.ss.iphone.ugc.Aweme"];}
 static BOOL MangoKuaishou(void){return [@[@"com.smile.gifmaker",@"com.jiangjia.gif",@"com.kuaishou.nebula"] containsObject:NSBundle.mainBundle.bundleIdentifier?:@""];}
 static BOOL MangoKSFeed(UIScrollView *v){return MangoKuaishou()&&[NSStringFromClass(v.class) containsString:@"KSGRBrowseTableView"];}
-static BOOL MangoAdInstant(void){id v=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoAdInstant"];return !v||[v boolValue];}
-static BOOL MangoWatchEnabled(void){id v=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoWatchFinishEnabled"];return !v||[v boolValue];}
+static id MangoAppOption(NSString *bid,NSString *key);
+static void MangoSetAppOption(NSString *bid,NSString *key,NSNumber *value);
+static BOOL MangoAdInstant(void){id v=MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"ad");return !v||[v boolValue];}
+static BOOL MangoWatchEnabled(void){id v=MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch");return !v||[v boolValue];}
 // Countdown uses the same verified sample as the automatic paging decision.
 // It never invents a duration from elapsed wall-clock time for ordinary video.
 @interface MangoCountdownHUD : UIView
@@ -1387,13 +1389,14 @@ static NSDictionary *config(void){
   if(!stored[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
  }
- id localSpeed=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoLocalScrollSpeed"];if([localSpeed isKindOfClass:NSNumber.class])d[@"speed"]=localSpeed;
+ id localSpeed=MangoAppOption(bid,@"speed");if([localSpeed isKindOfClass:NSNumber.class])d[@"speed"]=localSpeed;
  // Migrate the old default timed video mode. Explicit selections made in the new settings are retained.
  if(video&&[d[@"mode"] integerValue]==1&&![stored[@"modeExplicit"] boolValue])d[@"mode"]=@4;
  BOOL globalOff=[enabled isKindOfClass:NSNumber.class]&&![enabled boolValue];
  if(!hasSelection&&mangoSessionOptIn&&!globalOff)d[@"enabled"]=@YES;
  if(globalOff)d[@"enabled"]=@NO;
  if([d[@"sensitivity"] doubleValue]==1.0||[d[@"sensitivity"] doubleValue]==1.8)d[@"sensitivity"]=@3.0;
+ d[@"floatSelected"]=@(hasSelection&&(!stored[@"enabled"]||[stored[@"enabled"] boolValue]));
  d[@"selectionMissing"]=@(!hasSelection&&!globalOff);
  d[@"configStatus"]=globalOff?@"总开关关闭":hasSelection?([d[@"enabled"] boolValue]?@"已读取应用启用配置":@"已读取应用关闭配置"):knownConfig?@"未读到当前应用的勾选记录":@"未读到共享配置";
  // Discard persisted local overrides left by experimental versions. Use only current-session adjustments.
@@ -1401,7 +1404,7 @@ static NSDictionary *config(void){
  if(MangoKuaishou()){id selected=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoKSMode"];if([selected isKindOfClass:NSNumber.class]&&[@[@0,@1,@4] containsObject:selected])d[@"mode"]=selected;}
  if(mangoSessionInterval>=2)d[@"interval"]=@(mangoSessionInterval);
  {
-  id local=[NSUserDefaults.standardUserDefaults objectForKey:MangoNovelApp()?MangoNovelIntervalKey:MangoDouyinIntervalKey];
+  id local=MangoAppOption(bid,@"interval");
   if([local isKindOfClass:NSNumber.class]&&isfinite([local doubleValue])&&[local doubleValue]>=2&&[local doubleValue]<=4000)d[@"interval"]=local;
  }
  if(MangoNovelApp()&&mangoSessionMode<0&&[NSUserDefaults.standardUserDefaults boolForKey:MangoNovelModeKey])d[@"mode"]=@5;
@@ -3051,6 +3054,33 @@ static NSString *MangoStoreDiagnostics(void){return [NSString stringWithFormat:@
 - (void)setInteger:(NSInteger)v forKey:(NSString *)k{[self setObject:@(v) forKey:k];}
 - (void)setDouble:(double)v forKey:(NSString *)k{[self setObject:@(v) forKey:k];}
 @end
+static NSString *MangoOptionKey(NSString *bid,NSString *key){return [NSString stringWithFormat:@"MangoScrollApp.%@.%@",bid,key];}
+static NSString *MangoOptionLegacy(NSString *key){
+ if([key isEqualToString:@"speed"])return @"MangoLocalScrollSpeed";
+ if([key isEqualToString:@"interval"])return MangoNovelApp()?MangoNovelIntervalKey:MangoDouyinIntervalKey;
+ if([key isEqualToString:@"watch"])return @"MangoWatchFinishEnabled";
+ if([key isEqualToString:@"ad"])return @"MangoAdInstant";
+ return nil;
+}
+static id MangoAppOption(NSString *bid,NSString *key){
+ if(!bid.length||!key.length)return nil;
+ NSString *storage=MangoOptionKey(bid,key);id value=[[MangoCareStore shared] objectForKey:storage];
+ if([value isKindOfClass:NSNumber.class])return value;
+ if([bid isEqualToString:NSBundle.mainBundle.bundleIdentifier]){
+  NSString *legacy=MangoOptionLegacy(key);id local=legacy?[NSUserDefaults.standardUserDefaults objectForKey:legacy]:nil;
+  if([local isKindOfClass:NSNumber.class]){
+   static NSMutableSet *attempted;if(!attempted)attempted=[NSMutableSet new];
+   if(![attempted containsObject:storage]){[attempted addObject:storage];[[MangoCareStore shared] setObject:local forKey:storage];}
+   return local;
+  }
+ }
+ return nil;
+}
+static void MangoSetAppOption(NSString *bid,NSString *key,NSNumber *value){
+ if(!bid.length||!key.length||!value)return;
+ [[MangoCareStore shared] setObject:value forKey:MangoOptionKey(bid,key)];
+ if([bid isEqualToString:NSBundle.mainBundle.bundleIdentifier]){NSString *legacy=MangoOptionLegacy(key);if(legacy)[NSUserDefaults.standardUserDefaults setObject:value forKey:legacy];}
+}
 #import "MangoMemoCore.h"
 static CFTimeInterval mangoCareElapsed=0,mangoCareLast=0;
 static BOOL mangoCareSent=NO;
@@ -3974,8 +4004,8 @@ static UIView *MangoCredits(void){
 @property(nonatomic,strong) UILabel *timerValue;
 @property(nonatomic) double timerDraft;
 @property(nonatomic) BOOL editingTimer;
-@property(nonatomic,strong) UIButton *watchChoice;
-@property(nonatomic,strong) UIButton *mainWatchChoice;
+@property(nonatomic,strong) UISwitch *watchChoice;
+@property(nonatomic,strong) UILabel *watchNote;
 @end
 @implementation MangoQuickPanel
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
@@ -4190,7 +4220,7 @@ static UIView *MangoCredits(void){
  [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)adInstantChanged:(UISwitch *)sender{
- [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"MangoAdInstant"];
+ MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"ad",@(sender.on));
  UILabel *caption=(UILabel *)[sender.superview.superview viewWithTag:74129];if([caption isKindOfClass:UILabel.class])caption.text=sender.on?@"识别推广后立即跳过":@"识别推广后 3 秒跳过";
 }
 - (UIStackView *)makeTimerPage{
@@ -4215,7 +4245,13 @@ static UIView *MangoCredits(void){
  UIButton *back=[UIButton buttonWithType:UIButtonTypeSystem];[back setTitle:@"返回" forState:UIControlStateNormal];[back setTitleColor:[UIColor colorWithRed:.44 green:.23 blue:.36 alpha:1] forState:UIControlStateNormal];
  [back.heightAnchor constraintEqualToConstant:30].active=YES;[back addTarget:self action:@selector(backFromTimer) forControlEvents:UIControlEventTouchUpInside];
  UIStackView *page=[[UIStackView alloc]initWithArrangedSubviews:@[symbol,heading,description,self.timerValue,row1,row2,self.timerCustom,apply,back]];
- if(!MangoNovelApp()){UIButton *watch=[self timerButton:@"看完就滑" action:@selector(toggleVideoOnly:)];self.watchChoice=watch;[self refreshWatchChoice];[page insertArrangedSubview:watch atIndex:3];}
+ if(!MangoNovelApp()){
+  UILabel *title=[self label:@"▶ 看完就滑" size:14 bold:YES];title.textAlignment=NSTextAlignmentLeft;
+  UILabel *note=[self label:@"" size:10 bold:NO];note.textAlignment=NSTextAlignmentLeft;self.watchNote=note;
+  UIStackView *labels=[[UIStackView alloc]initWithArrangedSubviews:@[title,note]];labels.axis=UILayoutConstraintAxisVertical;labels.spacing=2;
+  UISwitch *sw=[UISwitch new];sw.onTintColor=[UIColor colorWithRed:.91 green:.42 blue:.63 alpha:1];[sw addTarget:self action:@selector(watchChanged:) forControlEvents:UIControlEventValueChanged];self.watchChoice=sw;
+  UIStackView *row=[[UIStackView alloc]initWithArrangedSubviews:@[labels,[UIView new],sw]];row.alignment=UIStackViewAlignmentCenter;row.spacing=6;row.layoutMargins=UIEdgeInsetsMake(5,12,5,12);row.layoutMarginsRelativeArrangement=YES;row.backgroundColor=[UIColor colorWithRed:1 green:.87 blue:.94 alpha:.86];row.layer.cornerRadius=15;[page insertArrangedSubview:row atIndex:3];[self refreshWatchChoice];
+ }
  if(MangoDouyin()){
   UILabel *adTitle=[self label:@"⚡ 广告秒滑" size:14 bold:YES];adTitle.textAlignment=NSTextAlignmentLeft;
   UILabel *adNote=[self label:MangoAdInstant()?@"识别推广后立即跳过":@"识别推广后 3 秒跳过" size:10 bold:NO];adNote.textAlignment=NSTextAlignmentLeft;adNote.tag=74129;
@@ -4247,7 +4283,7 @@ static UIView *MangoCredits(void){
 }
 - (void)applyTimer{
  self.seconds=MAX(2,MIN(4000,round(self.timerDraft)));
- [NSUserDefaults.standardUserDefaults setDouble:self.seconds forKey:MangoNovelApp()?MangoNovelIntervalKey:MangoDouyinIntervalKey];
+ MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"interval",@(self.seconds));
  [self updateTimerEntry];[self updateHint];[self backFromTimer];
 }
 - (void)viewDidLoad{
@@ -4301,7 +4337,7 @@ static UIView *MangoCredits(void){
  UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc]initWithSize:CGSizeMake(30,30)];
  UIImage *thumb=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){CGRect rect=CGRectMake(2,2,26,26);UIBezierPath *p=[UIBezierPath bezierPathWithOvalInRect:rect];[[UIColor colorWithRed:1 green:.94 blue:.98 alpha:1] setFill];[p fill];[[UIColor colorWithRed:.88 green:.65 blue:.82 alpha:1] setStroke];p.lineWidth=1;[p stroke];[[UIColor whiteColor] setFill];[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(8,5,14,7)] fill];}];
  [slider setThumbImage:thumb forState:UIControlStateNormal];speedLabel.text=[NSString stringWithFormat:@"滑动速度 · %.0f%%",slider.value];
- [slider addAction:[UIAction actionWithHandler:^(UIAction *a){UISlider *s=(UISlider *)a.sender;CGFloat v=10+(s.value-1)*390/99;speed=v;[NSUserDefaults.standardUserDefaults setDouble:v forKey:@"MangoLocalScrollSpeed"];speedLabel.text=[NSString stringWithFormat:@"滑动速度 · %.0f%%",s.value];}] forControlEvents:UIControlEventValueChanged];
+ [slider addAction:[UIAction actionWithHandler:^(UIAction *a){UISlider *s=(UISlider *)a.sender;CGFloat v=10+(s.value-1)*390/99;speed=v;MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"speed",@(v));speedLabel.text=[NSString stringWithFormat:@"滑动速度 · %.0f%%",s.value];}] forControlEvents:UIControlEventValueChanged];
  UIStackView *speedRow=[[UIStackView alloc]initWithArrangedSubviews:@[[self label:@"慢" size:12 bold:NO],slider,[self label:@"快" size:12 bold:NO]]];speedRow.axis=UILayoutConstraintAxisHorizontal;speedRow.spacing=8;speedRow.alignment=UIStackViewAlignmentCenter;[rows addObjectsFromArray:@[speedLabel,speedRow]];
  {
   self.timerEntry=[self timerButton:@"" action:@selector(showTimer)];
@@ -4353,7 +4389,7 @@ static UIView *MangoCredits(void){
  if(MangoDouyin()){self.chosenMode=4;[self updateHint];return;}
  if(MangoNovelApp()){self.chosenMode=self.choices.selectedSegmentIndex==1?5:0;[self updateHint];return;}
  self.chosenMode=self.choices.selectedSegmentIndex==2?4:self.choices.selectedSegmentIndex==1?1:0;
- if(MangoKuaishou()){[NSUserDefaults.standardUserDefaults setInteger:self.chosenMode forKey:@"MangoKSMode"];if(self.chosenMode!=0)[NSUserDefaults.standardUserDefaults setBool:self.chosenMode==4 forKey:@"MangoWatchFinishEnabled"];mangoSessionMode=self.chosenMode;[self refreshWatchChoice];}[self updateHint];
+ if(MangoKuaishou()){[NSUserDefaults.standardUserDefaults setInteger:self.chosenMode forKey:@"MangoKSMode"];if(self.chosenMode!=0)MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch",@(self.chosenMode==4));mangoSessionMode=self.chosenMode;[self refreshWatchChoice];}[self updateHint];
 }
 - (void)showDiagnostics{
  NSString *info=[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];
@@ -4366,14 +4402,15 @@ static UIView *MangoCredits(void){
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
  if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=self.diagnostics?:@"";self.hint.text=@"诊断信息已复制";}
 }
-- (void)refreshWatchChoice{BOOL on=MangoWatchEnabled();for(UIButton *b in @[self.watchChoice?:self.mainWatchChoice?:[UIButton new],self.mainWatchChoice?:self.watchChoice?:[UIButton new]]){[b setTitle:on?@"看完就滑 · 开启":@"看完就滑 · 关闭" forState:UIControlStateNormal];b.backgroundColor=on?[UIColor colorWithRed:1 green:.65 blue:.82 alpha:1]:[UIColor colorWithRed:1 green:.88 blue:.94 alpha:.76];}}
-- (void)toggleVideoOnly:(UIButton *)sender{BOOL on=!MangoWatchEnabled();[NSUserDefaults.standardUserDefaults setBool:on forKey:@"MangoWatchFinishEnabled"];if(MangoKuaishou()){self.chosenMode=on?4:1;self.choices.selectedSegmentIndex=on?2:1;mangoSessionMode=self.chosenMode;[NSUserDefaults.standardUserDefaults setInteger:self.chosenMode forKey:@"MangoKSMode"];}[self refreshWatchChoice];[self updateHint];if(!MangoDouyin()&&!MangoKuaishou()&&self.chosenMode==4&&!MangoWatchEnabled()){self.chosenMode=1;self.choices.selectedSegmentIndex=1;[self updateHint];}}
+- (void)refreshWatchChoice{BOOL on=MangoWatchEnabled();self.watchChoice.on=on;self.watchNote.text=on?@"普通视频播放结束后切换":@"按设定倒计时自动切换";}
+- (void)watchChanged:(UISwitch *)sender{if(sender.on!=MangoWatchEnabled())[self toggleVideoOnly:nil];[self refreshWatchChoice];}
+- (void)toggleVideoOnly:(UIButton *)sender{BOOL on=!MangoWatchEnabled();MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch",@(on));if(MangoKuaishou()){self.chosenMode=on?4:1;self.choices.selectedSegmentIndex=on?2:1;mangoSessionMode=self.chosenMode;[NSUserDefaults.standardUserDefaults setInteger:self.chosenMode forKey:@"MangoKSMode"];}[self refreshWatchChoice];[self updateHint];if(!MangoDouyin()&&!MangoKuaishou()&&self.chosenMode==4&&!MangoWatchEnabled()){self.chosenMode=1;self.choices.selectedSegmentIndex=1;[self updateHint];}}
 - (void)startVideoOnly{
  void (^launch)(NSInteger)=self.launch;
  [self dismissViewControllerAnimated:YES completion:^{if(launch)launch(6);}];
 }
 - (void)start{
- void (^launch)(NSInteger)=self.launch;NSInteger m=self.chosenMode;if(MangoKuaishou()){[NSUserDefaults.standardUserDefaults setInteger:m forKey:@"MangoKSMode"];if(m!=0)[NSUserDefaults.standardUserDefaults setBool:m==4 forKey:@"MangoWatchFinishEnabled"];}else if(!MangoDouyin()&&m==4&&!MangoWatchEnabled())m=1;
+ void (^launch)(NSInteger)=self.launch;NSInteger m=self.chosenMode;if(MangoKuaishou()){[NSUserDefaults.standardUserDefaults setInteger:m forKey:@"MangoKSMode"];if(m!=0)MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch",@(m==4));}else if(!MangoDouyin()&&m==4&&!MangoWatchEnabled())m=1;
  [self dismissViewControllerAnimated:YES completion:^{if(launch)launch(m);}];
 }
 - (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
@@ -4612,7 +4649,8 @@ static BOOL MangoRectValid(CGRect r){
   allowed=home&&CACurrentMediaTime()-self.desktopVisibleSince>=.35;
  }else{
   NSDictionary *c=config();
-  allowed=content&&!self.applicationSuspended&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&([c[@"enabled"] boolValue]||[c[@"selectionMissing"] boolValue]);
+  allowed=content&&!self.applicationSuspended&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&[c[@"floatSelected"] boolValue];
+  if(![c[@"enabled"] boolValue]&&mangoDisplayLink)stop();
  }
  if(desktop&&content&&MangoDesktopVisible()&&!MangoQuickPanelView(MangoPageView(content)))MangoMemoTick(content);
  if(!allowed){
@@ -4633,6 +4671,7 @@ static BOOL MangoRectValid(CGRect r){
  if(!self.eligible){
   self.eligible=YES;self.desktopExpanded=!desktop;if(!desktop)[self scheduleCollapse];MangoClaimOwner();
  }else if(MangoReadOwner()==0)MangoClaimOwner();
+ else if(!desktop&&MangoReadOwner()!=(uint64_t)getpid()&&content.isKeyWindow&&MangoLockOverlay())MangoClaimOwner();
  // Restore the scrolling session independently of the global edge-button
  // lock; a stale owner must not require the user's next swipe to rearm it.
  if(!desktop&&mangoForegroundSession)MangoRestoreForeground(content);
@@ -4740,7 +4779,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.50 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.51 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
@@ -5127,6 +5166,19 @@ static void MangoInstallTT(void){
  dispatch_async(dispatch_get_main_queue(), ^{
   if(MangoShareFeatureEnabled&&MangoDouyin())MangoShareAutoRestore();
   edge=[MangoEdge new];
+  if(MangoIsSettings()){
+   [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.OpenSettings" object:nil queue:nil usingBlock:^(NSNotification *note){
+    UIViewController *vc=[note.object isKindOfClass:UIViewController.class]?note.object:nil;NSMutableDictionary *request=note.userInfo[@"request"];
+    if(!vc||vc.presentedViewController||![request isKindOfClass:NSMutableDictionary.class])return;
+    MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=12;p.settingsEntry=YES;p.settingsApps=request[@"apps"];p.targetWindow=vc.view.window;request[@"handled"]=@YES;[vc presentViewController:p animated:YES completion:nil];
+   }];
+   [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.AppOption" object:nil queue:nil usingBlock:^(NSNotification *note){
+    NSMutableDictionary *r=note.userInfo[@"request"];if(![r isKindOfClass:NSMutableDictionary.class])return;NSString *bid=r[@"bid"],*key=r[@"key"];
+    if(![@[@"speed",@"interval",@"watch",@"ad"] containsObject:key]||!bid.length)return;
+    if([r[@"value"] isKindOfClass:NSNumber.class])MangoSetAppOption(bid,key,r[@"value"]);
+    id v=MangoAppOption(bid,key);if(v)r[@"result"]=v;
+   }];
+  }
   int token=-1;
   if(notify_register_dispatch(MangoOwnerName,&token,dispatch_get_main_queue(),^(int changed){[edge refresh];})==NOTIFY_STATUS_OK)mangoOwnerToken=token;
   for(NSString *name in @[UIKeyboardWillShowNotification,UIKeyboardDidShowNotification,UIKeyboardWillChangeFrameNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardWillHideNotification,UIKeyboardDidHideNotification]){
@@ -5149,6 +5201,7 @@ static void MangoInstallTT(void){
     if([n.name isEqualToString:UIApplicationDidBecomeActiveNotification]||
        ([n.name isEqualToString:UISceneDidActivateNotification]&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive)){
      edge.applicationSuspended=NO;
+     if(!MangoDesktopProcess())edge.eligible=NO;
      if(mangoForegroundSession)mangoForegroundSession.restoreDeadline=CACurrentMediaTime()+8;
     }
     dispatch_async(dispatch_get_main_queue(),^{[edge refresh];});
