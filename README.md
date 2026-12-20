@@ -270,3 +270,6 @@ Local generated pink glass file preview image for non-image memo attachments (no
 
 ## 1.1beta12.31
 Shared one-time reminder date, compact stacked swipeable memo cards, close countdown, attachment browsing. Existing per-item dates ignored; set shared date. Device testing pending.
+
+## 1.1beta12.32
+Moving full memo cards with pan and spring, right upper-middle placement, Chinese date picker, local Vision saliency square thumbnails with original image preview. Device testing pending.
