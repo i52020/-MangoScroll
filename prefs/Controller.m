@@ -347,7 +347,7 @@ static BOOL MangoBlankIcon(UIImage *image){
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table{return self.mangoBid.length?2:4;}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section{
  if(self.mangoBid.length)return section==0?1:5;
- return section==0?1:section==1?5:section==2?self.mangoResults.count:3;
+ return section==0?2:section==1?5:section==2?self.mangoResults.count:3;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section{
  if(self.mangoBid.length)return section==1?@"滚动参数":nil;
@@ -365,7 +365,8 @@ static BOOL MangoBlankIcon(UIImage *image){
  c.textLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];c.detailTextLabel.font=[UIFont systemFontOfSize:12];c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
  c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;c.imageView.tintColor=MangoAccent();
  if(!self.mangoBid.length){
-  if(p.section==0){c.textLabel.text=@"启用自动滚动";c.detailTextLabel.text=@"全局开关";c.imageView.image=[UIImage systemImageNamed:@"power"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();id enabled=MangoRead(@"Enabled");sw.on=[enabled isKindOfClass:NSNumber.class]?[enabled boolValue]:YES;[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  if(p.section==0&&p.row==1){c.textLabel.text=@"桌面芒果小悬浮";c.detailTextLabel.text=@"备忘录桌面入口";c.imageView.image=[UIImage systemImageNamed:@"note.text"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();sw.on=[MangoRead(@"DesktopMemoFloat") boolValue];[sw addTarget:self action:@selector(mangoDesktopMemoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==0){c.textLabel.text=@"启用自动滚动";c.detailTextLabel.text=@"全局开关";c.imageView.image=[UIImage systemImageNamed:@"power"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();id enabled=MangoRead(@"Enabled");sw.on=[enabled isKindOfClass:NSNumber.class]?[enabled boolValue]:YES;[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==1){
    c.textLabel.text=@[@"全选应用",@"加入 QQ 群 · 推荐",@"添加 Mango 微信",@"取消全选",@"手动添加应用"][p.row];
    c.detailTextLabel.text=@[@"启用全部合规应用",@"获取更新 · 交流与反馈",@"查看微信二维码",@"关闭全部合规应用",@"输入 Bundle ID"][p.row];
@@ -391,6 +392,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  else c.detailTextLabel.text=[d[@"sensitivity"] description];
  return c;
 }
+- (void)mangoDesktopMemoToggle:(UISwitch *)sender{MangoWrite(@"DesktopMemoFloat",@(sender.on));}
 - (void)mangoToggle:(UISwitch *)sender{if(self.mangoBid.length)MangoSave(self.mangoBid,@"enabled",@(sender.on));else MangoWrite(@"Enabled",@(sender.on));}
 - (void)mangoOpen:(NSString *)bid name:(NSString *)name{
  if(![bid isKindOfClass:NSString.class]||!bid.length)return;
