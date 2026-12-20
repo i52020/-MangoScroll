@@ -224,7 +224,7 @@ static UIImage *MangoMemoSquare(UIImage *image){
  UIView *card=self.cards[i];[card removeFromSuperview];[self.cards removeObjectAtIndex:i];[self.clocks removeObjectAtIndex:i];[self.times removeObjectAtIndex:i];
  NSMutableArray *items=[self.items mutableCopy];[items removeObjectAtIndex:i];self.items=items;
  if(!self.cards.count){[self close];return;}
- self.index=MIN((NSInteger)i,(NSInteger)self.cards.count-1);self.remaining=[self.times[self.index] doubleValue];
+ self.index=(NSInteger)i%(NSInteger)self.cards.count;self.remaining=MangoMemoSeconds();self.times[self.index]=@(self.remaining);self.clocks[self.index].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];self.last=CACurrentMediaTime();
  for(NSUInteger j=0;j<self.cards.count;j++){UIVisualEffectView *c=(UIVisualEffectView *)self.cards[j];for(UIView *v in c.contentView.subviews)if([v isKindOfClass:UIButton.class]&&v.accessibilityIdentifier&&[v.accessibilityIdentifier isEqual:@"MangoMemoClose"])v.tag=j;}
  [UIView animateWithDuration:.18 animations:^{[self layoutDeck:0];}];
 }
@@ -234,9 +234,11 @@ static UIImage *MangoMemoSquare(UIImage *image){
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
  BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;self.wasPreview=preview;
  BOOL running=!self.moving&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
- for(NSUInteger i=0;i<self.times.count;i++){double left=[self.times[i] doubleValue];if(running&&!self.cards[i].hidden)left=MAX(0,left-dt);self.times[i]=@(left);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(left)];}
- for(NSInteger i=(NSInteger)self.times.count-1;i>=0;i--){if([self.times[i] doubleValue]<=0){self.index=i;[self closeCard:nil];}}
- if(self.times.count)self.remaining=[self.times[self.index] doubleValue];
+ if(!self.cards.count||self.index<0||self.index>=(NSInteger)self.cards.count)return;
+ if(running)self.remaining=MAX(0,self.remaining-dt);
+ self.times[self.index]=@(self.remaining);
+ self.clocks[self.index].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];
+ if(self.remaining<=0)[self closeCard:nil];
 }
 - (void)layoutDeck:(CGFloat)dx{
  NSInteger n=self.cards.count;CGFloat progress=MIN(1,fabs(dx)/MAX(1,self.width*.65));
@@ -253,8 +255,8 @@ static UIImage *MangoMemoSquare(UIImage *image){
  if(g.state==UIGestureRecognizerStateBegan||g.state==UIGestureRecognizerStateChanged){self.moving=YES;[self layoutDeck:dx];return;}
  if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
  BOOL change=g.state==UIGestureRecognizerStateEnded&&(fabs(dx)>self.width*.23||fabs([g velocityInView:self].x)>550);
- if(change&&self.cards.count){NSInteger n=self.cards.count;self.index=(self.index+(dx<0?1:n-1))%n;self.remaining=[self.times[self.index] doubleValue];self.last=CACurrentMediaTime();}
- [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.4 options:UIViewAnimationOptionBeginFromCurrentState animations:^{[self layoutDeck:0];} completion:^(BOOL done){self.moving=NO;}];
+ if(change&&self.cards.count){NSInteger n=self.cards.count;self.index=(self.index+(dx<0?1:n-1))%n;self.remaining=MangoMemoSeconds();self.times[self.index]=@(self.remaining);self.clocks[self.index].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];self.last=CACurrentMediaTime();}
+ [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.4 options:UIViewAnimationOptionBeginFromCurrentState animations:^{[self layoutDeck:0];} completion:^(BOOL done){self.moving=NO;self.last=CACurrentMediaTime();}];
  }
 }
 @end
@@ -271,17 +273,22 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  UILabel *clock=MangoMemoLabel(@"",11,YES);clock.frame=CGRectMake(width-70,7,34,22);[card.contentView addSubview:clock];[banner.clocks addObject:clock];[banner.times addObject:@(MangoMemoSeconds())];
  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.frame=CGRectMake(width-35,3,32,30);[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];close.tag=i;close.accessibilityIdentifier=@"MangoMemoClose";[close addTarget:banner action:@selector(closeCard:) forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:close];
  CGFloat y=31,inner=width-20;
- NSArray *attachments=MangoMemoAttachments(m);
+ NSArray *allAttachments=MangoMemoAttachments(m);
  id preference=m[@"previewPhoto"];NSInteger selected=[preference integerValue];
- NSDictionary *album=nil;for(NSDictionary *att in attachments){if([att[@"id"] isEqual:m[@"previewAttachmentID"]]){album=att;break;}}
- if(album||(selected>=0&&(preference||(!attachments.count&&![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"])))){
+ NSDictionary *album=nil,*contentAlbum=nil;NSMutableArray *visibleAttachments=[NSMutableArray array];
+ for(NSDictionary *att in allAttachments){if([att[@"id"] isEqual:m[@"previewAttachmentID"]])album=att;if([att[@"id"] isEqual:m[@"contentAttachmentID"]])contentAlbum=att;if(![att[@"imageOnly"] boolValue]) [visibleAttachments addObject:att];}
+ BOOL contentOn=[m[@"contentPhotoOn"] boolValue];NSInteger contentChoice=[m[@"contentPhoto"] integerValue];
+ if(contentOn&&contentAlbum)[visibleAttachments removeObject:contentAlbum];
+ NSArray *attachments=visibleAttachments;
+ BOOL backgroundOn=m[@"backgroundOn"]?[m[@"backgroundOn"] boolValue]:(album||(selected>=0&&(preference||(!attachments.count&&![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"]))));
+ if(backgroundOn){
  NSUInteger pick=selected>=1&&selected<=8?(NSUInteger)(selected-1):arc4random_uniform(8);
- UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.88;bg.userInteractionEnabled=NO;
+ UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.76;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
  __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?MangoMemoThumbnail(album,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
- UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:.30];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
+ UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:.38];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
  }
- if(!attachments.count){
+ if(!attachments.count&&!contentOn){
   NSString *heading=[m[@"title"] isKindOfClass:NSString.class]?m[@"title"]:@"";
   NSString *body=[m[@"body"] isKindOfClass:NSString.class]?m[@"body"]:@"";
   UILabel *title=MangoMemoLabel(heading,15,YES),*detail=MangoMemoLabel(body,12,NO);
@@ -294,6 +301,13 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  }else{
  for(NSNumber *k in @[@0,@1]){NSString *t=k.boolValue?m[@"body"]:m[@"title"];if(!t.length)continue;UILabel *l=MangoMemoLabel(t,k.boolValue?12:15,!k.boolValue);l.numberOfLines=k.boolValue?2:1;CGFloat h=k.boolValue?30:19;l.frame=CGRectMake(10,y,inner,h);[card.contentView addSubview:l];y+=h;}
  CGFloat avail=MAX(25,height-y-23);UIScrollView *files=[[UIScrollView alloc]initWithFrame:CGRectMake(10,y,inner,avail)];files.showsVerticalScrollIndicator=NO;[card.contentView addSubview:files];CGFloat fy=0;
+ if(contentOn){
+  CGFloat h=MIN(120,avail),iw=MIN(inner,h);
+  UIImageView *iv=[[UIImageView alloc]initWithFrame:CGRectMake((inner-iw)/2,0,iw,h)];iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.layer.cornerRadius=12;[files addSubview:iv];
+  NSUInteger pick=contentChoice>=1&&contentChoice<=8?(NSUInteger)(contentChoice-1):arc4random_uniform(8);
+  __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?MangoMemoThumbnail(contentAlbum,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
+  fy=h+4;
+ }
  for(NSDictionary *att in attachments){UIImage *im=MangoMemoThumbnail(att,700);BOOL photo=im!=nil;if(!im)im=MangoMemoFileCard(att,m);CGFloat h=MIN(120,avail),iw=photo?h:inner;UIButton *hit=[UIButton buttonWithType:UIButtonTypeCustom];hit.frame=CGRectMake((inner-iw)/2,fy,iw,h);UIImageView *iv=[[UIImageView alloc]initWithImage:im];iv.frame=hit.bounds;iv.contentMode=photo?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;iv.clipsToBounds=YES;iv.layer.cornerRadius=12;iv.userInteractionEnabled=NO;[hit addSubview:iv];
  if(photo){__weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{UIImage *square=MangoMemoSquare(im);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=square;});});}
  __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+4;}

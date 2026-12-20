@@ -17,7 +17,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.45"
+#define MANGO_INSTALL_VERSION @"1.1beta12.46"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1453,8 +1453,27 @@ static BOOL MangoQuickPanelView(UIView *v){
  for(UIResponder *r=v;r;r=r.nextResponder)if((cls&&[r isKindOfClass:cls])||(sheet&&[r isKindOfClass:sheet])||(preview&&[r isKindOfClass:preview]))return YES;
  return NO;
 }
-static BOOL MangoBlockedTouch(UIView *v){
+static BOOL MangoImageEditClass(id obj){
+ if(!obj)return NO;NSString *n=NSStringFromClass([obj class]).lowercaseString;
+ if([obj isKindOfClass:UIImagePickerController.class]||[obj isKindOfClass:UIDocumentPickerViewController.class]||[obj isKindOfClass:UIActivityViewController.class])return YES;
+ for(NSString *s in @[@"phpickerviewcontroller",@"photopicker",@"photoedit",@"imageedit",@"photoeditor",@"imageeditor",@"photocrop",@"imagecrop",@"cropview",@"cropcontroller",@"pucrop",@"puadjustment",@"pueediting",@"puediting",@"piedit",@"peediting",@"markupview",@"markupcontroller",@"pumarkup",@"pxphotoedit"])if([n containsString:s])return YES;
+ return NO;
+}
+static BOOL MangoEditingSurface(UIView *v){
  if(MangoQuickPanelView(v))return YES;
+ for(UIResponder *r=v;r;r=r.nextResponder)if(MangoImageEditClass(r))return YES;
+ for(UIView *p=v;p;p=p.superview)if(MangoImageEditClass(p))return YES;
+ return NO;
+}
+static BOOL MangoEditingWindow(UIWindow *w){
+ if(!w)return NO;UIView *page=MangoPageView(w);if(MangoEditingSurface(page))return YES;
+ if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"])return NO;
+ for(NSNumber *x in @[@.2,@.5,@.8])for(NSNumber *y in @[@.2,@.5,@.8]){
+ UIView *hit=[w hitTest:CGPointMake(w.bounds.size.width*x.doubleValue,w.bounds.size.height*y.doubleValue) withEvent:nil];if(MangoEditingSurface(hit))return YES;
+ }return NO;
+}
+static BOOL MangoBlockedTouch(UIView *v){
+ if(MangoEditingSurface(v))return YES;
  for(UIView *p=v;p;p=p.superview){
   if([p isKindOfClass:UITextField.class]||
    ([p isKindOfClass:UITextView.class]&&((UITextView *)p).editable)||
@@ -3056,6 +3075,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
 }
 @implementation MangoScrollDriver
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
+ if(MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(MangoKuaishou()&&!axisX&&v.window){UIScrollView *feed=MangoKSForegroundFeed(v.window);if(feed)v=feed;}
  if(MangoDouyin()&&mangoVideoOnly&&!axisX&&sign>0&&v.window&&!MangoGridSurface(v)&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(owner)v=owner;}
@@ -3129,6 +3149,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
   mangoShareStatus=@"未确认分享面板，继续自动切换";
   mangoShareAvailability=@"分享入口未确认，已结束本次检查";
  }
+ if(MangoEditingWindow(active.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){last=0;nextPage=s.timestamp+interval;MangoHUDHide();return;}
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
  UIScrollView *v=active;
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))){
@@ -4587,7 +4608,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.45 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.46 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n关心提醒：%@ · 已累计 %.0fs / %lds",[[MangoCareStore shared] boolForKey:@"MangoCareOff"]?@"关闭":@"开启",mangoCareElapsed,(long)(mangoCareSent?600:MangoCareMinutes()*60)];
@@ -4721,6 +4742,7 @@ static void MangoManualSchedule(void){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoManualCheck(record);});
 }
 static void MangoBeginTouch(UITouch *t){
+ if(MangoEditingSurface(t.view)||MangoEditingWindow(t.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
  for(UIView *v=t.view;v;v=v.superview)if([v isKindOfClass:MangoGlassButton.class])return;
  // User interaction always wins over any pending recent-share navigation.
@@ -4836,7 +4858,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   UITouch *t=event.allTouches.anyObject;
   if(t.phase==UITouchPhaseBegan&&t.window&&(mangoDisplayLink||!MangoBlockedTouch(t.view?:[t.window hitTest:[t locationInView:t.window] withEvent:nil])))MangoBeginTouch(t);
  }
- if(result.ended)[driver requestStart:nil translation:result.delta velocity:result.velocity generation:result.generation];
+ if(result.ended&&!MangoEditingSurface(event.allTouches.anyObject.view)&&!MangoEditingWindow(event.allTouches.anyObject.window)&&!mangoMemoSettingsOpen&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen)[driver requestStart:nil translation:result.delta velocity:result.velocity generation:result.generation];
 }
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)vc animated:(BOOL)animated{
