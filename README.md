@@ -288,4 +288,7 @@ Right-stacked memo deck, closer edge, countdown reset on page change and preview
 - 12.36: broaden desktop window selection and remove full-screen dimming and live blur from care/quick settings; test reminder dismisses without animation.
 
 - 12.37: shared local care/memo store and attachments, desktop care/memo menu, child-controller quick panel. Legacy migration imports first available value; device permissions and playback require testing.
-\n\n### Shared memo storage (12.40)\nThe optional shared mode uses a single plugin-owned jailbreak-local directory and libSandy for scoped access by injected applications. Diagnostics report real file access rather than local CFPreferences fallback. Local memo mode keeps separate app storage.\n
+
+
+### Shared memo storage (12.40)
+The optional shared mode uses a single plugin-owned jailbreak-local directory and libSandy for scoped access by injected applications. Diagnostics report real file access rather than local CFPreferences fallback. Local memo mode keeps separate app storage.

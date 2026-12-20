@@ -1,6 +1,13 @@
 #!/bin/sh
 # Installation receipt only; do not respring, restart daemons or launch apps.
-[ "$1" = configure ] || exit 0\n# Provision only the plugin-owned shared directory and its narrow libSandy profile.\nprefix=""\nif [ "$(dpkg --print-architecture)" = iphoneos-arm64 ]; then prefix="/var/jb"; fi\nstore="$prefix/var/mobile/Library/Preferences/com.mango.scroll.carememo"\nif mkdir -p "$store"; then chown 501:501 "$store" && chmod 0700 "$store"; fi\nprofile="$prefix/Library/libSandy/com.mango.scroll.carememo.plist"\nif [ -f "$profile" ]; then chown 0:0 "$profile" && chmod 0644 "$profile"; fi
+[ "$1" = configure ] || exit 0
+# Provision only the plugin-owned shared directory and its narrow libSandy profile.
+prefix=""
+if [ "$(dpkg --print-architecture)" = iphoneos-arm64 ]; then prefix="/var/jb"; fi
+store="$prefix/var/mobile/Library/Preferences/com.mango.scroll.carememo"
+if mkdir -p "$store"; then chown 501:501 "$store" && chmod 0700 "$store"; fi
+profile="$prefix/Library/libSandy/com.mango.scroll.carememo.plist"
+if [ -f "$profile" ]; then chown 0:0 "$profile" && chmod 0644 "$profile"; fi
 dir=/var/mobile/Library/Preferences
 # RootHide bootstrap paths are rooted at jbroot; /rootfs maps to iOS.
 if [ -d /rootfs/var/mobile/Library/Preferences ]; then
@@ -9,7 +16,9 @@ fi
 [ -d "$dir" ] || exit 0
 path="$dir/com.mango.scroll.install-receipt"
 tmp=$(mktemp "$path.tmp.XXXXXX") || exit 0
-if printf '%s\n%s\n' '1.1beta12.40' "$(date +%s)-$$-${tmp##*/}" > "$tmp" &&
+if printf '%s
+%s
+' '1.1beta12.40' "$(date +%s)-$$-${tmp##*/}" > "$tmp" &&
    chown 501:501 "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$path"; then
     :
 else

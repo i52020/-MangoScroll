@@ -8,7 +8,8 @@
 #import <dlfcn.h>
 #import <notify.h>
 #import <unistd.h>
-#import <fcntl.h>\n#import <errno.h>
+#import <fcntl.h>
+#import <errno.h>
 #import <sys/file.h>
 #import <stdint.h>
 #import <mach/mach_time.h>
