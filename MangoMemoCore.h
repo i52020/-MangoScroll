@@ -204,6 +204,14 @@ static UIImage *MangoMemoSquare(UIImage *image){
  CGRect crop=CGRectMake(MAX(0,MIN(w-side,cx-side/2)),MAX(0,MIN(h-side,cy-side/2)),side,side);
  CGImageRef cg=CGImageCreateWithImageInRect(image.CGImage,crop);if(!cg)return image;UIImage *out=[UIImage imageWithCGImage:cg];CGImageRelease(cg);return out;
 }
+static NSInteger MangoMemoImageMode(NSDictionary *m){
+ id value=m[@"imageMode"];if([value isKindOfClass:NSNumber.class])return MAX(0,MIN(2,[value integerValue]));
+ if([m[@"contentPhotoOn"] boolValue])return 2;
+ if(m[@"backgroundOn"])return [m[@"backgroundOn"] boolValue]?1:0;
+ id choice=m[@"previewPhoto"];if(m[@"previewAttachmentID"])return 1;
+ if(choice)return [choice integerValue]>=0?1:0;
+ return !MangoMemoAttachments(m).count&&![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"]?1:0;
+}
 @interface MangoMemoBanner : UIView <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) NSArray *items;
 @property(nonatomic,strong) NSMutableArray<UIView *> *cards;
@@ -215,16 +223,23 @@ static UIImage *MangoMemoSquare(UIImage *image){
 @property(nonatomic) NSInteger index;
 @property(nonatomic) CGFloat width,height,gap;
 @property(nonatomic) BOOL moving,wasPreview;
+@property(nonatomic,strong) UIButton *closeAllButton;
 @end
 @implementation MangoMemoBanner
 - (void)close{[self.timer invalidate];self.timer=nil;[self removeFromSuperview];}
+- (void)closeAll:(UIButton *)sender{(void)sender;[self close];}
+- (void)resetCountdown{
+ self.remaining=MangoMemoSeconds();self.last=CACurrentMediaTime();
+ for(NSUInteger i=0;i<self.times.count;i++){self.times[i]=@(self.remaining);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];}
+}
+
 - (void)closeCard:(UIButton *)sender{
  NSUInteger i=sender?(NSUInteger)sender.tag:(NSUInteger)self.index;
  if(i>=self.cards.count)return;
  UIView *card=self.cards[i];[card removeFromSuperview];[self.cards removeObjectAtIndex:i];[self.clocks removeObjectAtIndex:i];[self.times removeObjectAtIndex:i];
  NSMutableArray *items=[self.items mutableCopy];[items removeObjectAtIndex:i];self.items=items;
  if(!self.cards.count){[self close];return;}
- self.index=(NSInteger)i%(NSInteger)self.cards.count;self.remaining=MangoMemoSeconds();self.times[self.index]=@(self.remaining);self.clocks[self.index].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];self.last=CACurrentMediaTime();
+ self.index=(NSInteger)i%(NSInteger)self.cards.count;[self resetCountdown];
  for(NSUInteger j=0;j<self.cards.count;j++){UIVisualEffectView *c=(UIVisualEffectView *)self.cards[j];for(UIView *v in c.contentView.subviews)if([v isKindOfClass:UIButton.class]&&v.accessibilityIdentifier&&[v.accessibilityIdentifier isEqual:@"MangoMemoClose"])v.tag=j;}
  [UIView animateWithDuration:.18 animations:^{[self layoutDeck:0];}];
 }
@@ -236,9 +251,8 @@ static UIImage *MangoMemoSquare(UIImage *image){
  BOOL running=!self.moving&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  if(!self.cards.count||self.index<0||self.index>=(NSInteger)self.cards.count)return;
  if(running)self.remaining=MAX(0,self.remaining-dt);
- self.times[self.index]=@(self.remaining);
- self.clocks[self.index].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];
- if(self.remaining<=0)[self closeCard:nil];
+ for(NSUInteger i=0;i<self.times.count;i++){self.times[i]=@(self.remaining);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];}
+ if(self.remaining<=0)[self close];
 }
 - (void)layoutDeck:(CGFloat)dx{
  NSInteger n=self.cards.count;CGFloat progress=MIN(1,fabs(dx)/MAX(1,self.width*.65));
@@ -247,7 +261,10 @@ static UIImage *MangoMemoSquare(UIImage *image){
  if(j==0){x+=dx;angle+=dx/self.width*.22;}
  else{x+=dx*.12;scale+=progress*.025;angle+=progress*.025;}
  v.center=CGPointMake(self.width/2+x,self.height/2+y);v.transform=CGAffineTransformScale(CGAffineTransformMakeRotation(angle),scale,scale);
+ UIVisualEffectView *card=(UIVisualEffectView *)v;
+ for(UIView *child in card.contentView.subviews)if([child.accessibilityIdentifier isEqualToString:@"MangoMemoCounter"]&&[child isKindOfClass:UILabel.class])((UILabel *)child).text=[NSString stringWithFormat:@"%ld / %ld",(long)j+1,(long)n];
  }
+ self.closeAllButton.hidden=n<=1;if(self.closeAllButton)[self bringSubviewToFront:self.closeAllButton];
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g{CGPoint v=[(UIPanGestureRecognizer *)g velocityInView:self];return self.items.count>1&&fabs(v.x)>fabs(v.y);}
 - (void)pan:(UIPanGestureRecognizer *)g{
@@ -255,17 +272,17 @@ static UIImage *MangoMemoSquare(UIImage *image){
  if(g.state==UIGestureRecognizerStateBegan||g.state==UIGestureRecognizerStateChanged){self.moving=YES;[self layoutDeck:dx];return;}
  if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
  BOOL change=g.state==UIGestureRecognizerStateEnded&&(fabs(dx)>self.width*.23||fabs([g velocityInView:self].x)>550);
- if(change&&self.cards.count){NSInteger n=self.cards.count;self.index=(self.index+(dx<0?1:n-1))%n;self.remaining=MangoMemoSeconds();self.times[self.index]=@(self.remaining);self.clocks[self.index].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];self.last=CACurrentMediaTime();}
+ if(change&&self.cards.count){NSInteger n=self.cards.count;self.index=(self.index+(dx<0?1:n-1))%n;[self resetCountdown];}
  [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.4 options:UIViewAnimationOptionBeginFromCurrentState animations:^{[self layoutDeck:0];} completion:^(BOOL done){self.moving=NO;self.last=CACurrentMediaTime();}];
  }
 }
 @end
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  if(!w||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
- CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat width=MIN(218,safe.size.width-85),height=MIN(220,safe.size.height-35);if(width<130||height<130)return NO;
+ CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat extra=items.count>1?40:0;CGFloat width=MIN(218,safe.size.width-85),height=MIN(220,safe.size.height-35-extra);if(width<130||height<130)return NO;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
  MangoMemoBanner *banner=[MangoMemoBanner new];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;
- CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height);
+ CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-extra-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height+extra);
  for(NSUInteger i=0;i<items.count;i++){
  NSDictionary *m=items[i];UIVisualEffectView *card=[[UIVisualEffectView alloc]initWithEffect:nil];card.frame=CGRectMake(peek,0,width,height);card.layer.cornerRadius=22;card.clipsToBounds=YES;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;[banner addSubview:card];[banner.cards addObject:card];
  CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.99 alpha:.90].CGColor,(id)[UIColor colorWithRed:1 green:.80 blue:.88 alpha:.78].CGColor];[card.contentView.layer insertSublayer:g atIndex:0];
@@ -277,10 +294,10 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  id preference=m[@"previewPhoto"];NSInteger selected=[preference integerValue];
  NSDictionary *album=nil,*contentAlbum=nil;NSMutableArray *visibleAttachments=[NSMutableArray array];
  for(NSDictionary *att in allAttachments){if([att[@"id"] isEqual:m[@"previewAttachmentID"]])album=att;if([att[@"id"] isEqual:m[@"contentAttachmentID"]])contentAlbum=att;if(![att[@"imageOnly"] boolValue]) [visibleAttachments addObject:att];}
- BOOL contentOn=[m[@"contentPhotoOn"] boolValue];NSInteger contentChoice=[m[@"contentPhoto"] integerValue];
+ NSInteger imageMode=MangoMemoImageMode(m);BOOL contentOn=imageMode==2;NSInteger contentChoice=[m[@"contentPhoto"] integerValue];
  if(contentOn&&contentAlbum)[visibleAttachments removeObject:contentAlbum];
  NSArray *attachments=visibleAttachments;
- BOOL backgroundOn=m[@"backgroundOn"]?[m[@"backgroundOn"] boolValue]:(album||(selected>=0&&(preference||(!attachments.count&&![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"]))));
+ BOOL backgroundOn=imageMode==1;
  if(backgroundOn){
  NSUInteger pick=selected>=1&&selected<=8?(NSUInteger)(selected-1):arc4random_uniform(8);
  UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.76;bg.userInteractionEnabled=NO;
@@ -313,7 +330,10 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+4;}
  files.contentSize=CGSizeMake(inner,fy);
  }
- UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu / %lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];
+ UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu / %lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.accessibilityIdentifier=@"MangoMemoCounter";counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];
+ }
+ if(items.count>1){
+ UIButton *all=[UIButton buttonWithType:UIButtonTypeSystem];all.frame=CGRectMake((total-104)/2,height+10,104,30);all.backgroundColor=[UIColor colorWithRed:1 green:.91 blue:.96 alpha:.95];all.layer.cornerRadius=15;all.layer.borderWidth=.7;all.layer.borderColor=UIColor.whiteColor.CGColor;all.tintColor=[UIColor colorWithRed:.59 green:.22 blue:.39 alpha:1];[all setTitle:@"×  全部关闭" forState:UIControlStateNormal];[all setTitleColor:all.tintColor forState:UIControlStateNormal];all.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];all.accessibilityLabel=@"关闭全部备忘录提醒";[all addTarget:banner action:@selector(closeAll:) forControlEvents:UIControlEventTouchUpInside];[banner addSubview:all];banner.closeAllButton=all;
  }
  UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:banner action:@selector(pan:)];pan.delegate=banner;[banner addGestureRecognizer:pan];[banner layoutDeck:0];
  [w addSubview:banner];mangoReminderBanner=banner;banner.remaining=MangoMemoSeconds();banner.last=CACurrentMediaTime();for(UILabel *l in banner.clocks)l.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];return YES;
