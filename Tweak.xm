@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.37"
+#define MANGO_INSTALL_VERSION @"1.1beta12.38"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1230,6 +1230,7 @@ static NSDictionary *config(void){
   if(!stored[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
  }
+ id localSpeed=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoLocalScrollSpeed"];if([localSpeed isKindOfClass:NSNumber.class])d[@"speed"]=localSpeed;
  // Migrate the old default timed video mode. Explicit selections made in the new settings are retained.
  if(video&&[d[@"mode"] integerValue]==1&&![stored[@"modeExplicit"] boolValue])d[@"mode"]=@4;
  BOOL globalOff=[enabled isKindOfClass:NSNumber.class]&&![enabled boolValue];
@@ -2681,6 +2682,8 @@ static NSString *MangoCareStoreRoot(void){
  NSString *dir=mirror?[mirror stringByDeletingLastPathComponent]:@"/var/mobile/Library/Preferences";
  return [dir stringByAppendingPathComponent:@"com.mango.scroll.carememo"];
 }
+static BOOL MangoMemoShared(void){id v=MangoSharedSnapshot(Domain)[@"MemoShared"];return !v||[v boolValue];}
+static NSString *MangoMemoStorageRoot(void){return MangoMemoShared()?MangoCareStoreRoot():[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MangoScroll/IndependentMemo"];}
 @interface MangoCareStore : NSObject
 + (instancetype)shared;
 - (id)objectForKey:(NSString *)key;
@@ -2697,7 +2700,7 @@ static NSString *MangoCareStoreRoot(void){
 @implementation MangoCareStore
 + (instancetype)shared{static MangoCareStore *s;static dispatch_once_t once;dispatch_once(&once,^{s=[MangoCareStore new];});return s;}
 - (id)access:(NSString *)key value:(id)value write:(BOOL)write{
- NSString *root=MangoCareStoreRoot();NSFileManager *fm=NSFileManager.defaultManager;
+ NSString *root=[key hasPrefix:@"MangoMemo"]?MangoMemoStorageRoot():MangoCareStoreRoot();NSFileManager *fm=NSFileManager.defaultManager;
  [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
  int fd=open([[root stringByAppendingPathComponent:@"store.lock"] fileSystemRepresentation],O_CREAT|O_RDWR,0600);
  if(fd<0)return [NSUserDefaults.standardUserDefaults objectForKey:key];
@@ -3907,6 +3910,13 @@ static BOOL MangoDesktopVisible(void){
  NSMutableArray<UIView *> *rows=[NSMutableArray arrayWithArray:@[icon,title,subtitle,self.choices]];
  if(MangoDouyin())self.choices.hidden=YES;
  [rows addObjectsFromArray:@[self.hint,start]];
+ UILabel *speedLabel=[self label:@"" size:13 bold:YES];
+ UISlider *slider=[UISlider new];slider.minimumValue=1;slider.maximumValue=100;slider.value=MAX(1,MIN(100,([config()[@"speed"] doubleValue]-10)/390*99+1));slider.minimumTrackTintColor=[UIColor colorWithRed:.88 green:.43 blue:.68 alpha:1];slider.maximumTrackTintColor=[UIColor colorWithRed:1 green:.81 blue:.91 alpha:.8];
+ UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc]initWithSize:CGSizeMake(30,30)];
+ UIImage *thumb=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){CGRect rect=CGRectMake(2,2,26,26);UIBezierPath *p=[UIBezierPath bezierPathWithOvalInRect:rect];[[UIColor colorWithRed:1 green:.94 blue:.98 alpha:1] setFill];[p fill];[[UIColor colorWithRed:.88 green:.65 blue:.82 alpha:1] setStroke];p.lineWidth=1;[p stroke];[[UIColor whiteColor] setFill];[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(8,5,14,7)] fill];}];
+ [slider setThumbImage:thumb forState:UIControlStateNormal];speedLabel.text=[NSString stringWithFormat:@"滑动速度 · %.0f%%",slider.value];
+ [slider addAction:[UIAction actionWithHandler:^(UIAction *a){UISlider *s=(UISlider *)a.sender;CGFloat v=10+(s.value-1)*390/99;speed=v;[NSUserDefaults.standardUserDefaults setDouble:v forKey:@"MangoLocalScrollSpeed"];speedLabel.text=[NSString stringWithFormat:@"滑动速度 · %.0f%%",s.value];}] forControlEvents:UIControlEventValueChanged];
+ UIStackView *speedRow=[[UIStackView alloc]initWithArrangedSubviews:@[[self label:@"慢" size:12 bold:NO],slider,[self label:@"快" size:12 bold:NO]]];speedRow.axis=UILayoutConstraintAxisHorizontal;speedRow.spacing=8;speedRow.alignment=UIStackViewAlignmentCenter;[rows addObjectsFromArray:@[speedLabel,speedRow]];
  if(MangoDouyin()||MangoNovelApp()){
   self.timerEntry=[self timerButton:@"" action:@selector(showTimer)];
   [self.timerEntry setImage:[UIImage systemImageNamed:@"clock.badge.checkmark"]?:[UIImage systemImageNamed:@"clock"] forState:UIControlStateNormal];
@@ -4059,10 +4069,10 @@ static BOOL MangoRectValid(CGRect r){
 - (NSArray<NSValue *> *)keyboardObstacles:(UIWindow *)w{
  NSMutableArray<NSValue *> *rects=[NSMutableArray array];
  CGRect bounds=w.bounds;
- if(self.keyboardReported&&self.keyboardFrameKnown){
+ if(self.keyboardFrameKnown){
   CGRect r=[w convertRect:self.keyboardScreenFrame fromCoordinateSpace:w.screen.coordinateSpace];
   r=CGRectIntersection(r,bounds);
-  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-8,-8)]];
+  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-20,-20)]];
  }
  // Layout guide covers docked and floating keyboards, including keyboard frame
  // changes not delivered to this particular window. Ignore the resting safe-area strip.
@@ -4070,7 +4080,7 @@ static BOOL MangoRectValid(CGRect r){
  guide.followsUndockedKeyboard=YES;
  CGRect g=CGRectIntersection(guide.layoutFrame,bounds);
  if(MangoRectValid(g)&&g.size.height>MAX(12,w.safeAreaInsets.bottom+8)){
-  [rects addObject:[NSValue valueWithCGRect:CGRectInset(g,-8,-8)]];
+  [rects addObject:[NSValue valueWithCGRect:CGRectInset(g,-20,-20)]];
  }
  // Check keyboard windows owned by this scene as an additional source.
  for(UIWindow *kw in w.windowScene.windows){
@@ -4078,7 +4088,7 @@ static BOOL MangoRectValid(CGRect r){
   NSString *name=NSStringFromClass(kw.class);
   if(![name containsString:@"RemoteKeyboard"]&&![name containsString:@"KeyboardWindow"])continue;
   CGRect r=CGRectIntersection([kw convertRect:kw.bounds toWindow:w],bounds);
-  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-8,-8)]];
+  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-20,-20)]];
  }
  return rects;
 }
@@ -4113,7 +4123,7 @@ static BOOL MangoRectValid(CGRect r){
 - (void)place:(UIWindow *)w {
  if(!w||!self.button)return;
  CGRect r=[self safeBounds:w];
- BOOL compact=!self.desktopExpanded&&!MangoDesktopProcess();
+ BOOL compact=!self.desktopExpanded;
  CGFloat width=compact?22:48,height=compact?48:48;
  CGFloat h=MAX(0,r.size.height-height);
  NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
@@ -4130,9 +4140,9 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)scheduleCollapse{
  NSUInteger token=++self.collapseToken;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   if(token!=self.collapseToken||!self.eligible)return;
-  if(self.button.tracking){[self scheduleCollapse];return;}
+  if(self.button.tracking||mangoMemoSettingsOpen){[self scheduleCollapse];return;}
   self.desktopExpanded=NO;
   UIWindow *w=self.button.window;
   if(w)[UIView animateWithDuration:.20 animations:^{[self place:w];}];
@@ -4321,7 +4331,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.37 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.38 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];

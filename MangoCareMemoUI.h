@@ -62,7 +62,11 @@
 - (void)render{
  MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
  if(self.page==9){
-  [self header:@"小芒同学" sub:@"本机共享 · 轻轻陪伴"];[self addButton:@"♡ 小芒关心你" block:^{[ws go:0];}];[self addButton:@"小芒备忘录" block:^{[ws go:5];}];[self addButton:@"关闭" block:^{[ws closePanel];}];
+  [self header:@"芒果自动滑动" sub:@"暖心陪伴 · 随手记录"];
+  UIButton *close=[self button:@"" selected:NO block:^{[ws closePanel];}];[close setImage:[UIImage systemImageNamed:@"xmark.circle"] forState:UIControlStateNormal];close.tintColor=[self ink];[self.stack insertArrangedSubview:close atIndex:0];
+  NSArray *titles=@[@"小芒关心你",@"小芒备忘录"],*icons=@[@"heart",@"note.text"],*subs=@[@"定时提醒 · 温柔陪伴",@"随手记录 · 定时提醒"];
+  for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[self button:titles[i] selected:NO block:^{[ws go:page];}];[b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];b.tintColor=[self ink];b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;b.contentEdgeInsets=UIEdgeInsetsMake(0,14,0,14);[self.stack addArrangedSubview:b];[self.stack addArrangedSubview:[self caption:subs[i]]];}
+  self.stack.spacing=10;
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
   [self switchRow:@"启用暖心提醒" on:![d boolForKey:@"MangoCareOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}];

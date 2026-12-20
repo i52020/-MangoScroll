@@ -8,7 +8,7 @@ static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
 static CFTimeInterval mangoMemoNextCheck=0;
 static NSString *MangoMemoRoot(void){
- NSString *p=[MangoCareStoreRoot() stringByAppendingPathComponent:@"Memos"];
+ NSString *p=[MangoMemoStorageRoot() stringByAppendingPathComponent:@"Memos"];
  return p;
 }
 static NSArray *MangoMemoItems(void){
