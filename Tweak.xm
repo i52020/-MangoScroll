@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.24"
+#define MANGO_INSTALL_VERSION @"1.1beta12.25"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -766,6 +766,7 @@ static NSInteger MangoAWEModelKind(id model){
 // Coupon shopping cards are distinct from ordinary product-linked videos.
 static BOOL MangoDouyinFeedSurface(UIScrollView *v);
 static BOOL MangoDouyinMessageSurface(UIScrollView *v);
+static BOOL MangoDouyinPlayerOnSurface(UIScrollView *v);
 static NSUInteger MangoCouponLabel(NSString *raw){
  if(![raw isKindOfClass:NSString.class])return 0;
  NSString *t=[[raw componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@""];
@@ -847,7 +848,8 @@ static NSInteger MangoSpecialCard(UIScrollView *scroll,UIView *cell){
   flags|=MangoCouponMarkers(root,w,r);kind=MangoSpecialCardKind(flags);
  }
  if(!kind){flags|=MangoCouponMarkers(w,w,r);kind=MangoSpecialCardKind(flags);}
- mangoCouponProbe=[NSString stringWithFormat:@"%@ · 标记 %lu",kind==6?@"命中24小时精选热点":kind==5?@"命中商品卡":@"未确认商品卡或热点卡",(unsigned long)flags];
+ if(!kind&&MangoAWECenterCell(cell,scroll)&&[NSStringFromClass(cell.class) isEqualToString:@"AWESpecialCardTemplatePureCell"]&&MangoAWEInteger(MangoAWECellModel(cell),@"awemeType")==145&&(flags&6)==6&&!MangoDouyinPlayerOnSurface(scroll))kind=7;
+ mangoCouponProbe=[NSString stringWithFormat:@"%@ · 标记 %lu",kind==7?@"命中特殊推荐卡145（无可见播放器）":kind==6?@"命中24小时精选热点":kind==5?@"命中商品卡":@"未确认商品卡或热点卡",(unsigned long)flags];
  return kind;
 }
 static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *recognized){
@@ -888,7 +890,7 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   }
   id model=models.count==1?models.anyObject:nil;NSInteger kind=MangoAWEModelKind(model);
   NSInteger cardKind=MangoSpecialCard(scroll,cell);
-  if(cardKind){mangoShareRecentAutoToken=0; mangoShareStatus=@"当前为特殊推荐卡，跳过分享辅助";kind=cardKind;[markers addObject:cardKind==6?@"hotCard":@"couponCard"];if(!cell)cell=scroll;}
+  if(cardKind){mangoShareRecentAutoToken=0; mangoShareStatus=@"当前为特殊推荐卡，跳过分享辅助";kind=cardKind;[markers addObject:cardKind==7?@"specialCard145":cardKind==6?@"hotCard":@"couponCard"];if(!cell)cell=scroll;}
   // The exact feed live badges are usable even without the model.
   // A large album-specific rendering view inside the center cell also
   // provides positive photo evidence; never infer a photo merely from no player.
@@ -914,14 +916,14 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
  }
  if(!mangoStaticConfirmed||(!mangoStaticModel&&!mangoTimedAnchor))return NO;
  *recognized=YES;
- NSString *kind=mangoTimedKind==6?@"精选热点卡":mangoTimedKind==5?@"商品卡":mangoTimedKind==4?@"广告":mangoTimedKind==2?@"直播":mangoTimedKind==3?@"动图":@"图文";
+ NSString *kind=mangoTimedKind==7?@"特殊推荐卡":mangoTimedKind==6?@"精选热点卡":mangoTimedKind==5?@"商品卡":mangoTimedKind==4?@"广告":mangoTimedKind==2?@"直播":mangoTimedKind==3?@"动图":@"图文";
  mangoAWEContent=[NSString stringWithFormat:@"已确认%@",kind];
  if(mangoStaticConsumed){mangoVideoStatus=[NSString stringWithFormat:@"%@：等待下一条作品",kind];return NO;}
  double dwell=(mangoTimedKind==5||mangoTimedKind==6)?5.0:mangoTimedKind==4?1.0:(double)interval;
  double remaining=MAX(0,dwell-(now-mangoStaticSince));
  mangoVideoStatus=[NSString stringWithFormat:@"%@：剩余 %.1f 秒",kind,remaining];
  mangoStaticReady=remaining<=0;
- if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==6?8:mangoTimedKind==5?7:mangoTimedKind==4?5:mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
+ if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==7?9:mangoTimedKind==6?8:mangoTimedKind==5?7:mangoTimedKind==4?5:mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
  return mangoStaticReady;
 }
 static NSHashTable *mangoTTEngines;
@@ -1641,7 +1643,7 @@ static void MangoHUDRender(void){
   UIImageSymbolConfiguration *symbols=[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold];
   [mangoCountdownHUD.pauseButton setImage:[UIImage systemImageNamed:mangoHUDPaused?@"play.fill":@"pause.fill" withConfiguration:symbols] forState:UIControlStateNormal];
  }
- [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==8?@"精选热点卡":mangoHUDKind==7?@"商品卡":mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
+ [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==9?@"特殊推荐卡":mangoHUDKind==8?@"精选热点卡":mangoHUDKind==7?@"商品卡":mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
  if(![v isKindOfClass:UICollectionView.class])return NO;
@@ -2675,9 +2677,36 @@ static void MangoCareTick(CFTimeInterval now,UIWindow *w){
  if([NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareOff"]||(mangoCareSent&&[NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareRepeatOff"])||mangoHUDPaused||!w||dt<=0||dt>.25)return;
  mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)){mangoCareElapsed=0;mangoCareSent=YES;MangoCareShow(w);}
 }
+// Resolve a nested recommendation card's scroll view to its enclosing full-screen feed.
+static UIScrollView *MangoWatchFeedOwner(UIView *origin,UIWindow *w){
+ if(!origin||!w||origin.window!=w)return nil;
+ UIScrollView *best=nil;
+ for(UIView *p=origin;p&&p!=w;p=p.superview){
+  if(![p isKindOfClass:UIScrollView.class])continue;
+  UIScrollView *v=(UIScrollView *)p;
+  if(!usable(v,NO)||MangoDouyinMessageSurface(v)||!MangoDouyinFeedSurface(v))continue;
+  CGRect r=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);
+  if(CGRectIsEmpty(r)||CGRectIsNull(r)||r.size.height<w.bounds.size.height*.45||r.size.width<w.bounds.size.width*.65)continue;
+  UIView *cell=MangoAWECurrentCell(v);
+  if(!MangoAWECenterCell(cell,v))continue;
+  NSString *name=NSStringFromClass(v.class).lowercaseString;
+  if([name containsString:@"awefeed"]||[name containsString:@"awemefeed"]||[name containsString:@"awerecommend"]||[name containsString:@"awemedetail"]||MangoAWEFeedController(v))best=v;
+ }
+ return best;
+}
+static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
+ if(!w)return nil;
+ for(NSNumber *y in @[@.50,@.40,@.60]){
+  CGPoint p=CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue);
+  UIView *hit=[w hitTest:p withEvent:nil];UIScrollView *v=MangoWatchFeedOwner(hit,w);
+  if(v)return v;
+ }
+ return nil;
+}
 @implementation MangoScrollDriver
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
+ if(MangoDouyin()&&mangoVideoOnly&&!axisX&&sign>0&&v.window&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(owner)v=owner;}
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>5||(m==5&&(!MangoNovelApp()||axisX||sign<=0||!MangoNovelReaderSurface(v)))||!usable(v,axisX)){
   if(m==5)mangoNovelStatus=@"未识别纵向连续阅读区";
   return NO;
@@ -2718,7 +2747,8 @@ static void MangoCareTick(CFTimeInterval now,UIWindow *w){
   else if([NSStringFromClass(candidate.class) isEqualToString:@"AWEIMTabSkeletonCollectionView"])candidate=nil;
  }
  if(MangoDouyin()&&mangoVideoOnly){
-  if(!candidate||!MangoDouyinFeedSurface(candidate)||MangoDouyinMessageSurface(candidate))candidate=MangoShareFeedAtCenter(window);
+  UIScrollView *owner=MangoWatchFeedOwner(candidate,window);if(owner)candidate=owner;
+  if(!candidate||!MangoDouyinFeedSurface(candidate)||MangoDouyinMessageSurface(candidate))candidate=MangoWatchFeedAtCenter(window)?:MangoShareFeedAtCenter(window);
   if(!candidate){mangoAWELastStart=@"看完就滑：未找到当前视频信息流";return NO;}
   return [self startIn:candidate axisX:NO direction:sign velocity:150];
  }
@@ -2850,6 +2880,7 @@ static void MangoCareTick(CFTimeInterval now,UIWindow *w){
   UIScrollView *feed=MangoShareFeedAtHit(window,[window hitTest:mangoTouchOrigin withEvent:nil]);
   if(feed)candidate=feed;
  }
+ if(MangoDouyin()&&mangoVideoOnly&&!axisX&&(!candidate||!MangoDouyinMessageSurface(candidate))){UIScrollView *owner=MangoWatchFeedOwner(mangoTouchView,window)?:MangoWatchFeedOwner(candidate,window);if(owner)candidate=owner;}
  if(!candidate){mangoGestureStatus=@"识别手势，但当前页面未找到可滚动区域";return;}
  // A downward finger swipe on a vertical Douyin video feed is a request
  // to revisit the previous work, never to start reverse autoplay.
@@ -4141,7 +4172,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.24 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.25 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
