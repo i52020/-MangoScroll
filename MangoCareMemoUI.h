@@ -5,8 +5,22 @@
 @property(nonatomic) CGFloat rowsHeight;
 @property(nonatomic,weak) UIButton *memoRail;
 @property(nonatomic,weak) UIScrollView *railViewport;
+@property(nonatomic,copy) NSString *diagGeometry;
+@property(nonatomic) NSInteger diagGestureState;
+@property(nonatomic) BOOL diagHasGesture;
 @end
 @implementation MangoMemoRowsScroll
+- (instancetype)initWithFrame:(CGRect)frame{
+ if((self=[super initWithFrame:frame]))[self.panGestureRecognizer addTarget:self action:@selector(mangoRecordPan:)];
+ return self;
+}
+- (void)mangoRecordPan:(UIPanGestureRecognizer *)pan{
+ UIGestureRecognizerState state=pan.state;
+ if(state==UIGestureRecognizerStateChanged)return;
+ if(self.diagHasGesture&&self.diagGestureState==state)return;
+ self.diagHasGesture=YES;self.diagGestureState=state;
+ MangoDiagEvent(@"列表手势",[NSString stringWithFormat:@"列表#%@ state=%ld offset=%.1f content=%.1f viewport=%.1f enabled=%d",MangoDiagID(self),(long)state,self.contentOffset.y,self.contentSize.height,self.bounds.size.height,self.scrollEnabled]);
+}
 - (BOOL)touchesShouldCancelInContentView:(UIView *)view{
  if(view==self.memoRows||[view isDescendantOfView:self.memoRows])return YES;
  return [super touchesShouldCancelInContentView:view];
@@ -19,9 +33,20 @@
  CGSize size=CGSizeMake(width,self.rowsHeight);
  if(!CGSizeEqualToSize(self.contentSize,size))self.contentSize=size;
  if(self.memoRail&&self.railViewport)MangoUpdateSideReturnForViewport(self.memoRail,self.railViewport,self);
+ NSString *geometry=[NSString stringWithFormat:@"content=%.0f viewport=%.0f width=%.0f enabled=%d outer=%d",self.contentSize.height,self.bounds.size.height,width,self.scrollEnabled,[self.superview.superview isKindOfClass:UIScrollView.class]];
+ if(![self.diagGeometry isEqualToString:geometry]&&self.bounds.size.height>1){self.diagGeometry=geometry;MangoDiagEvent(@"列表布局",[NSString stringWithFormat:@"列表#%@ %@ offset=%.1f",MangoDiagID(self),geometry,self.contentOffset.y]);}
 }
 @end
 
+// One manager per injected process; UIKit presentation operations run on main.
+@class MangoCareMemoPanel;
+static __weak MangoCareMemoPanel *mangoManagerActive;
+static NSInteger mangoManagerPhase=0; // 0 idle, 1 opening, 2 visible, 3 closing
+static NSUInteger mangoManagerSerial=0,mangoManagerRequests=0,mangoManagerCreated=0,mangoManagerBlocked=0,mangoManagerClosed=0;
+static NSString *MangoManagerPhaseText(void){return @[@"空闲",@"打开中",@"显示中",@"关闭中"][MAX(0,MIN(3,mangoManagerPhase))];}
+static NSString *MangoMemoManagerSummary(void){
+ return [NSString stringWithFormat:@"\n备忘录窗口：%@ · 活动实例=%d · 当前#%@ · 请求=%lu 创建=%lu 拦截=%lu 关闭=%lu",MangoManagerPhaseText(),mangoManagerActive!=nil,MangoDiagID(mangoManagerActive),(unsigned long)mangoManagerRequests,(unsigned long)mangoManagerCreated,(unsigned long)mangoManagerBlocked,(unsigned long)mangoManagerClosed];
+}
 // Settings navigation is shared by the compact list and the separate memo manager.
 @interface MangoCareMemoPanel : MangoGlassSheet <UIDocumentPickerDelegate,PHPickerViewControllerDelegate>
 @property(nonatomic) NSInteger page;
@@ -38,6 +63,10 @@
 @property(nonatomic,copy) NSString *diagnosticText;
 @property(nonatomic) BOOL diagnosticCopied;
 @property(nonatomic) BOOL memoManager,presentingMemoManager;
+@property(nonatomic) NSUInteger managerSerial;
+@property(nonatomic) BOOL managerFinished;
+@property(nonatomic,copy) NSString *managerDiagnosticID;
+@property(nonatomic,copy) NSString *memoLayoutDiagnostic;
 @property(nonatomic,weak) MangoCareMemoPanel *managerParent;
 @property(nonatomic,strong) UIStackView *memoOuterStack;
 @property(nonatomic,strong) UIStackView *memoFixedStack;
@@ -90,26 +119,75 @@
 }
 - (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
 - (void)go:(NSInteger)p{if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
+- (void)finishMemoManager:(NSString *)reason{
+ if(!self.memoManager||self.managerFinished)return;
+ self.managerFinished=YES;
+ MangoCareMemoPanel *parent=self.managerParent;
+ if(mangoManagerActive==self&&self.managerSerial==mangoManagerSerial){
+  mangoManagerActive=nil;mangoManagerPhase=0;mangoManagerClosed++;
+ }
+ MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 关闭完成 %@ · %@",self.managerDiagnosticID?:@"—",reason,MangoDiagWindow(parent.viewIfLoaded.window)]);
+ parent.card.hidden=NO;parent.presentingMemoManager=NO;
+ mangoMemoSettingsOpen=parent!=nil&&parent.viewIfLoaded.window!=nil;
+ if(parent&&parent.page==5&&!parent.closing)[parent render];
+}
+- (void)viewDidAppear:(BOOL)animated{
+ [super viewDidAppear:animated];
+ if(self.memoManager&&mangoManagerActive==self&&mangoManagerPhase==1){
+  mangoManagerPhase=2;MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 已显示 · %@",self.managerDiagnosticID,MangoDiagWindow(self.view.window)]);
+ }
+}
+- (void)viewDidDisappear:(BOOL)animated{
+ [super viewDidDisappear:animated];
+ if(self.memoManager&&!self.managerFinished){
+  // A picker/editor may temporarily cover this controller. Only release
+  // the slot when UIKit has actually detached the presented controller.
+  if(self.isBeingDismissed||!self.presentingViewController){
+   if(mangoManagerActive==self)mangoManagerPhase=3;
+   __weak typeof(self) ws=self;
+   dispatch_async(dispatch_get_main_queue(),^{MangoCareMemoPanel *p=ws;if(p&&!p.presentingViewController)[p finishMemoManager:@"外部关闭"];});
+  }
+ }
+}
+- (void)dealloc{
+ if(self.memoManager)MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 销毁",self.managerDiagnosticID?:@"—"]);
+}
 - (void)closePanel{
- if(self.closing)return;self.closing=YES;[self.view endEditing:YES];
+ if(self.closing){if(self.memoManager)MangoDiagEvent(@"防重入",@"拦截重复关闭");return;}
+ if(!self.memoManager&&mangoManagerActive&&mangoManagerActive.managerParent==self){MangoDiagEvent(@"防重入",@"管理窗口活动时拦截父窗口关闭");return;}
+ self.closing=YES;[self.view endEditing:YES];
  if(self.memoManager){
-  MangoCareMemoPanel *parent=self.managerParent;
-  [self dismissViewControllerAnimated:YES completion:^{
-   parent.card.hidden=NO;parent.presentingMemoManager=NO;
-   mangoMemoSettingsOpen=parent!=nil&&parent.view.window!=nil;
-   if(parent&&parent.page==5)[parent render];
-  }];return;
+  if(mangoManagerActive==self)mangoManagerPhase=3;
+  MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 开始关闭 · %@",self.managerDiagnosticID,MangoDiagWindow(self.view.window)]);
+  [self dismissViewControllerAnimated:NO completion:^{[self finishMemoManager:@"用户关闭"];}];return;
  }
  UIView *parent=self.parentCard;[self dismissViewControllerAnimated:YES completion:^{parent.hidden=NO;mangoMemoSettingsOpen=NO;}];
 }
 - (void)openMemoManager{
- if(self.memoManager||self.page!=5||self.closing||self.presentingMemoManager||self.presentedViewController||self.isBeingDismissed||!self.view.window)return;
+ if(!NSThread.isMainThread){__weak typeof(self) ws=self;dispatch_async(dispatch_get_main_queue(),^{[ws openMemoManager];});return;}
+ mangoManagerRequests++;
+ if(!mangoManagerActive&&mangoManagerPhase!=0){mangoManagerPhase=0;MangoDiagEvent(@"窗口生命周期",@"清理已释放的管理器状态");}
+ if(mangoManagerActive||mangoManagerPhase!=0||self.memoManager||self.page!=5||self.closing||self.presentingMemoManager||self.presentedViewController||self.isBeingPresented||self.isBeingDismissed||!self.view.window||self.card.hidden){
+  mangoManagerBlocked++;MangoDiagEvent(@"防重入",[NSString stringWithFormat:@"拦截展开 parent#%@ active#%@ phase=%@ local=%d presented=%d hidden=%d",MangoDiagID(self),MangoDiagID(mangoManagerActive),MangoManagerPhaseText(),self.presentingMemoManager,self.presentedViewController!=nil,self.card.hidden]);return;
+ }
  self.presentingMemoManager=YES;
  MangoCareMemoPanel *manager=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
  manager.memoManager=YES;manager.managerParent=self;manager.page=5;manager.targetWindow=self.view.window?:self.targetWindow;
+ manager.managerSerial=++mangoManagerSerial;manager.managerDiagnosticID=MangoDiagID(manager);
+ mangoManagerActive=manager;mangoManagerPhase=1;mangoManagerCreated++;
+ MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 创建 parent#%@ · %@",manager.managerDiagnosticID,MangoDiagID(self),MangoDiagWindow(self.view.window)]);
  manager.modalPresentationStyle=UIModalPresentationOverFullScreen;manager.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+ // Avoid cross-dissolve flash in SpringBoard; do not create a UIWindow or change key status.
  self.card.hidden=YES;
- [self presentViewController:manager animated:YES completion:nil];
+ [self presentViewController:manager animated:NO completion:^{
+  if(mangoManagerActive==manager&&mangoManagerPhase==1){mangoManagerPhase=2;MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 展开完成",manager.managerDiagnosticID]);}
+ }];
+ // Recover only a presentation which never attached, not a slow close or a child picker.
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+  if(mangoManagerActive==manager&&mangoManagerPhase==1&&!manager.presentingViewController&&!manager.viewIfLoaded.window&&self.presentedViewController!=manager){
+   MangoDiagEvent(@"异常事件",@"管理器未挂载，恢复父窗口");[manager finishMemoManager:@"打开失败"];
+  }
+ });
 }
 - (void)navClose{
  if(self.imports){[self error:@"附件正在导入，请稍后关闭。"];return;}
@@ -256,6 +334,8 @@
  // Only extremely short layouts use the ordinary outer scroll to keep
  // all controls reachable. Both list and outer scroll remain enabled there.
  [self mountMemoStackInOuterScroll:outer];
+ NSString *layout=[NSString stringWithFormat:@"panel#%@ manager=%d outer=%d rows=%lu height=%.0f",MangoDiagID(self),self.memoManager,outer,(unsigned long)self.memoListCount,self.memoListHeight.constant];
+ if(![self.memoLayoutDiagnostic isEqualToString:layout]){self.memoLayoutDiagnostic=layout;MangoDiagEvent(@"列表布局",layout);}
 }
 - (void)viewDidLayoutSubviews{
  [self layoutMemoListViewport];
@@ -286,7 +366,10 @@
  for(NSString *raw in [info componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]){
   if(!raw.length)continue;
   NSString *next=nil;
-  if([raw hasPrefix:@"备忘录存储："]||[raw hasPrefix:@"共享访问组件："]||[raw hasPrefix:@"存储根目录："])next=@"存储与共享";
+  if([raw hasPrefix:@"备忘录窗口："]||[raw hasPrefix:@"窗口与状态栏："])next=@"窗口与状态栏";
+  else if([raw hasPrefix:@"悬浮详情："])next=@"悬浮运行详情";
+  else if([raw hasPrefix:@"最近运行事件："])next=@"最近100条关键事件";
+  else if([raw hasPrefix:@"备忘录存储："]||[raw hasPrefix:@"共享访问组件："]||[raw hasPrefix:@"存储根目录："])next=@"存储与共享";
   else if([raw hasPrefix:@"备忘录："]||[raw hasPrefix:@"统一提醒："]||[raw hasPrefix:@"独立提醒："]||[raw hasPrefix:@"关心提醒："]||[raw hasPrefix:@"悬浮："])next=@"提醒与悬浮";
   else if([raw hasPrefix:@"模式："]||[raw hasPrefix:@"快手模式："]||[raw hasPrefix:@"容器："]||[raw hasPrefix:@"启动："]||[raw hasPrefix:@"翻页："])next=@"滑动运行";
   else if([raw hasPrefix:@"作品："]||[raw hasPrefix:@"原生接口："]||[raw hasPrefix:@"TT："])next=@"作品与播放器";
@@ -350,7 +433,8 @@
   [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
  
  }else if(self.page==10){
-  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.58 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.59 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  info=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
   [self header:@"运行诊断" sub:@"仅显示运行状态，不包含备忘录正文"];
   UIButton *copy=[self button:self.diagnosticCopied?@"✓ 已复制 · 再次复制":@"复制完整诊断信息" selected:YES block:^{UIPasteboard.generalPasteboard.string=info;ws.diagnosticCopied=YES;[ws render];}];
   [copy setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];copy.tintColor=[self ink];[self.stack addArrangedSubview:copy];

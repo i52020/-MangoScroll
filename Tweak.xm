@@ -5,6 +5,7 @@
 #import <objc/message.h>
 #import <math.h>
 #import "MangoReturnRail.h"
+#import "MangoRunDiagnostics.h"
 
 @interface MangoReturnScrollView : UIScrollView
 @property(nonatomic,weak) UIButton *sideReturn;
@@ -27,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.58"
+#define MANGO_INSTALL_VERSION @"1.1beta12.59"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -4531,13 +4532,13 @@ static UIView *MangoCredits(void){
 - (void)showDiagnostics{
  if(self.presentedViewController)return;
  NSString *info=[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];
- UIPasteboard.generalPasteboard.string=info;
+ UIPasteboard.generalPasteboard.string=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
  MangoCareMemoPanel *report=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
  report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=self.view.window;report.parentCard=self.glassCard;
  self.glassCard.hidden=YES;[self presentViewController:report animated:YES completion:nil];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
- if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];self.hint.text=@"诊断信息已复制";}
+ if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=[[[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()] stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];self.hint.text=@"诊断信息已复制";}
 }
 - (void)refreshWatchChoice{BOOL on=MangoWatchEnabled();self.watchChoice.on=on;self.watchNote.text=on?@"普通视频播放结束后切换":@"按设定倒计时自动切换";}
 - (void)watchChanged:(UISwitch *)sender{if(sender.on!=MangoWatchEnabled())[self toggleVideoOnly:nil];[self refreshWatchChoice];}
@@ -4706,6 +4707,11 @@ static BOOL MangoRectValid(CGRect r){
  }
  return best;
 }
+- (void)recordEdgeState:(UIWindow *)w{
+ if(self.edgeDragging)return;
+ NSString *state=[NSString stringWithFormat:@"按钮#%@ instance=%d %@ hidden=%d frame=%@ keyboard=%d known=%d moving=%d orientation=%ld · %@",MangoDiagID(self.button),self.button.superview!=nil,self.desktopExpanded?@"展开":@"收纳",self.button?self.button.hidden:YES,NSStringFromCGRect(self.button.frame),self.keyboardReported,self.keyboardFrameKnown,self.keyboardTransition,(long)(w?w.windowScene.interfaceOrientation:0),MangoDiagWindow(w)];
+ if(![mangoDiagEdgeState isEqualToString:state]){mangoDiagEdgeState=state;MangoDiagEvent(@"芒果悬浮",state);}
+}
 - (void)place:(UIWindow *)w {
  if(!w||!self.button)return;
  CGRect r=[self safeBounds:w];
@@ -4718,12 +4724,13 @@ static BOOL MangoRectValid(CGRect r){
  BOOL left=[p[@"left"] boolValue];
  CGRect desired=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-width),CGRectGetMinY(r)+h*f,width,height);
  CGRect frame=[self avoidKeyboard:desired inWindow:w allowOtherSide:YES];
- if(CGRectIsNull(frame)){self.button.hidden=YES;return;}
+ if(CGRectIsNull(frame)){self.button.hidden=YES;[self recordEdgeState:w];return;}
  if(self.button.hidden)self.button.hidden=NO;if(!CGRectEqualToRect(self.button.frame,frame))self.button.frame=frame;
  BOOL actualLeft=CGRectGetMidX(frame)<CGRectGetMidX(r);
  [self.button setTitle:compact?(actualLeft?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
  self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:23 weight:UIFontWeightMedium];
  self.button.accessibilityLabel=compact?@"展开芒果自动滑动":@"芒果自动滑动";
+ [self recordEdgeState:w];
 }
 - (void)scheduleCollapse{
  NSUInteger token=++self.collapseToken;self.collapseDeadline=CACurrentMediaTime()+3;
@@ -4739,9 +4746,10 @@ static BOOL MangoRectValid(CGRect r){
  // Ownership loss only hides the global edge launcher. Douyin's local
  // countdown has its own foreground/keyboard/page visibility policy.
  if(!MangoDouyin()&&!MangoKuaishou()&&!(MangoNovelApp()&&mode==5))MangoHUDHide();
- self.button.hidden=YES;self.edgeDragging=NO;self.lastEdgeParent=nil;self.lastEdgeBounds=CGRectZero;
+ BOOL wasAttached=self.button.superview!=nil;self.button.hidden=YES;self.edgeDragging=NO;self.lastEdgeParent=nil;self.lastEdgeBounds=CGRectZero;
  [self.button removeFromSuperview];
  if(self.desktopWindow&&!self.desktopWindow.hidden)self.desktopWindow.hidden=YES;
+ if(wasAttached)[self recordEdgeState:nil];
  MangoUnlockOverlay();
 }
 - (void)interaction{
@@ -4786,6 +4794,7 @@ static BOOL MangoRectValid(CGRect r){
 - (void)ensureButton{
  if(self.button)return;
  self.button=[[MangoGlassButton alloc]initWithFrame:CGRectMake(0,0,48,48)];
+ MangoDiagEvent(@"芒果悬浮",[NSString stringWithFormat:@"创建按钮#%@",MangoDiagID(self.button)]);
  [self.button addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
  UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)];
  pan.delaysTouchesBegan=NO;pan.delaysTouchesEnded=NO;[self.button addGestureRecognizer:pan];
@@ -4852,6 +4861,7 @@ static BOOL MangoRectValid(CGRect r){
    self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelNormal+2;
    UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;
    self.desktopWindow.rootViewController=vc;self.desktopWindow.mangoControl=self.button;
+   MangoDiagEvent(@"芒果悬浮",[NSString stringWithFormat:@"创建桌面悬浮窗口 · %@",MangoDiagWindow(self.desktopWindow)]);
   }
   CGRect desktopFrame=content.windowScene.coordinateSpace.bounds;
   if(!CGRectEqualToRect(self.desktopWindow.frame,desktopFrame))self.desktopWindow.frame=desktopFrame;
@@ -4859,7 +4869,7 @@ static BOOL MangoRectValid(CGRect r){
   [target layoutIfNeeded];[parent layoutIfNeeded];
  }else if(self.desktopWindow&&!self.desktopWindow.hidden)self.desktopWindow.hidden=YES;
  // A window change reparents the same instance, never creates a second button.
- if(self.button.superview!=parent){[self.button removeFromSuperview];[parent addSubview:self.button];}
+ if(self.button.superview!=parent){[self.button removeFromSuperview];[parent addSubview:self.button];MangoDiagEvent(@"芒果悬浮",[NSString stringWithFormat:@"按钮重新挂载 parent#%@ · %@",MangoDiagID(parent),MangoDiagWindow(target)]);}
  // Remove stale duplicate instances in this process (including previous scene windows).
  for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
   if(![scene isKindOfClass:UIWindowScene.class])continue;
@@ -4924,8 +4934,9 @@ static BOOL MangoRectValid(CGRect r){
 - (void)edit {
  if(!self.eligible||self.applicationSuspended||MangoReadOwner()!=(uint64_t)getpid()||!MangoLockOverlay())return;
  UIViewController *existing=self.ownedPanel;
- if(existing&&(existing.presentingViewController||existing.viewIfLoaded.window||existing.isBeingPresented||existing.isBeingDismissed))return;
- CFTimeInterval now=CACurrentMediaTime();if(now-self.panelRequestAt<.6)return;self.panelRequestAt=now;
+ if(mangoManagerActive||mangoManagerPhase!=0){MangoDiagEvent(@"防重入",@"管理窗口活动时拦截悬浮入口");return;}
+ if(existing&&(existing.presentingViewController||existing.viewIfLoaded.window||existing.isBeingPresented||existing.isBeingDismissed)){MangoDiagEvent(@"防重入",@"拦截重复悬浮面板");return;}
+ CFTimeInterval now=CACurrentMediaTime();if(now-self.panelRequestAt<.6){MangoDiagEvent(@"防重入",@"悬浮入口短间隔拦截");return;}self.panelRequestAt=now;
  if(!self.desktopExpanded){
   self.desktopExpanded=YES;
   [UIView animateWithDuration:.20 animations:^{[self place:self.button.window];}];
@@ -4947,7 +4958,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.58 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.59 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
@@ -5334,6 +5345,12 @@ static void MangoInstallTT(void){
  dispatch_async(dispatch_get_main_queue(), ^{
   if(MangoShareFeatureEnabled&&MangoDouyin())MangoShareAutoRestore();
   edge=[MangoEdge new];
+  for(NSNotificationName name in @[UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification]){
+   [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+    UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;
+    MangoDiagEvent(@"状态栏观察",[NSString stringWithFormat:@"%@ · %@",[n.name isEqualToString:UIWindowDidBecomeKeyNotification]?@"成为主窗口":@"退出主窗口",MangoDiagWindow(w)]);
+   }];
+  }
   if(MangoIsSettings()){
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.OpenSettings" object:nil queue:nil usingBlock:^(NSNotification *note){
     UIViewController *vc=[note.object isKindOfClass:UIViewController.class]?note.object:nil;NSMutableDictionary *request=note.userInfo[@"request"];

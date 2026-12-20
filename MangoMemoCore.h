@@ -254,6 +254,8 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 @property(nonatomic) NSInteger index;
 @property(nonatomic) CGFloat width,height,gap;
 @property(nonatomic) BOOL moving,wasPreview,contentScrolling,expanded,closing;
+@property(nonatomic) BOOL diagRunningKnown,diagRunning;
+@property(nonatomic,copy) NSString *diagCloseReason;
 @property(nonatomic,strong) UIScrollView *expandedScroll;
 @property(nonatomic) CGRect lastSafe;
 - (void)layoutDeck:(CGFloat)dx;
@@ -267,18 +269,23 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 @implementation MangoMemoBanner
 - (void)close{
  if(self.closing)return;self.closing=YES;[self.timer invalidate];self.timer=nil;
+ MangoDiagEvent(@"备忘录提醒",[NSString stringWithFormat:@"卡片#%@ 关闭 reason=%@ count=%lu expanded=%d remaining=%.1f · %@",MangoDiagID(self),self.diagCloseReason?:@"外部关闭",(unsigned long)self.cards.count,self.expanded,self.remaining,MangoDiagWindow(self.window)]);
  [self removeFromSuperview];if(mangoReminderBanner==self)mangoReminderBanner=nil;
 }
 - (void)closeAll:(UIButton *)sender{
  (void)sender;
  if(self.closing)return;
+ self.diagCloseReason=@"全部关闭";
  if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]){[self close];return;}
  // Keep the banner attached during SpringBoard's current touch dispatch.
  // Remove only our own view on the next main-loop turn, without a modal,
  // key-window change or status-bar manipulation.
  self.closing=YES;[self.timer invalidate];self.timer=nil;
+ UIWindow *host=self.window;
+ MangoDiagEvent(@"备忘录提醒",[NSString stringWithFormat:@"卡片#%@ 全部关闭开始 count=%lu expanded=%d remaining=%.1f · %@",MangoDiagID(self),(unsigned long)self.cards.count,self.expanded,self.remaining,MangoDiagWindow(host)]);
  dispatch_async(dispatch_get_main_queue(),^{
   [UIView performWithoutAnimation:^{[self removeFromSuperview];}];
+  MangoDiagEvent(@"状态栏观察",[NSString stringWithFormat:@"全部关闭完成 · %@",MangoDiagWindow(host)]);
   if(mangoReminderBanner==self)mangoReminderBanner=nil;
  });
 }
@@ -292,7 +299,8 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  if(i>=self.cards.count)return;
  UIView *card=self.cards[i];[card removeFromSuperview];[self.cards removeObjectAtIndex:i];[self.clocks removeObjectAtIndex:i];[self.times removeObjectAtIndex:i];
  NSMutableArray *items=[self.items mutableCopy];[items removeObjectAtIndex:i];self.items=items;
- if(!self.cards.count){[self close];return;}
+ MangoDiagEvent(@"备忘录提醒",[NSString stringWithFormat:@"单张关闭 index=%lu 剩余=%lu",(unsigned long)i+1,(unsigned long)self.cards.count]);
+ if(!self.cards.count){self.diagCloseReason=@"最后一张关闭";[self close];return;}
  // Preserve the visible item if a different expanded card is removed.
  NSInteger previous=self.index;
  self.index=previous==(NSInteger)i?(NSInteger)i%(NSInteger)self.cards.count:MAX(0,previous-(previous>(NSInteger)i?1:0));
@@ -303,6 +311,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 - (void)didMoveToSuperview{[super didMoveToSuperview];if(!self.superview){[self.timer invalidate];self.timer=nil;}}
 - (void)toggleExpanded:(UIButton *)sender{
  if(self.closing||self.cards.count<2)return;self.expanded=!self.expanded;self.moving=NO;[self resetCountdown];
+ MangoDiagEvent(@"备忘录提醒",[NSString stringWithFormat:@"%@ count=%lu remaining=%.1f",self.expanded?@"展开卡片":@"收纳卡片",(unsigned long)self.cards.count,self.remaining]);
  [UIView animateWithDuration:.28 delay:0 usingSpringWithDamping:.86 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{[self reflow];} completion:nil];
 }
 - (void)loadCard:(NSUInteger)i visible:(BOOL)visible{
@@ -350,7 +359,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 }
 - (void)tick:(NSTimer *)timer{
  if(self.superview&&!CGRectEqualToRect(self.lastSafe,UIEdgeInsetsInsetRect(self.superview.bounds,self.superview.safeAreaInsets)))[self reflow];
- if(!MangoMemoOn()){[self close];return;}
+ if(!MangoMemoOn()){self.diagCloseReason=@"总开关关闭";[self close];return;}
  if(self.expanded)[self updateExpandedCards];
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
  BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;self.wasPreview=preview;
@@ -362,9 +371,10 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  self.contentScrolling=scrolling;
  BOOL running=!self.expanded&&!self.moving&&!self.heldTouches.count&&!scrolling&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  if(!self.cards.count||self.index<0||self.index>=(NSInteger)self.cards.count)return;
+ if(!self.diagRunningKnown||self.diagRunning!=running){self.diagRunningKnown=YES;self.diagRunning=running;MangoDiagEvent(@"备忘录倒计时",[NSString stringWithFormat:@"%@ count=%lu remaining=%.1f expanded=%d touch=%lu scroll=%d preview=%d",running?@"运行":@"暂停",(unsigned long)self.cards.count,self.remaining,self.expanded,(unsigned long)self.heldTouches.count,scrolling,preview]);}
  if(running)self.remaining=MAX(0,self.remaining-dt);
  for(NSUInteger i=0;i<self.times.count;i++){self.times[i]=@(self.remaining);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];}
- if(self.remaining<=0)[self close];
+ if(self.remaining<=0){self.diagCloseReason=@"倒计时结束";[self close];}
 }
 - (void)layoutDeck:(CGFloat)dx{
  NSInteger n=self.cards.count;CGFloat progress=MIN(1,fabs(dx)/MAX(1,self.width*.65));
@@ -474,7 +484,7 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  UIButton *exp=[UIButton buttonWithType:UIButtonTypeSystem];exp.backgroundColor=all.backgroundColor;exp.layer.cornerRadius=15;exp.layer.borderWidth=.7;exp.layer.borderColor=UIColor.whiteColor.CGColor;exp.tintColor=all.tintColor;exp.titleLabel.font=all.titleLabel.font;[exp setTitle:@"展开 ⌄" forState:UIControlStateNormal];[exp addTarget:banner action:@selector(toggleExpanded:) forControlEvents:UIControlEventTouchUpInside];[banner addSubview:exp];banner.expandButton=exp;
  }
  UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:banner action:@selector(pan:)];pan.delegate=banner;[banner addGestureRecognizer:pan];
- [w addSubview:banner];banner.remaining=MangoMemoSeconds();[banner reflow];mangoReminderBanner=banner;banner.last=CACurrentMediaTime();for(UILabel *l in banner.clocks)l.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];return YES;
+ [w addSubview:banner];banner.remaining=MangoMemoSeconds();[banner reflow];mangoReminderBanner=banner;MangoDiagEvent(@"备忘录提醒",[NSString stringWithFormat:@"卡片#%@ 显示 count=%lu duration=%ld · %@",MangoDiagID(banner),(unsigned long)items.count,(long)MangoMemoSeconds(),MangoDiagWindow(w)]);banner.last=CACurrentMediaTime();for(UILabel *l in banner.clocks)l.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];return YES;
 }
 static void MangoMemoStartTest(void){mangoMemoTestQueue=[NSMutableArray arrayWithObject:@"all"];mangoMemoNextCheck=0;}
 // Atomically claim due reminders in the same shared store lock used by CRUD.
