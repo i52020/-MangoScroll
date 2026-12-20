@@ -27,7 +27,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.55"
+#define MANGO_INSTALL_VERSION @"1.1beta12.56"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1017,7 +1017,7 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   mangoStaticLastScan=now;
   UIView *cell=MangoAWECurrentCell(scroll);
   id controller=MangoAWEFeedController(scroll);
-  id directModel=MangoAWECellModel(cell),controllerModel=nil;
+  id directModel=MangoAWECellModel(cell),controllerModel=nil;BOOL directCellModel=directModel!=nil;
   @try{controllerModel=MangoAWEObject(controller,@"currentAweme");} @catch(NSException *e){}
   if(!MangoAWEIsModel(controllerModel))controllerModel=nil;
   // Prefer the center cell's controller model. A currentAweme model is a
@@ -1065,7 +1065,13 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   BOOL promo=[markers containsObject:@"promoComponent"]||([markers containsObject:@"promoAction"]&&adFlag);
   BOOL payload=[markers containsObject:@"modelAdPayload"],overlayLabel=[markers containsObject:@"adOverlayLabel"],overlayCTA=[markers containsObject:@"adOverlayCTA"];
   BOOL corroborated=currentModel&&((adFlag&&(overlayLabel||overlayCTA||payload))||(payload&&(overlayLabel||overlayCTA))||(overlayLabel&&overlayCTA));
-  BOOL paid=center&&(adSurface||promo||corroborated||cardKind==5||MangoInteractiveCard(cell));
+  // Ordinary type-0 video ads may expose isAds on the actual center-cell model
+  // while the CTA/badge is rendered by inaccessible custom surfaces. Require
+  // a direct foreground cell model and visible video player, not a fallback
+  // controller model, type-68 photo, or preloaded cell.
+  BOOL directVideoAd=center&&currentModel&&directCellModel&&adFlag&&type==0&&kind==0&&cardKind==0&&MangoDouyinFeedSurface(scroll)&&!MangoDouyinMessageSurface(scroll)&&MangoDouyinPlayerOnSurface(scroll);
+  if(directVideoAd)[markers addObject:@"adConfirmedCurrentVideoModel"];
+  BOOL paid=center&&(adSurface||promo||corroborated||directVideoAd||cardKind==5||MangoInteractiveCard(cell));
   if(paid){kind=4;[markers addObject:@"commercialConfirmed"];[markers addObject:MangoAdInstant()?@"instantSkip":@"adDelay3s"];}
   else if(adFlag){[markers addObject:center?@"adRejectedNoSurface":@"adRejectedNotCenter"];if(kind)[markers addObject:@"mediaFallbackAfterAd"];}
   if(kind==1){id images=nil;BOOL text=NO;MangoAWECheckedObject(model,@"albumImages",&images);MangoAWECheckedBool(model,@"isNewTextMode",&text);
@@ -4941,7 +4947,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.55 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.56 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\

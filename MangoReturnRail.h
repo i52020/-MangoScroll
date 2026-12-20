@@ -28,13 +28,14 @@ static inline void MangoUpdateSideReturn(UIButton *button,UIScrollView *scroll){
  // No scroll range (or disabled vertical scrolling): center for the entire page.
  // Otherwise the normalized actual offset controls the vertical position,
  // including deceleration, programmatic paging and bounce clamping.
- CGFloat progress=0.5;
+ CGFloat progress=0;
  if(scroll.scrollEnabled&&range>1&&isfinite(range)&&isfinite(scroll.contentOffset.y))
   progress=MAX(0,MIN(1,(scroll.contentOffset.y-minimum)/range));
  CGFloat h=MIN(44,MAX(1,visible.size.height-4)),w=MIN(34,MangoReturnRailWidth-4);
  CGFloat travel=MAX(0,visible.size.height-h-8);
  CGFloat x=CGRectGetMaxX(frame)+(MangoReturnRailWidth-w)*.5;
- CGFloat y=CGRectGetMinY(visible)+(visible.size.height-h-travel)*.5+travel*progress;
+ // The first scroll position is centered; scrolling can only move downward.
+ CGFloat y=CGRectGetMidY(visible)-h*.5+travel*.5*progress;
  CGRect target=CGRectMake(x,y,w,h);
  if(!CGRectEqualToRect(button.frame,target))[UIView performWithoutAnimation:^{button.frame=target;}];
 }

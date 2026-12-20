@@ -4,6 +4,9 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "MangoMemoPhotos.generated.h"
+static const NSUInteger MangoMemoPhotoCount=30;
+static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"静湖倒影",@"远山晴空",@"自然人像",@"田野人像",@"柔光写真",@"冬日街景",@"黑白写真",@"复古人像",@"街头写真",@"林间人像",@"暮色浮云",@"云间光影",@"黄昏云霞",@"彩色晚霞",@"乡村暮色",@"金色山丘",@"乡间小路",@"青绿田野",@"乡野晨雾",@"雾中田间",@"连绵田园"];}
+static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,0,0,1,1,1,1,1,1,1,1,2,2,2,2,3,3,3,3,3,3,3};return i<MangoMemoPhotoCount?categories[i]:-1;}
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
@@ -275,7 +278,10 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  UIView *card=self.cards[i];[card removeFromSuperview];[self.cards removeObjectAtIndex:i];[self.clocks removeObjectAtIndex:i];[self.times removeObjectAtIndex:i];
  NSMutableArray *items=[self.items mutableCopy];[items removeObjectAtIndex:i];self.items=items;
  if(!self.cards.count){[self close];return;}
- self.index=(NSInteger)i%(NSInteger)self.cards.count;[self resetCountdown];
+ // Preserve the visible item if a different expanded card is removed.
+ NSInteger previous=self.index;
+ self.index=previous==(NSInteger)i?(NSInteger)i%(NSInteger)self.cards.count:MAX(0,previous-(previous>(NSInteger)i?1:0));
+ [self resetCountdown];
  for(NSUInteger j=0;j<self.cards.count;j++){UIVisualEffectView *c=(UIVisualEffectView *)self.cards[j];for(UIView *v in c.contentView.subviews)if([v isKindOfClass:UIButton.class]&&v.accessibilityIdentifier&&[v.accessibilityIdentifier isEqual:@"MangoMemoClose"])v.tag=j;}
  [UIView animateWithDuration:.18 animations:^{[self reflow];}];
 }
@@ -302,7 +308,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  for(NSInteger j=0;j<n;j++){
   NSInteger i=(self.index+j)%n;UIView *v=self.cards[i];
   BOOL show=CGRectIntersectsRect(visible,v.frame);[self loadCard:i visible:show];
-  if(show)for(UIView *child in ((UIVisualEffectView *)v).contentView.subviews)if([child.accessibilityIdentifier isEqualToString:@"MangoMemoCounter"]&&[child isKindOfClass:UILabel.class])((UILabel *)child).text=[NSString stringWithFormat:@"%ld / %ld",(long)j+1,(long)n];
+  if(show)for(UIView *child in ((UIVisualEffectView *)v).contentView.subviews)if([child.accessibilityIdentifier isEqualToString:@"MangoMemoCounter"]&&[child isKindOfClass:UILabel.class])((UILabel *)child).text=[NSString stringWithFormat:@"%ld/%ld",(long)i+1,(long)n];
  }
 }
 - (void)reflow{
@@ -353,7 +359,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  else{x+=dx*.12;scale+=progress*.025;angle+=progress*.025;}
  v.center=CGPointMake(self.width/2+x,self.height/2+y);v.transform=CGAffineTransformScale(CGAffineTransformMakeRotation(angle),scale,scale);
  UIVisualEffectView *card=(UIVisualEffectView *)v;
- for(UIView *child in card.contentView.subviews)if([child.accessibilityIdentifier isEqualToString:@"MangoMemoCounter"]&&[child isKindOfClass:UILabel.class])((UILabel *)child).text=[NSString stringWithFormat:@"%ld / %ld",(long)j+1,(long)n];
+ for(UIView *child in card.contentView.subviews)if([child.accessibilityIdentifier isEqualToString:@"MangoMemoCounter"]&&[child isKindOfClass:UILabel.class])((UILabel *)child).text=[NSString stringWithFormat:@"%ld/%ld",(long)i+1,(long)n];
  }
  self.expandButton.hidden=n<=1;self.closeAllButton.hidden=n<=1;if(self.expandButton)[self bringSubviewToFront:self.expandButton];if(self.closeAllButton)[self bringSubviewToFront:self.closeAllButton];
 }
@@ -406,7 +412,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  NSArray *attachments=visibleAttachments;
  BOOL backgroundOn=imageMode==1;
  if(backgroundOn){
- NSUInteger pick=selected>=1&&selected<=8?(NSUInteger)(selected-1):arc4random_uniform(8);
+ NSUInteger pick=selected>=1&&selected<=(NSInteger)MangoMemoPhotoCount?(NSUInteger)(selected-1):arc4random_uniform((uint32_t)MangoMemoPhotoCount);
  UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.76;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
  __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?MangoMemoThumbnail(album,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
@@ -428,7 +434,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  if(contentOn){
   CGFloat h=MIN(120,avail),iw=MIN(inner,h);
   UIImageView *iv=[[UIImageView alloc]initWithFrame:CGRectMake((inner-iw)/2,0,iw,h)];iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.layer.cornerRadius=12;[files addSubview:iv];
-  NSUInteger pick=contentChoice>=1&&contentChoice<=8?(NSUInteger)(contentChoice-1):arc4random_uniform(8);
+  NSUInteger pick=contentChoice>=1&&contentChoice<=(NSInteger)MangoMemoPhotoCount?(NSUInteger)(contentChoice-1):arc4random_uniform((uint32_t)MangoMemoPhotoCount);
   __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?MangoMemoThumbnail(contentAlbum,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
   fy=h+4;
  }
@@ -437,7 +443,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+4;}
  files.contentSize=CGSizeMake(inner,fy);
  }
- UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu / %lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.accessibilityIdentifier=@"MangoMemoCounter";counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];
+ UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu/%lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.accessibilityIdentifier=@"MangoMemoCounter";counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];
 }
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  if(!w||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;

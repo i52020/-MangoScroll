@@ -1,4 +1,6 @@
-# MangoScroll 1.1beta12.55
+# MangoScroll 1.1beta12.56
+
+Beta12.56: 30 offline CC0 photographs in four categories (original eight IDs retained), stable card position counters, four-row independent memo list and fixed expand/collapse control, return rail from center to bottom, and foreground direct type-0 video-ad model fallback when a player is visible. Device validation pending.
 
 Beta12.55: hide redundant return rails on root panels and Preferences home; restore full-width content. Memo list has a bounded 4–5 row independent viewport (smaller in landscape) and expand-all mode; preserve reminder and editing controls. Reuse one categorized pink-glass diagnostics page with original full-text copy in desktop, Settings and app panels. Recognize observed type-145 hotspot card markers 1668 and preserve existing 5-second hotspot timer. Device validation pending.
 
