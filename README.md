@@ -1,4 +1,6 @@
-# MangoScroll 1.1beta12.53
+# MangoScroll 1.1beta12.54
+
+Beta12.54: intrinsic media kind is independent of ad flag; rejected ad candidates resume photo/live classification, including center type-68 with no visible player. Current-feed commercial badge/CTA/accessibility scanning extended; recognized media timers take priority in smart and fixed modes. Edge launcher uses parent-local geometry, orientation-specific position storage and refresh-checked collapse deadline; repositions on rotation. Device validation pending.
 
 Beta12.53: replace fixed top return with a right-side non-overlapping return rail. The vertical position tracks actual scroll progress including deceleration; it is centered only on pages without vertical scroll range or with scrolling disabled. Applies to Mango panels, memo/care settings, timer, system preferences, community and image preview. Native system pickers and dialogs keep their normal navigation. Device validation pending.
 
