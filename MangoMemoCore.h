@@ -147,7 +147,11 @@ static void MangoMemoSetSelected(NSString *ident,BOOL on,BOOL all){
  [[MangoCareStore shared] setObject:items forKey:@"MangoMemoItems"];
 }
 static BOOL MangoMemoGlobalDue(void){NSTimeInterval t=MangoMemoGlobalDate();return t>0&&t<=NSDate.date.timeIntervalSince1970&&t!=[[MangoCareStore shared] doubleForKey:@"MangoMemoGlobalDelivered"];}
-static NSString *MangoMemoDiagnostics(void){return [NSString stringWithFormat:@"\n备忘录：%lu/10 · 勾选 %lu\n统一提醒：%@ · %@",(unsigned long)MangoMemoItems().count,(unsigned long)MangoMemoEnabled().count,MangoMemoGlobalDateText(),MangoMemoGlobalDue()?@"待提醒":@"未到期或已提醒"];}
+static NSString *MangoMemoDiagnostics(void){
+ NSUInteger independent=0,due=0;NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+ for(NSDictionary *item in MangoMemoEnabled()){NSTimeInterval t=[item[@"remindAt"] doubleValue];if(t>0){independent++;if(t<=now&&[[MangoCareStore shared] doubleForKey:[@"MangoMemoDelivered." stringByAppendingString:item[@"id"]]]!=t)due++;}}
+ return [NSString stringWithFormat:@"\n备忘录：%lu/10 · 勾选 %lu · %@\n统一提醒：%@ · %@\n独立提醒：%lu 条 · 待提醒 %lu 条 · 卡片 %lds",(unsigned long)MangoMemoItems().count,(unsigned long)MangoMemoEnabled().count,MangoMemoOn()?@"开启":@"关闭",MangoMemoGlobalDateText(),MangoMemoGlobalDue()?@"待提醒":@"未到期或已提醒",(unsigned long)independent,(unsigned long)due,(long)MangoMemoSeconds()];
+}
 @interface MangoMemoImagePreview : UIViewController <UIScrollViewDelegate>
 @property(nonatomic,strong) UIImage *image;
 @property(nonatomic,strong) UIScrollView *scroll;
@@ -228,7 +232,7 @@ static UIImage *MangoMemoSquare(UIImage *image){
 - (void)tick:(NSTimer *)timer{
  if(!MangoMemoOn()){[self close];return;}
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
- BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;if(self.wasPreview&&!preview)self.remaining=MangoMemoSeconds();self.wasPreview=preview;
+ BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;self.wasPreview=preview;
  if(!self.moving&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive)self.remaining-=dt;
  if(self.index>=0&&self.index<(NSInteger)self.times.count)self.times[self.index]=@(self.remaining);
  for(NSUInteger i=0;i<self.clocks.count;i++)self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)MAX(0,ceil([self.times[i] doubleValue]))];
@@ -297,14 +301,51 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  [w addSubview:banner];mangoReminderBanner=banner;banner.remaining=MangoMemoSeconds();banner.last=CACurrentMediaTime();for(UILabel *l in banner.clocks)l.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];return YES;
 }
 static void MangoMemoStartTest(void){mangoMemoTestQueue=[NSMutableArray arrayWithObject:@"all"];mangoMemoNextCheck=0;}
+// Atomically claim due reminders in the same shared store lock used by CRUD.
+// This avoids two injected processes delivering the same scheduled occurrence.
+static NSArray *MangoMemoClaimDue(NSMutableDictionary *claimed,NSString *root){
+ if(MangoMemoShared())MangoApplyStoreAccess();
+ int fd=open([[root stringByAppendingPathComponent:@"store.lock"] fileSystemRepresentation],O_CREAT|O_RDWR|O_NOFOLLOW,0600);
+ if(fd<0)return @[];
+ if(flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return @[];}
+ NSString *path=[root stringByAppendingPathComponent:@"settings.plist"];NSMutableDictionary *p=[[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];NSMutableArray *due=[NSMutableArray array];
+ if(p&&(![p[@"MangoMemoOn"] isKindOfClass:NSNumber.class]||[p[@"MangoMemoOn"] boolValue])&&[p[@"MangoMemoItems"] isKindOfClass:NSArray.class]){
+ NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+ id globalValue=p[@"MangoMemoGlobalDate"],delivered=p[@"MangoMemoGlobalDelivered"];
+ NSTimeInterval global=[globalValue isKindOfClass:NSNumber.class]?[globalValue doubleValue]:0;
+ BOOL globalDue=global>0&&global<=now&&(![delivered isKindOfClass:NSNumber.class]||[delivered doubleValue]!=global);
+ BOOL usedGlobal=NO;
+ for(id raw in p[@"MangoMemoItems"]){
+ if(![raw isKindOfClass:NSDictionary.class])continue;NSDictionary *item=raw;
+ if(![item[@"id"] isKindOfClass:NSString.class]||[item[@"off"] boolValue])continue;
+ NSTimeInterval t=[item[@"remindAt"] doubleValue];if(t>0){
+ NSString *key=[@"MangoMemoDelivered." stringByAppendingString:item[@"id"]];id prior=p[key];
+ if(t<=now&&(![prior isKindOfClass:NSNumber.class]||[prior doubleValue]!=t)){[due addObject:item];claimed[key]=@[@(t),prior?:NSNull.null];p[key]=@(t);}
+ }else if(globalDue){[due addObject:item];usedGlobal=YES;}
+ }
+ if(usedGlobal){claimed[@"MangoMemoGlobalDelivered"]=@[@(global),delivered?:NSNull.null];p[@"MangoMemoGlobalDelivered"]=@(global);}
+ if(claimed.count&&![p writeToFile:path atomically:YES]){[claimed removeAllObjects];[due removeAllObjects];}
+ }
+ flock(fd,LOCK_UN);close(fd);return due;
+}
+static void MangoMemoRollbackClaim(NSDictionary *claimed,NSString *root){
+ if(!claimed.count)return;
+ int fd=open([[root stringByAppendingPathComponent:@"store.lock"] fileSystemRepresentation],O_RDWR|O_NOFOLLOW);if(fd<0)return;
+ if(flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return;}
+ NSString *path=[root stringByAppendingPathComponent:@"settings.plist"];NSMutableDictionary *p=[[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];
+ if(p){for(NSString *key in claimed){NSArray *pair=claimed[key];if([p[key] isEqual:pair[0]]){if(pair[1]==NSNull.null)[p removeObjectForKey:key];else p[key]=pair[1];}}[p writeToFile:path atomically:YES];}
+ flock(fd,LOCK_UN);close(fd);
+}
 static void MangoMemoTick(UIWindow *w){
  if(!w||w.hidden||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoReminderBanner.superview||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)||MangoKeyboardVisibleIn(w))return;
  CFTimeInterval now=CACurrentMediaTime();if(now<mangoMemoNextCheck)return;mangoMemoNextCheck=now+.5;
  if(!MangoMemoOn()){[mangoMemoTestQueue removeAllObjects];return;}
  NSArray *items=MangoMemoEnabled();if(!items.count){[mangoMemoTestQueue removeAllObjects];return;}
  if(mangoMemoTestQueue.count){if(MangoMemoShow(w,items))[mangoMemoTestQueue removeAllObjects];return;}
- NSMutableArray *due=[NSMutableArray array];BOOL global=MangoMemoGlobalDue();NSTimeInterval nowDate=NSDate.date.timeIntervalSince1970;
- MangoCareStore *store=[MangoCareStore shared];
- for(NSDictionary *item in items){NSTimeInterval t=[item[@"remindAt"] doubleValue];if(t>0){NSString *key=[@"MangoMemoDelivered." stringByAppendingString:item[@"id"]];if(t<=nowDate&&[store doubleForKey:key]!=t)[due addObject:item];}else if(global)[due addObject:item];}
- if(due.count&&MangoMemoShow(w,due)){for(NSDictionary *item in due){NSTimeInterval t=[item[@"remindAt"] doubleValue];if(t>0)[store setDouble:t forKey:[@"MangoMemoDelivered." stringByAppendingString:item[@"id"]]];}if(global)[store setDouble:MangoMemoGlobalDate() forKey:@"MangoMemoGlobalDelivered"];}
+ BOOL pending=MangoMemoGlobalDue();NSTimeInterval nowDate=NSDate.date.timeIntervalSince1970;
+ for(NSDictionary *item in items){NSTimeInterval t=[item[@"remindAt"] doubleValue];if(t>0&&t<=nowDate&&[[MangoCareStore shared] doubleForKey:[@"MangoMemoDelivered." stringByAppendingString:item[@"id"]]]!=t){pending=YES;break;}}
+ if(!pending)return;
+ CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);if(safe.size.width<215||safe.size.height<165)return;
+ NSMutableDictionary *claimed=[NSMutableDictionary dictionary];NSString *root=MangoMemoStorageRoot();
+ NSArray *due=MangoMemoClaimDue(claimed,root);if(due.count&&!MangoMemoShow(w,due))MangoMemoRollbackClaim(claimed,root);
 }
