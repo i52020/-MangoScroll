@@ -96,7 +96,7 @@
   }
   [self row:tiles];UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[[UIImage systemImageNamed:@"waveform.path.ecg"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];diagnostic.tintColor=accent;diagnostic.backgroundColor=[UIColor colorWithWhite:1 alpha:.56];[self.stack addArrangedSubview:diagnostic];
  }else if(self.page==10){
-  NSString *info=[NSString stringWithFormat:@"1.1beta12.48 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.49 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
   UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
   [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:9];}];
@@ -225,7 +225,7 @@
   NSTimeInterval time=MangoMemoGlobalDate();picker.date=time>0?[NSDate dateWithTimeIntervalSince1970:time]:[NSDate dateWithTimeIntervalSinceNow:60];[picker.heightAnchor constraintEqualToConstant:168].active=YES;[self.stack addArrangedSubview:picker];self.memoDatePicker=picker;
   [self row:@[[self button:@"取消" selected:NO block:^{[ws go:5];}],[self button:@"确定" selected:YES block:^{NSTimeInterval t=floor(ws.memoDatePicker.date.timeIntervalSince1970/60)*60;if(t!=MangoMemoGlobalDate()){[d setDouble:t forKey:@"MangoMemoGlobalDate"];[d removeObjectForKey:@"MangoMemoGlobalDelivered"];}[ws go:5];}]]];
  }
- [self updateMemoFooter];[self.view setNeedsLayout];
+ [self.stack addArrangedSubview:MangoCredits()];[self updateMemoFooter];[self.view setNeedsLayout];
 }
 - (void)beginMemo:(NSDictionary *)m{
  if(!m&&MangoMemoItems().count>=10)return;

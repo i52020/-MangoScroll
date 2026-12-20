@@ -273,7 +273,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.48", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.49", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -290,7 +290,10 @@ static BOOL MangoBlankIcon(UIImage *image){
     brandRow.axis = UILayoutConstraintAxisHorizontal;
     brandRow.alignment = UIStackViewAlignmentCenter;
     brandRow.spacing = 10;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[brandRow, title, tagline, version]];
+    UILabel *developer=MangoLabel(@"开发者 · 果妹",[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold],MangoAccent());
+    UILabel *tester=MangoLabel(@"首位参与测试人员《落秋》",[UIFont systemFontOfSize:9 weight:UIFontWeightRegular],UIColor.secondaryLabelColor);
+    UIStackView *credits=[[UIStackView alloc]initWithArrangedSubviews:@[developer,tester]];credits.axis=UILayoutConstraintAxisVertical;credits.spacing=1;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[brandRow, title, tagline, version, credits]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.alignment = UIStackViewAlignmentLeading;
     stack.spacing = 6;
@@ -311,13 +314,13 @@ static BOOL MangoBlankIcon(UIImage *image){
  CGFloat width=CGRectGetWidth(self.mangoTable.bounds);
  if(width<=0)width=UIScreen.mainScreen.bounds.size.width;
  BOOL detail=self.mangoBid.length>0;
- UIView *header=[[UIView alloc]initWithFrame:CGRectMake(0,0,width,detail?182:260)];
+ UIView *header=[[UIView alloc]initWithFrame:CGRectMake(0,0,width,detail?210:288)];
  UIView *brand=[self mangoMakeHeader];
- brand.frame=CGRectMake(0,0,width,detail?182:204);
+ brand.frame=CGRectMake(0,0,width,detail?210:232);
  brand.autoresizingMask=UIViewAutoresizingFlexibleWidth;
  [header addSubview:brand];
  if(!detail){
-  UISearchBar *search=[[UISearchBar alloc]initWithFrame:CGRectMake(8,206,width-16,50)];
+  UISearchBar *search=[[UISearchBar alloc]initWithFrame:CGRectMake(8,234,width-16,50)];
   search.autoresizingMask=UIViewAutoresizingFlexibleWidth;
   search.searchBarStyle=UISearchBarStyleMinimal;search.placeholder=@"搜索应用名称或 Bundle ID";
   search.delegate=self;search.text=self.mangoQuery;[header addSubview:search];self.mangoSearch=search;
@@ -373,7 +376,7 @@ static BOOL MangoBlankIcon(UIImage *image){
    c.detailTextLabel.text=@[@"启用全部合规应用",@"获取更新 · 交流与反馈",@"查看微信二维码",@"关闭全部合规应用",@"输入 Bundle ID"][p.row];
    c.imageView.image=[UIImage systemImageNamed:@[@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"minus.circle",@"plus.circle.fill"][p.row]];
   }
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.48",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.49",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.row<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
    MangoAppSwitch *sw=[MangoAppSwitch new];sw.mangoBundleID=bid;sw.onTintColor=MangoAccent();sw.on=[MangoSettings(bid)[@"enabled"] boolValue];[sw addTarget:self action:@selector(mangoAppToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;
@@ -475,7 +478,9 @@ static BOOL MangoBlankIcon(UIImage *image){
     note.textColor = UIColor.secondaryLabelColor;
     note.numberOfLines = 0;
     note.textAlignment = NSTextAlignmentCenter;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[name, whiteCard, note]];
+    UILabel *developer=MangoLabel(@"开发者 · 果妹",[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold],MangoAccent());
+    UILabel *tester=MangoLabel(@"首位参与测试人员《落秋》",[UIFont systemFontOfSize:9],UIColor.secondaryLabelColor);
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[name, whiteCard, note, developer, tester]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.alignment = UIStackViewAlignmentCenter;
     stack.spacing = 18;

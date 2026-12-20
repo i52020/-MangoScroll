@@ -222,7 +222,7 @@ static NSInteger MangoMemoImageMode(NSDictionary *m){
 @property(nonatomic) CFTimeInterval last;
 @property(nonatomic) NSInteger index;
 @property(nonatomic) CGFloat width,height,gap;
-@property(nonatomic) BOOL moving,wasPreview;
+@property(nonatomic) BOOL moving,wasPreview,contentScrolling;
 @property(nonatomic,strong) UIButton *closeAllButton;
 @property(nonatomic,strong) NSHashTable<UITouch *> *heldTouches;
 @end
@@ -249,7 +249,13 @@ static NSInteger MangoMemoImageMode(NSDictionary *m){
  if(!MangoMemoOn()){[self close];return;}
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
  BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;self.wasPreview=preview;
- BOOL running=!self.moving&&!self.heldTouches.count&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+ BOOL scrolling=NO;
+ NSMutableArray<UIView *> *queue=[NSMutableArray array];
+ if(self.index>=0&&self.index<(NSInteger)self.cards.count)[queue addObject:self.cards[self.index]];
+ NSUInteger count=0;while(queue.count&&count++<180){UIView *v=queue.lastObject;[queue removeLastObject];if([v isKindOfClass:UIScrollView.class]){UIScrollView *sv=(UIScrollView *)v;if(sv.tracking||sv.dragging||sv.decelerating)scrolling=YES;}[queue addObjectsFromArray:v.subviews];}
+ if(scrolling||self.contentScrolling||self.moving||self.heldTouches.count){[self resetCountdown];dt=0;}
+ self.contentScrolling=scrolling;
+ BOOL running=!self.moving&&!self.heldTouches.count&&!scrolling&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  if(!self.cards.count||self.index<0||self.index>=(NSInteger)self.cards.count)return;
  if(running)self.remaining=MAX(0,self.remaining-dt);
  for(NSUInteger i=0;i<self.times.count;i++){self.times[i]=@(self.remaining);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];}
@@ -283,16 +289,18 @@ static BOOL MangoMemoInteractionActive(void){
  return b.superview&&(b.moving||b.heldTouches.count>0);
 }
 static BOOL MangoMemoTouchEvent(UIEvent *event){
- MangoMemoBanner *b=(MangoMemoBanner *)mangoReminderBanner;
- if(!b.superview||event.type!=UIEventTypeTouches)return NO;
- BOOL handled=NO;
+ UIView *view=mangoReminderBanner;
+ if(![view isKindOfClass:MangoMemoBanner.class]||!view.superview||!view.window||event.type!=UIEventTypeTouches)return NO;
+ MangoMemoBanner *b=(MangoMemoBanner *)view;BOOL handled=NO;
  for(UITouch *touch in event.allTouches){
   BOOL tracked=[b.heldTouches containsObject:touch];
-  if(touch.phase==UITouchPhaseBegan&&touch.window==b.window){
-   UIView *hit=touch.view?:[touch.window hitTest:[touch locationInView:touch.window] withEvent:event];
-   if(hit&&(hit==b||[hit isDescendantOfView:b])){[b.heldTouches addObject:touch];tracked=YES;b.last=CACurrentMediaTime();}
+  UIView *hit=touch.view;BOOL inside=hit&&(hit==b||[hit isDescendantOfView:b]);
+  if(touch.phase==UITouchPhaseBegan&&touch.window){
+   BOOL sameScene=touch.window==b.window||(touch.window.windowScene&&touch.window.windowScene==b.window.windowScene);
+   CGPoint point=[touch locationInView:b];
+   if(sameScene&&(inside||CGRectContainsPoint(CGRectInset(b.bounds,-24,-24),point))){[b.heldTouches addObject:touch];tracked=YES;[b resetCountdown];}
   }
-  if(tracked){handled=YES;if(touch.phase==UITouchPhaseEnded||touch.phase==UITouchPhaseCancelled){[b.heldTouches removeObject:touch];b.last=CACurrentMediaTime();}}
+  if(tracked){[b resetCountdown];if(inside)handled=YES;if(touch.phase==UITouchPhaseEnded||touch.phase==UITouchPhaseCancelled)[b.heldTouches removeObject:touch];}
  }
  return handled;
 }
