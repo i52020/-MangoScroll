@@ -1,6 +1,6 @@
 Package: com.mango.scroll
 Name: 芒果自动滑动
-Version: 1.1beta12.35
+Version: 1.1beta12.36
 Architecture: iphoneos-arm64
 Description: Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统
 Maintainer: Mango

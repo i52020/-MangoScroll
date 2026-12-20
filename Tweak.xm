@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.35"
+#define MANGO_INSTALL_VERSION @"1.1beta12.36"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2730,7 +2730,7 @@ static void MangoCareShow(UIWindow *w){
  UILabel *label=[UILabel new];label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];label.textColor=[UIColor colorWithRed:.38 green:.22 blue:.32 alpha:1];label.text=message;
  CGFloat th=ceil([title sizeThatFits:CGSizeMake(width-36,CGFLOAT_MAX)].height),mh=ceil([label sizeThatFits:CGSizeMake(width-36,CGFLOAT_MAX)].height);
  th=MIN(th,MAX(20,limit*.30));CGFloat height=MIN(limit,MAX(112,64+th+mh));CGFloat available=MAX(18,height-64-th);
- MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
+ MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:nil];banner.contentView.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];
  banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.layer.cornerRadius=28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=banner.bounds;gradient.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[banner.contentView.layer insertSublayer:gradient atIndex:0];
  UILabel *heart=[[UILabel alloc]initWithFrame:CGRectMake((width-44)/2,8,44,34)];heart.text=@"♡";heart.textAlignment=NSTextAlignmentCenter;heart.font=[UIFont systemFontOfSize:31 weight:UIFontWeightMedium];heart.textColor=[UIColor colorWithRed:.79 green:.30 blue:.49 alpha:1];[banner.contentView addSubview:heart];
@@ -2742,7 +2742,7 @@ static void MangoCareShow(UIWindow *w){
  banner.closeButton=[UIButton buttonWithType:UIButtonTypeSystem];banner.closeButton.frame=CGRectMake(width-44,2,42,42);
  [banner.closeButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
  banner.closeButton.tintColor=accent;banner.closeButton.accessibilityLabel=@"关闭小芒关心你";[banner.closeButton addTarget:banner action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[banner.contentView addSubview:banner.closeButton];
- [w addSubview:banner];mangoReminderBanner=banner;banner.alpha=0;banner.transform=CGAffineTransformMakeScale(.90,.90);
+ [w addSubview:banner];mangoReminderBanner=banner;banner.alpha=1;banner.transform=CGAffineTransformMakeScale(.97,.97);
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{banner.alpha=1;banner.transform=CGAffineTransformIdentity;} completion:nil];
  if(!reduce){CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pulse.values=@[@1,@1.07,@1.12,@1.07,@1];pulse.duration=2.0;pulse.repeatCount=HUGE_VALF;pulse.calculationMode=kCAAnimationLinear;pulse.timingFunctions=@[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];[heart.layer addAnimation:pulse forKey:@"mangoCarePulse"];}
@@ -3340,8 +3340,10 @@ static UIWindow *MangoContentWindow(void){
   if(![scene isKindOfClass:UIWindowScene.class]||(scene.activationState!=UISceneActivationStateForegroundActive&&![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]))continue;
   for(UIWindow *w in ((UIWindowScene *)scene).windows){
    if([w isKindOfClass:MangoOverlayWindow.class]||w.hidden||w.alpha<.01||!w.rootViewController)continue;
-   if(w.windowLevel!=UIWindowLevelNormal)continue;
-   if(w.isKeyWindow)return w;if(!fallback)fallback=w;
+   BOOL desktop=[NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"];
+   if(w.windowLevel!=UIWindowLevelNormal&&!desktop)continue;
+   if(desktop&&w.windowLevel>UIWindowLevelNormal+1)continue;
+   if(w.isKeyWindow)return w;if(!fallback||fabs(w.windowLevel)<fabs(fallback.windowLevel))fallback=w;
   }
  }
  return fallback;
@@ -3358,13 +3360,12 @@ static BOOL MangoDesktopVisible(void){
   if(![lock respondsToSelector:locked]||((BOOL(*)(id,SEL))objc_msgSend)(lock,locked))return NO;
   if([app respondsToSelector:front]&&((id(*)(id,SEL))objc_msgSend)(app,front))return NO;
   Class icons=NSClassFromString(@"SBIconController");
-  if(![icons respondsToSelector:shared])return NO;
-  id iconController=((id(*)(id,SEL))objc_msgSend)(icons,shared);
+  id iconController=[icons respondsToSelector:shared]?((id(*)(id,SEL))objc_msgSend)(icons,shared):nil;
   SEL home=NSSelectorFromString(@"isShowingHomescreen");
   if([iconController respondsToSelector:home]){
    if(!((BOOL(*)(id,SEL))objc_msgSend)(iconController,home))return NO;
-  }else{
-   // If this iOS build lacks the home-state selector, require a visible home-screen view.
+  }else if(![app respondsToSelector:front]){
+   // Without either home or front-app state, require visible home-screen evidence.
    UIWindow *w=MangoContentWindow();if(!w)return NO;
    Class homeClass=NSClassFromString(@"SBHomeScreenView");
    if(!homeClass)return NO;
@@ -3429,8 +3430,8 @@ static BOOL MangoDesktopVisible(void){
 }
 - (void)viewDidLoad{
  [super viewDidLoad];
- self.view.backgroundColor=[UIColor colorWithWhite:0 alpha:.22];
- self.card=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+ self.view.backgroundColor=UIColor.clearColor;
+ self.card=[[UIVisualEffectView alloc]initWithEffect:nil];self.card.contentView.backgroundColor=[UIColor colorWithRed:1 green:.96 blue:.98 alpha:.98];
  self.card.translatesAutoresizingMaskIntoConstraints=NO;
  self.card.layer.cornerRadius=28;self.card.layer.cornerCurve=kCACornerCurveContinuous;self.card.clipsToBounds=YES;
  self.card.layer.borderWidth=.7;self.card.layer.borderColor=[UIColor colorWithWhite:1 alpha:.65].CGColor;
@@ -3782,7 +3783,7 @@ static BOOL MangoDesktopVisible(void){
  [page setCustomSpacing:2 afterView:symbol];[page setCustomSpacing:12 afterView:description];[page setCustomSpacing:12 afterView:self.timerValue];
  return page;
 }
-- (void)testCare{UIWindow *w=self.view.window;[self dismissViewControllerAnimated:YES completion:^{MangoCareShow(w);}];}
+- (void)testCare{UIWindow *w=self.view.window;[self dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}
 - (void)openCareMemoPage:(NSInteger)page{
  MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=page;p.targetWindow=self.view.window;p.parentCard=self.glassCard;self.glassCard.hidden=YES;[self presentViewController:p animated:YES completion:nil];
 }
@@ -3806,8 +3807,8 @@ static BOOL MangoDesktopVisible(void){
 }
 - (void)viewDidLoad{
  [super viewDidLoad];
- self.view.backgroundColor=[UIColor colorWithWhite:0 alpha:.25];
- self.glassCard=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+ self.view.backgroundColor=UIColor.clearColor;
+ self.glassCard=[[UIVisualEffectView alloc]initWithEffect:nil];self.glassCard.contentView.backgroundColor=[UIColor colorWithRed:1 green:.96 blue:.98 alpha:.98];
  self.glassCard.layer.cornerRadius=30;self.glassCard.layer.cornerCurve=kCACornerCurveContinuous;
  self.glassCard.clipsToBounds=YES;self.glassCard.layer.borderWidth=1;
  self.glassCard.layer.borderColor=[UIColor colorWithWhite:1 alpha:.6].CGColor;
@@ -4180,7 +4181,7 @@ static BOOL MangoRectValid(CGRect r){
   if(!self.desktopWindow||self.desktopWindow.windowScene!=content.windowScene){
    self.desktopWindow.hidden=YES;
    self.desktopWindow=[[MangoOverlayWindow alloc]initWithWindowScene:content.windowScene];
-   self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelNormal+1;
+   self.desktopWindow.backgroundColor=UIColor.clearColor;self.desktopWindow.windowLevel=UIWindowLevelNormal+2;
    UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;
    self.desktopWindow.rootViewController=vc;self.desktopWindow.mangoControl=self.button;
   }
@@ -4263,7 +4264,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.35 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.36 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];

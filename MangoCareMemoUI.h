@@ -71,7 +71,7 @@
   [self row:[buttons subarrayWithRange:NSMakeRange(0,3)]];[self row:[buttons subarrayWithRange:NSMakeRange(3,3)]];
   [self switchRow:@"每10分钟重复提醒" on:![d boolForKey:@"MangoCareRepeatOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareRepeatOff"];}];
   [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];
-  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;[ws dismissViewControllerAnimated:YES completion:^{[parent dismissViewControllerAnimated:YES completion:^{mangoMemoSettingsOpen=NO;MangoCareShow(w);}];}];}];
+  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;[ws dismissViewControllerAnimated:NO completion:^{[parent dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;MangoCareShow(w);}];}];}];
   [self addButton:@"返回" block:^{[ws closePanel];}];
  }else if(self.page==1){
   [self header:@"提醒内容" sub:nil];
