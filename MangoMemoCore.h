@@ -3,6 +3,7 @@
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
+#import "MangoMemoPhotos.generated.h"
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
@@ -122,6 +123,13 @@ static BOOL MangoMemoOpenFile(UIWindow *w,NSDictionary *a,UIView *anchor){
  mangoMemoFileShareOpen=YES;
  activity.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *returnedItems,NSError *error){mangoMemoFileShareOpen=NO;};
  [vc presentViewController:activity animated:YES completion:nil];return YES;
+}
+static UIImage *MangoMemoBuiltinPhoto(NSUInteger idx){
+ NSString *encoded=MangoMemoPhotoBase64(idx);if(!encoded.length)return nil;
+ NSData *data=[[NSData alloc]initWithBase64EncodedString:encoded options:0];if(!data.length)return nil;
+ CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);if(!src)return nil;
+ CGImageRef cg=CGImageSourceCreateImageAtIndex(src,0,(__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES});
+ UIImage *photo=cg?[UIImage imageWithCGImage:cg]:nil;if(cg)CGImageRelease(cg);CFRelease(src);return photo;
 }
 static BOOL MangoMemoOn(void){id v=[[MangoCareStore shared] objectForKey:@"MangoMemoOn"];return !v||[v boolValue];}
 static NSInteger MangoMemoSeconds(void){NSInteger n=[[MangoCareStore shared] integerForKey:@"MangoMemoSeconds"];return n>=1&&n<=60?n:5;}
@@ -253,7 +261,7 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  MangoMemoBanner *banner=[MangoMemoBanner new];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;
  CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height);
  for(NSUInteger i=0;i<items.count;i++){
- NSDictionary *m=items[i];UIVisualEffectView *card=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];card.frame=CGRectMake(peek,0,width,height);card.layer.cornerRadius=22;card.clipsToBounds=YES;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;[banner addSubview:card];[banner.cards addObject:card];
+ NSDictionary *m=items[i];UIVisualEffectView *card=[[UIVisualEffectView alloc]initWithEffect:nil];card.frame=CGRectMake(peek,0,width,height);card.layer.cornerRadius=22;card.clipsToBounds=YES;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;[banner addSubview:card];[banner.cards addObject:card];
  CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.99 alpha:.90].CGColor,(id)[UIColor colorWithRed:1 green:.80 blue:.88 alpha:.78].CGColor];[card.contentView.layer insertSublayer:g atIndex:0];
  UILabel *tag=MangoMemoLabel(@"♡ 小芒备忘录",11,YES);tag.frame=CGRectMake(10,7,width-82,22);tag.textAlignment=NSTextAlignmentLeft;[card.contentView addSubview:tag];
  UILabel *clock=MangoMemoLabel(@"",11,YES);clock.frame=CGRectMake(width-70,7,34,22);[card.contentView addSubview:clock];[banner.clocks addObject:clock];[banner.times addObject:@(MangoMemoSeconds())];
@@ -261,6 +269,11 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  CGFloat y=31,inner=width-20;
  NSArray *attachments=MangoMemoAttachments(m);
  if(!attachments.count){
+  if(![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"]){
+   NSUInteger pick=arc4random_uniform(8);UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.42;bg.userInteractionEnabled=NO;[card.contentView insertSubview:bg atIndex:0];
+   __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
+   UIView *veil=[[UIView alloc]initWithFrame:CGRectMake(0,30,width,height-51)];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:.32];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
+  }
   NSString *heading=[m[@"title"] isKindOfClass:NSString.class]?m[@"title"]:@"";
   NSString *body=[m[@"body"] isKindOfClass:NSString.class]?m[@"body"]:@"";
   UILabel *title=MangoMemoLabel(heading,15,YES),*detail=MangoMemoLabel(body,12,NO);

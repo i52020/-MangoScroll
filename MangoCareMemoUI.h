@@ -112,6 +112,7 @@
  }else if(self.page==5){
   NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/10 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
   [self switchRow:@"备忘录总开关" on:MangoMemoOn() block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];if(!on&&[mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];}];
+  [self switchRow:@"内置风景背景" on:![d boolForKey:@"MangoMemoBackgroundOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoMemoBackgroundOff"];}];
   [self addButton:[NSString stringWithFormat:@"提醒时间 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
   if(items.count){
    BOOL all=selected==items.count;

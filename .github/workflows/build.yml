@@ -55,6 +55,11 @@ jobs:
             sips -s format png -z "$1" "$1" prefs/Resources/MangoScrollIcon.jpg --out "prefs/Resources/$2" >/dev/null
             cp "prefs/Resources/$2" "$dest/$2"
           done
+      - name: Prepare offline memo photographs
+        run: |
+          set -euo pipefail
+          python3 tools/prepare_memo_photos.py
+          test "$(find 'layout/Library/Application Support/MangoScroll/Backgrounds' -name 'memo-*.jpg' | wc -l | tr -d ' ')" = 8
       - name: Validate project plists
         run: |
           plutil -lint MangoScroll.plist prefs/Resources/Info.plist prefs/Resources/Community.plist layout/Library/PreferenceLoader/Preferences/MangoScrollPrefs.plist
@@ -94,6 +99,8 @@ jobs:
           dpkg-deb -c "$deb"
           dpkg-deb -c "$deb" | grep -F "Library/libSandy/com.mango.scroll.carememo.plist"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
+          test "$(find "$RUNNER_TEMP/package" -path '*/MangoScroll/Backgrounds/memo-*.jpg' | wc -l | tr -d ' ')" = 8
+          test -n "$(find "$RUNNER_TEMP/package" -path '*/MangoScroll/Backgrounds/CREDITS.txt' -print -quit)"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
           find "$RUNNER_TEMP/package" -name MangoScrollPrefs.bundle -print | grep .
           for icon in com.mango.scroll.tweak-icon.png com.mango.scroll.tweak-icon@2x.png com.mango.scroll.tweak-icon@3x.png; do

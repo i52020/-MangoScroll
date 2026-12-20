@@ -292,3 +292,7 @@ Right-stacked memo deck, closer edge, countdown reset on page change and preview
 
 ### Shared memo storage (12.40)
 The optional shared mode uses a single plugin-owned jailbreak-local directory and libSandy for scoped access by injected applications. Diagnostics report real file access rather than local CFPreferences fallback. Local memo mode keeps separate app storage.
+
+### 1.1beta12.42 — beta verification
+
+Memo photo assets use eight CC0 Wikimedia Commons photographs. `tools/prepare_memo_photos.py` downloads and scales them at build time, embeds JPEGs for offline use, and packages the source credits. Runtime does not download images. Device-specific scrolling and playback recognition requires physical-device testing.
