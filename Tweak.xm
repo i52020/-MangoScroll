@@ -17,7 +17,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.40"
+#define MANGO_INSTALL_VERSION @"1.1beta12.41"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2695,7 +2695,7 @@ static void MangoApplyStoreAccess(void){
  typedef int (*Apply)(const char *);Apply apply=(Apply)dlsym(handle?:RTLD_DEFAULT,"libSandy_applyProfile");
  mangoSandyCode=apply?apply("com.mango.scroll.carememo"):-2;
 }
-static NSString *MangoStoreDiagnostics(void){return [NSString stringWithFormat:@"\\n备忘录存储：%@ · %@\\n共享访问组件：%d（0=成功，-2=未加载）\\n存储根目录：%@",MangoMemoShared()?@"本机共享":@"应用独立",mangoStoreStatus,mangoSandyCode,MangoMemoStorageRoot()];}
+static NSString *MangoStoreDiagnostics(void){return [NSString stringWithFormat:@"\n备忘录存储：%@ · %@\n共享访问组件：%d（0=成功，-2=未加载）\n存储根目录：%@",MangoMemoShared()?@"本机共享":@"应用独立",mangoStoreStatus,mangoSandyCode,MangoMemoStorageRoot()];}
 @interface MangoCareStore : NSObject
 + (instancetype)shared;
 - (id)objectForKey:(NSString *)key;
@@ -3478,17 +3478,17 @@ static BOOL MangoDesktopVisible(void){
  MangoGlassAction *a=[self new];a.title=title;a.style=style;a.handler=handler;return a;
 }
 @end
-@interface MangoTapPulse : UITapGestureRecognizer <UIGestureRecognizerDelegate>
-@end
-@implementation MangoTapPulse
-- (instancetype)init{if((self=[super initWithTarget:nil action:NULL])){[self addTarget:self action:@selector(pulse:)];self.cancelsTouchesInView=NO;self.delaysTouchesBegan=NO;self.delaysTouchesEnded=NO;self.delegate=self;}return self;}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other{return YES;}
-- (void)pulse:(UITapGestureRecognizer *)tap{
- if(tap.state!=UIGestureRecognizerStateRecognized||UIAccessibilityIsReduceMotionEnabled()||!tap.view.window)return;
- CAKeyframeAnimation *a=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];a.values=@[@1,@.986,@1.007,@1];a.keyTimes=@[@0,@.24,@.66,@1];a.duration=.24;a.calculationMode=kCAAnimationLinear;[tap.view.layer addAnimation:a forKey:@"MangoTapPulse"];
+// Passive visual feedback: no gesture recognizer and no event interception.
+static char mangoPulseKey;
+static void MangoAttachTapPulse(UIView *view){if(view)objc_setAssociatedObject(view,&mangoPulseKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+static void MangoPulseEvent(UIEvent *event){
+ if(event.type!=UIEventTypeTouches||UIAccessibilityIsReduceMotionEnabled())return;
+ for(UITouch *touch in event.allTouches){if(touch.phase!=UITouchPhaseEnded)continue;
+  for(UIView *v=touch.view;v;v=v.superview){if(!objc_getAssociatedObject(v,&mangoPulseKey))continue;
+   if(v.window){CAKeyframeAnimation *a=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];a.values=@[@1,@.99,@1.005,@1];a.keyTimes=@[@0,@.25,@.65,@1];a.duration=.24;[v.layer addAnimation:a forKey:@"MangoTapPulse"];}break;
+  }
+ }
 }
-@end
-static void MangoAttachTapPulse(UIView *view){if(!view)return;for(UIGestureRecognizer *g in view.gestureRecognizers)if([g isKindOfClass:MangoTapPulse.class])return;[view addGestureRecognizer:[MangoTapPulse new]];}
 @interface MangoGlassSheet : UIViewController
 @property(nonatomic,copy) NSString *message;
 @property(nonatomic,strong) NSMutableArray<MangoGlassAction *> *actions;
@@ -3637,7 +3637,7 @@ static void MangoAttachTapPulse(UIView *view){if(!view)return;for(UIGestureRecog
 @end
 @implementation MangoQuickPanel
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
- if(self.parentViewController&&!self.presentedViewController){[self willMoveToParentViewController:nil];[self.view removeFromSuperview];[self removeFromParentViewController];if(completion)completion();return;}[super dismissViewControllerAnimated:animated completion:completion];
+ [super dismissViewControllerAnimated:animated completion:completion];
 }
 - (UILabel *)label:(NSString *)text size:(CGFloat)size bold:(BOOL)bold{
  UILabel *label=[UILabel new];label.text=text;label.numberOfLines=0;
@@ -4090,7 +4090,10 @@ static BOOL MangoRectValid(CGRect r){
 @implementation MangoEdge
 - (NSString *)positionKey { return @"com.mango.scroll.edge.position"; }
 - (CGRect)safeBounds:(UIWindow *)w{
- return UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
+ CGRect visible=CGRectIntersection(w.bounds,[w convertRect:w.screen.coordinateSpace.bounds fromCoordinateSpace:w.screen.coordinateSpace]);
+ if(!MangoRectValid(visible))visible=w.bounds;
+ CGRect safe=CGRectIntersection(visible,UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets));
+ return MangoRectValid(safe)?safe:visible;
 }
 - (NSArray<NSValue *> *)keyboardObstacles:(UIWindow *)w{
  NSMutableArray<NSValue *> *rects=[NSMutableArray array];
@@ -4124,7 +4127,9 @@ static BOOL MangoRectValid(CGRect r){
  NSArray<NSValue *> *obstacles=[self keyboardObstacles:w];
  // During a reported keyboard transition, do not guess an unknown keyboard position.
  if(self.keyboardReported&&!self.keyboardFrameKnown&&obstacles.count==0)return CGRectNull;
- CGFloat minX=CGRectGetMinX(safe),maxX=CGRectGetMaxX(safe)-preferred.size.width;
+ CGFloat inset=preferred.size.width>30?4:0;
+ CGFloat minX=CGRectGetMinX(safe)+inset,maxX=CGRectGetMaxX(safe)-preferred.size.width-inset;
+ if(maxX<minX)return CGRectNull;
  CGFloat minY=CGRectGetMinY(safe),maxY=CGRectGetMaxY(safe)-preferred.size.height;
  preferred.origin.x=MAX(minX,MIN(maxX,preferred.origin.x));
  preferred.origin.y=MAX(minY,MIN(maxY,preferred.origin.y));
@@ -4158,7 +4163,7 @@ static BOOL MangoRectValid(CGRect r){
  CGRect desired=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-width),CGRectGetMinY(r)+h*f,width,height);
  CGRect frame=[self avoidKeyboard:desired inWindow:w allowOtherSide:YES];
  if(CGRectIsNull(frame)){self.button.hidden=YES;return;}
- self.button.hidden=NO;self.button.frame=frame;
+ self.button.hidden=NO;self.button.frame=[w convertRect:frame toView:self.button.superview];
  BOOL actualLeft=CGRectGetMidX(frame)<CGRectGetMidX(r);
  [self.button setTitle:compact?(actualLeft?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
  self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:23 weight:UIFontWeightMedium];
@@ -4264,7 +4269,6 @@ static BOOL MangoRectValid(CGRect r){
   [self hideOverlay];return;
  }
  if(!desktop&&MangoQuickPanelView(MangoPageView(content))){
-  if(mangoDisplayLink||mangoForegroundSession)stop();
   self.button.hidden=YES;[self.button removeFromSuperview];return;
  }
  [self ensureButton];
@@ -4295,8 +4299,8 @@ static BOOL MangoRectValid(CGRect r){
  UIGestureRecognizerState state=self.button.gestureRecognizers.firstObject.state;
  if(self.button.tracking){[parent bringSubviewToFront:self.button];return;}
  if(state!=UIGestureRecognizerStateChanged&&state!=UIGestureRecognizerStateBegan)[self place:target];
- else if(!CGRectIsNull([self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES])){
-  CGRect f=[self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES];self.button.frame=f;self.button.hidden=NO;
+ else if(!CGRectIsNull([self avoidKeyboard:[self.button.superview convertRect:self.button.frame toView:target] inWindow:target allowOtherSide:YES])){
+  CGRect f=[self avoidKeyboard:[self.button.superview convertRect:self.button.frame toView:target] inWindow:target allowOtherSide:YES];self.button.frame=[target convertRect:f toView:self.button.superview];self.button.hidden=NO;
  }else self.button.hidden=YES;
  [parent bringSubviewToFront:self.button];
 
@@ -4308,14 +4312,14 @@ static BOOL MangoRectValid(CGRect r){
   self.collapseToken++;self.desktopExpanded=YES;
   [self place:w];
  }
- CGPoint t=[g translationInView:w], c=self.button.center;
+ CGPoint t=[g translationInView:w], c=[self.button.superview convertPoint:self.button.center toView:w];
  CGFloat hw=self.button.bounds.size.width*.5,hh=self.button.bounds.size.height*.5;
  c.x=MAX(CGRectGetMinX(r)+hw,MIN(CGRectGetMaxX(r)-hw,c.x+t.x));
  c.y=MAX(CGRectGetMinY(r)+hh,MIN(CGRectGetMaxY(r)-hh,c.y+t.y));
  CGRect desired=CGRectMake(c.x-hw,c.y-hh,hw*2,hh*2);
  CGRect safe=[self avoidKeyboard:desired inWindow:w allowOtherSide:YES];
  if(CGRectIsNull(safe))self.button.hidden=YES;
- else{self.button.hidden=NO;self.button.frame=safe;}
+ else{self.button.hidden=NO;self.button.frame=[w convertRect:safe toView:self.button.superview];}
  [g setTranslation:CGPointZero inView:w];
  if(g.state==UIGestureRecognizerStateEnded || g.state==UIGestureRecognizerStateCancelled){
   if(!CGRectIsNull(safe)){
@@ -4357,7 +4361,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.40 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.41 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
@@ -4382,7 +4386,7 @@ static BOOL MangoRectValid(CGRect r){
   [weakSelf mangoStartFromWindow:weakWindow direction:1];
   if(MangoDouyin()&&mangoShareAutoRun&&(!mangoDisplayLink||mode!=4))MangoShareAutoPause(@"智能滑动未成功启动，分享暂停，授权保留");
  };
- [vc addChildViewController:panel];panel.view.frame=vc.view.bounds;panel.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[vc.view addSubview:panel.view];[panel didMoveToParentViewController:vc];
+ [vc presentViewController:panel animated:NO completion:nil];
 }
 
 @end
@@ -4618,7 +4622,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   if(MangoShareFeatureEnabled&&MangoDouyin()&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&event.allTouches.anyObject.phase==UITouchPhaseEnded)mangoShareDispatchTouchEvent=event;
  }
  @try{%orig;}@finally{if(outer)mangoShareDispatchTouchEvent=nil;mangoDispatchDepth--;}
- if(outer)MangoAfterEvent(event,result);
+ if(outer){MangoPulseEvent(event);MangoAfterEvent(event,result);}
 }
 %end
 %hook UIWindow
@@ -4629,7 +4633,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   if(MangoShareFeatureEnabled&&MangoDouyin()&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&event.allTouches.anyObject.phase==UITouchPhaseEnded)mangoShareDispatchTouchEvent=event;
  }
  @try{%orig;}@finally{if(outer)mangoShareDispatchTouchEvent=nil;mangoDispatchDepth--;}
- if(outer)MangoAfterEvent(event,result);
+ if(outer){MangoPulseEvent(event);MangoAfterEvent(event,result);}
 }
 %end
 // Optional, Douyin-only SDK hook. If the class is not loaded, leave all other code unchanged.

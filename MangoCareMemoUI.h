@@ -71,7 +71,7 @@
   UIButton *diagnostic=[self button:@"诊断信息 · 查看并复制  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[UIImage systemImageNamed:@"waveform.path.ecg"] forState:UIControlStateNormal];diagnostic.tintColor=[self ink];[self.stack addArrangedSubview:diagnostic];
   self.stack.spacing=10;
  }else if(self.page==10){
-  NSString *info=[NSString stringWithFormat:@"1.1beta12.40 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.41 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
   UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
   [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:9];}];
