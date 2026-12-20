@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.34"
+#define MANGO_INSTALL_VERSION @"1.1beta12.35"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -3337,7 +3337,7 @@ static void MangoFloatAnimation(CALayer *layer,BOOL enabled){
 static UIWindow *MangoContentWindow(void){
  UIWindow *fallback=nil;
  for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
-  if(![scene isKindOfClass:UIWindowScene.class]||scene.activationState!=UISceneActivationStateForegroundActive)continue;
+  if(![scene isKindOfClass:UIWindowScene.class]||(scene.activationState!=UISceneActivationStateForegroundActive&&![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]))continue;
   for(UIWindow *w in ((UIWindowScene *)scene).windows){
    if([w isKindOfClass:MangoOverlayWindow.class]||w.hidden||w.alpha<.01||!w.rootViewController)continue;
    if(w.windowLevel!=UIWindowLevelNormal)continue;
@@ -3353,10 +3353,10 @@ static BOOL MangoDesktopVisible(void){
   UIApplication *app=UIApplication.sharedApplication;
   SEL front=NSSelectorFromString(@"_accessibilityFrontMostApplication");
   Class lockClass=NSClassFromString(@"SBLockScreenManager");SEL shared=NSSelectorFromString(@"sharedInstance"),locked=NSSelectorFromString(@"isUILocked");
-  if(![app respondsToSelector:front]||![lockClass respondsToSelector:shared])return NO;
+  if(![lockClass respondsToSelector:shared])return NO;
   id lock=((id(*)(id,SEL))objc_msgSend)(lockClass,shared);
   if(![lock respondsToSelector:locked]||((BOOL(*)(id,SEL))objc_msgSend)(lock,locked))return NO;
-  if(((id(*)(id,SEL))objc_msgSend)(app,front))return NO;
+  if([app respondsToSelector:front]&&((id(*)(id,SEL))objc_msgSend)(app,front))return NO;
   Class icons=NSClassFromString(@"SBIconController");
   if(![icons respondsToSelector:shared])return NO;
   id iconController=((id(*)(id,SEL))objc_msgSend)(icons,shared);
@@ -4055,7 +4055,7 @@ static BOOL MangoRectValid(CGRect r){
 - (void)place:(UIWindow *)w {
  if(!w||!self.button)return;
  CGRect r=[self safeBounds:w];
- BOOL compact=!self.desktopExpanded;
+ BOOL compact=!self.desktopExpanded&&!MangoDesktopProcess();
  CGFloat width=compact?22:48,height=compact?48:48;
  CGFloat h=MAX(0,r.size.height-height);
  NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
@@ -4091,7 +4091,7 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)interaction{
  if(!self.eligible||self.applicationSuspended)return;
- if(MangoReadOwner()!=(uint64_t)getpid()){
+ if(!MangoDesktopProcess()&&MangoReadOwner()!=(uint64_t)getpid()){
   if(MangoClaimOwner()){self.desktopExpanded=YES;[self scheduleCollapse];}
   [self refresh];
  }
@@ -4141,7 +4141,8 @@ static BOOL MangoRectValid(CGRect r){
  BOOL allowed=NO;
  if(desktop){
   NSDictionary *snapshot=MangoSharedSnapshot(Domain);
-  allowed=content&&content.windowScene&&MangoDesktopVisible()&&!([snapshot[@"Enabled"] isKindOfClass:NSNumber.class]&&![snapshot[@"Enabled"] boolValue]);
+  id enabled=snapshot[@"DesktopMemoFloat"];if(!enabled)enabled=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("DesktopMemoFloat"),(__bridge CFStringRef)Domain));
+  allowed=content&&content.windowScene&&MangoDesktopVisible()&&[enabled boolValue];
  }else{
   NSDictionary *c=config();
   allowed=content&&!self.applicationSuspended&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&([c[@"enabled"] boolValue]||[c[@"selectionMissing"] boolValue]);
@@ -4155,8 +4156,8 @@ static BOOL MangoRectValid(CGRect r){
  }
  if(!desktop&&!MangoQuickPanelView(MangoPageView(content)))MangoMemoTick(content);
  if(!self.eligible){
-  self.eligible=YES;self.desktopExpanded=YES;[self scheduleCollapse];MangoClaimOwner();
- }else if(MangoReadOwner()==0)MangoClaimOwner();
+  self.eligible=YES;self.desktopExpanded=YES;[self scheduleCollapse];if(!desktop)MangoClaimOwner();
+ }else if(!desktop&&MangoReadOwner()==0)MangoClaimOwner();
  // Restore the scrolling session independently of the global edge-button
  // lock; a stale owner must not require the user's next swipe to rearm it.
  if(!desktop&&mangoForegroundSession)MangoRestoreForeground(content);
@@ -4165,7 +4166,7 @@ static BOOL MangoRectValid(CGRect r){
  if(!desktop&&MangoDouyin()&&mangoDisplayLink&&mode==4&&!horizontal&&
     CACurrentMediaTime()>=mangoVideoCooldown&&!mangoHUDTouchPending)MangoHUDRender();
  // Never show when another process owns the overlay or ownership cannot be verified.
- if(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay()){
+ if(!desktop&&(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay())){
   [self hideOverlay];return;
  }
  if(!desktop&&MangoQuickPanelView(MangoPageView(content))){
@@ -4244,11 +4245,12 @@ static BOOL MangoRectValid(CGRect r){
  if(!self.desktopExpanded){
   self.desktopExpanded=YES;
   [UIView animateWithDuration:.20 animations:^{[self place:self.button.window];}];
-  [self scheduleCollapse];if(MangoDesktopProcess())return;
+  [self scheduleCollapse];
  }
  if(MangoDesktopProcess()){
-  self.desktopExpanded=NO;self.collapseToken++;
-  [UIView animateWithDuration:.20 animations:^{[self place:self.desktopWindow];}];return;
+  UIWindow *w=MangoContentWindow();UIViewController *vc=w.rootViewController;
+  if(!vc||vc.presentedViewController)return;
+  MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=5;p.targetWindow=w;[vc presentViewController:p animated:YES completion:nil];return;
  }
  [self scheduleCollapse];
  UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
@@ -4261,7 +4263,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.34 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.35 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
