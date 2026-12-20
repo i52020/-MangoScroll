@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.33"
+#define MANGO_INSTALL_VERSION @"1.1beta12.34"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2683,6 +2683,39 @@ static NSArray<NSString *> *MangoCareMessages(void){
  id raw=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoCareMessages"];NSMutableArray *out=[NSMutableArray array];
  if([raw isKindOfClass:NSArray.class])for(id t in raw)if([t isKindOfClass:NSString.class]&&[t length])[out addObject:t];return out;
 }
+@interface MangoCareBanner : UIVisualEffectView
+@property(nonatomic,strong) UIButton *closeButton;
+@property(nonatomic,strong) UILabel *clock;
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic) CFTimeInterval deadline;
+@property(nonatomic) BOOL closing;
+@end
+@implementation MangoCareBanner
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event{
+ if(self.hidden||self.alpha<.01||self.closing||!self.userInteractionEnabled||!self.closeButton)return nil;
+ return [self.closeButton hitTest:[self convertPoint:point toView:self.closeButton] withEvent:event];
+}
+- (void)close{
+ if(self.closing)return;self.closing=YES;[self.timer invalidate];self.timer=nil;
+ BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
+ [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{self.alpha=0;if(!reduce)self.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[self removeFromSuperview];}];
+}
+- (void)tick:(NSTimer *)timer{
+ NSInteger remaining=(NSInteger)MAX(0,ceil(self.deadline-CACurrentMediaTime()));
+ self.clock.text=[NSString stringWithFormat:@"%lds",(long)remaining];
+ if(remaining<=0)[self close];
+}
+- (void)didMoveToSuperview{
+ [super didMoveToSuperview];if(!self.superview){[self.timer invalidate];self.timer=nil;}
+}
+@end
+static BOOL MangoCareCloseTouch(UITouch *touch){
+ UIView *banner=mangoReminderBanner;
+ if(![banner isKindOfClass:MangoCareBanner.class]||!touch.window||banner.window!=touch.window)return NO;
+ MangoCareBanner *care=(MangoCareBanner *)banner;
+ if(care.closing||care.hidden||care.alpha<.01)return NO;
+ return [care.closeButton pointInside:[touch locationInView:care.closeButton] withEvent:nil];
+}
 static void MangoCareShow(UIWindow *w){
  if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
  if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen)return;
@@ -2697,17 +2730,23 @@ static void MangoCareShow(UIWindow *w){
  UILabel *label=[UILabel new];label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];label.textColor=[UIColor colorWithRed:.38 green:.22 blue:.32 alpha:1];label.text=message;
  CGFloat th=ceil([title sizeThatFits:CGSizeMake(width-36,CGFLOAT_MAX)].height),mh=ceil([label sizeThatFits:CGSizeMake(width-36,CGFLOAT_MAX)].height);
  th=MIN(th,MAX(20,limit*.30));CGFloat height=MIN(limit,MAX(112,64+th+mh));CGFloat available=MAX(18,height-64-th);
- UIVisualEffectView *banner=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
- banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.layer.cornerRadius=28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=NO;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
+ MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
+ banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.layer.cornerRadius=28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=banner.bounds;gradient.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[banner.contentView.layer insertSublayer:gradient atIndex:0];
  UILabel *heart=[[UILabel alloc]initWithFrame:CGRectMake((width-44)/2,8,44,34)];heart.text=@"♡";heart.textAlignment=NSTextAlignmentCenter;heart.font=[UIFont systemFontOfSize:31 weight:UIFontWeightMedium];heart.textColor=[UIColor colorWithRed:.79 green:.30 blue:.49 alpha:1];[banner.contentView addSubview:heart];
  title.frame=CGRectMake(18,43,width-36,th);title.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:title];
  label.frame=CGRectMake(18,49+th,width-36,MIN(mh,available));label.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:label];
+ UIColor *accent=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];
+ banner.clock=[[UILabel alloc]initWithFrame:CGRectMake(width-82,9,35,28)];
+ banner.clock.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold];banner.clock.textColor=accent;banner.clock.textAlignment=NSTextAlignmentCenter;banner.clock.text=@"5s";[banner.contentView addSubview:banner.clock];
+ banner.closeButton=[UIButton buttonWithType:UIButtonTypeSystem];banner.closeButton.frame=CGRectMake(width-44,2,42,42);
+ [banner.closeButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+ banner.closeButton.tintColor=accent;banner.closeButton.accessibilityLabel=@"关闭小芒关心你";[banner.closeButton addTarget:banner action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[banner.contentView addSubview:banner.closeButton];
  [w addSubview:banner];mangoReminderBanner=banner;banner.alpha=0;banner.transform=CGAffineTransformMakeScale(.90,.90);
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{banner.alpha=1;banner.transform=CGAffineTransformIdentity;} completion:nil];
  if(!reduce){CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pulse.values=@[@1,@1.07,@1.12,@1.07,@1];pulse.duration=2.0;pulse.repeatCount=HUGE_VALF;pulse.calculationMode=kCAAnimationLinear;pulse.timingFunctions=@[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];[heart.layer addAnimation:pulse forKey:@"mangoCarePulse"];}
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{[UIView animateWithDuration:.25 animations:^{banner.alpha=0;if(!reduce)banner.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[banner removeFromSuperview];}];});
+ banner.deadline=CACurrentMediaTime()+5;banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
 }
 static void MangoCareTick(CFTimeInterval now,UIWindow *w){
  CFTimeInterval dt=mangoCareLast?now-mangoCareLast:0;mangoCareLast=now;
@@ -4222,7 +4261,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.33 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.34 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
@@ -4353,6 +4392,7 @@ static void MangoManualSchedule(void){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoManualCheck(record);});
 }
 static void MangoBeginTouch(UITouch *t){
+ if(MangoCareCloseTouch(t))return;
  // User interaction always wins over any pending recent-share navigation.
  mangoShareRecentAutoToken=0;
  if(!t.window&&mangoDisplayLink)return; // the post-dispatch hook can resolve the real hit view
