@@ -17,7 +17,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.51"
+#define MANGO_INSTALL_VERSION @"1.1beta12.52"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -772,6 +772,56 @@ static void MangoAWEFindModels(UIView *view,NSMutableSet *models,NSMutableSet<NS
  }
  for(UIView *child in view.subviews)MangoAWEFindModels(child,models,markers,depth+1,count);
 }
+static NSString *MangoAWECommercialText(id value){
+ NSString *s=[value isKindOfClass:NSAttributedString.class]?[(NSAttributedString *)value string]:[value isKindOfClass:NSString.class]?value:nil;
+ if(!s.length||s.length>512)return @"";
+ return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+static NSUInteger MangoAWECommercialBits(NSString *raw){
+ NSString *s=MangoAWECommercialText(raw);if(!s.length)return 0;
+ NSString *trim=[s stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \t\n\r›〉＞>·•"]];
+ NSUInteger bits=0;
+ if([@[@"广告",@"广告推广",@"商业广告",@"Sponsored",@"赞助"] containsObject:trim]||[s hasSuffix:@" 广告"]||[s hasSuffix:@"\n广告"]||[s hasSuffix:@" · 广告"]||[s hasSuffix:@"，广告"]||[s hasSuffix:@", 广告"])bits|=1;
+ if([@[@"查看详情",@"了解详情",@"点击了解详情",@"立即购买",@"立即下载",@"立即领取",@"立即办理",@"去购买",@"去下单",@"立即抢购",@"领取优惠券",@"打开小程序",@"进入小游戏",@"立即试玩",@"打开游戏",@"查看商品",@"查看团购",@"立即预约"] containsObject:trim])bits|=2;
+ return bits;
+}
+static NSUInteger MangoAWECommercialViewBits(UIView *v){
+ NSUInteger bits=MangoAWECommercialBits(v.accessibilityLabel)|MangoAWECommercialBits(v.accessibilityValue);
+ if([v isKindOfClass:UILabel.class]){UILabel *l=(UILabel *)v;bits|=MangoAWECommercialBits(l.text)|MangoAWECommercialBits(l.attributedText.string);}
+ else if([v isKindOfClass:UIButton.class]){UIButton *b=(UIButton *)v;bits|=MangoAWECommercialBits(b.currentTitle)|MangoAWECommercialBits(b.currentAttributedTitle.string);}
+ else if([v isKindOfClass:UITextView.class]){UITextView *l=(UITextView *)v;bits|=MangoAWECommercialBits(l.text)|MangoAWECommercialBits(l.attributedText.string);}
+ else{NSString *n=NSStringFromClass(v.class).lowercaseString;if([n hasPrefix:@"awe"]||[n hasPrefix:@"tt"]||[n hasPrefix:@"bd"]||[n hasPrefix:@"lynx"]||[n containsString:@"label"]){@try{for(NSString *key in @[@"text",@"attributedText",@"title"]){id value=nil;if(MangoAWECheckedObject(v,key,&value))bits|=MangoAWECommercialBits(MangoAWECommercialText(value));}}@catch(NSException *e){}}}
+ return bits;
+}
+static NSUInteger MangoAWECommercialOverlay(UIView *root,UIView *cell,UIScrollView *scroll){
+ UIWindow *w=scroll.window;if(!root||!w||!cell)return 0;
+ CGRect feed=CGRectIntersection([cell convertRect:cell.bounds toView:w],[scroll convertRect:scroll.bounds toView:w]);feed=CGRectIntersection(feed,w.bounds);
+ if(CGRectIsNull(feed)||CGRectIsEmpty(feed))return 0;
+ CGRect lower=CGRectMake(feed.origin.x,feed.origin.y+feed.size.height*.45,feed.size.width,feed.size.height*.55);
+ NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:root];NSUInteger scanned=0,bits=0;
+ while(q.count&&scanned++<1800){
+  UIView *v=q.lastObject;[q removeLastObject];if(!MangoVisibleOnPage(v)||MangoQuickPanelView(v)||v==mangoCountdownHUD)continue;
+  if(v!=cell&&v!=root&&([v isKindOfClass:UITableViewCell.class]||[v isKindOfClass:UICollectionViewCell.class]||[NSStringFromClass(v.class) isEqualToString:@"AWEFeedViewCell"])&&![cell isDescendantOfView:v]&&![v isDescendantOfView:cell])continue;
+  CGRect vr=CGRectIntersection([v convertRect:v.bounds toView:w],lower);
+  if(!CGRectIsNull(vr)&&!CGRectIsEmpty(vr)){
+   NSUInteger local=MangoAWECommercialViewBits(v);
+   CGFloat area=vr.size.width*vr.size.height,screen=feed.size.width*feed.size.height;
+   if(local&&area<screen*.23)bits|=local;
+   // Custom rich-text/advertising views can expose leaf accessibility elements
+   // without a UILabel. Only accept on-screen elements in the current lower feed.
+   @try{NSArray *elements=v.accessibilityElements;if([elements isKindOfClass:NSArray.class])for(id e in elements){if(![e isKindOfClass:UIAccessibilityElement.class])continue;UIAccessibilityElement *el=(UIAccessibilityElement *)e;CGRect er=[w convertRect:el.accessibilityFrame fromCoordinateSpace:w.screen.coordinateSpace];er=CGRectIntersection(er,lower);if(CGRectIsNull(er)||CGRectIsEmpty(er)||er.size.width*er.size.height>screen*.23)continue;bits|=MangoAWECommercialBits(el.accessibilityLabel)|MangoAWECommercialBits(el.accessibilityValue);}}@catch(NSException *e){}
+  }
+  if((bits&3)==3)break;[q addObjectsFromArray:v.subviews];
+ }
+ return bits;
+}
+static BOOL MangoAWEAdPayload(id model){
+ @try{for(NSString *key in @[@"rawAdData",@"adData",@"adInfo",@"adModel",@"advertisementInfo"]){id value=nil;if(!MangoAWECheckedObject(model,key,&value)||!value||value==NSNull.null)continue;
+  if([value isKindOfClass:NSDictionary.class]&&[value count]>0)return YES;
+  if([value isKindOfClass:NSString.class]&&[value length]>2)return YES;
+  NSString *n=NSStringFromClass([value class]).lowercaseString;if([n containsString:@"admodel"]||[n containsString:@"addata"]||[n containsString:@"adinfo"]||[n containsString:@"advertisement"])return YES;
+ }}@catch(NSException *e){}return NO;
+}
 static void MangoAWEVisualMarkers(UIView *cell,NSMutableSet<NSString *> *markers){
  if(!cell||!cell.window)return;
  UIWindow *w=cell.window;NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:cell];NSUInteger scanned=0;
@@ -787,6 +837,7 @@ static void MangoAWEVisualMarkers(UIView *cell,NSMutableSet<NSString *> *markers
  NSString *trim=[label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]?:@"";
  BOOL adText=[@[@"广告",@"广告·",@"广告推广",@"商业广告",@"Sponsored",@"赞助"] containsObject:trim]||[trim hasSuffix:@" 广告"]||[trim hasSuffix:@"\n广告"]||[trim hasSuffix:@" · 广告"];
  if(adText&&area<screen*.18)[markers addObject:@"adLabel"];
+ NSUInteger commercial=MangoAWECommercialViewBits(v);if(area<screen*.23){if(commercial&1)[markers addObject:@"adLabel"];if(commercial&2)[markers addObject:@"promoAction"];}
  BOOL promoClass=NO;
  if([n hasPrefix:@"awe"]||[n hasPrefix:@"bd"]||[n hasPrefix:@"lynx"]){for(NSString *part in @[@"adlanding",@"adlink",@"adbutton",@"adcard",@"adlabel",@"adtag",@"adbanner",@"commerceanchor",@"commercecard",@"productanchor",@"productcard",@"shoppingcart",@"shopanchor",@"couponcard",@"grouponcard",@"miniprogramanchor",@"miniprogramcard",@"miniappanchor",@"miniappcard",@"minigamecard",@"gameanchor",@"gamedownload",@"downloadcard",@"promoteanchor",@"promotioncard",@"commercialanchor"]){if([n containsString:part]){promoClass=YES;break;}}}
  if(promoClass&&area>=screen*.0003)[markers addObject:@"promoComponent"];
@@ -975,11 +1026,23 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   MangoAWEVisualMarkers(cell,markers);
   BOOL center=MangoAWECenterCell(cell,scroll);
   BOOL adFlag=kind==4;if(adFlag)[markers addObject:@"modelAdFlag"];
+  BOOL currentModel=directModel&&model&&(directModel==model||([MangoAWEItemID(model) length]&&[MangoAWEItemID(model) isEqualToString:MangoAWEItemID(directModel)]));
+  if(center&&adFlag&&currentModel){
+   // Feed overlays (CTA and advertisement badge) can be siblings of the center cell.
+   NSUInteger extra=MangoAWECommercialOverlay(cell,cell,scroll);
+   UIView *scope=[controller isKindOfClass:UIViewController.class]?((UIViewController *)controller).viewIfLoaded:nil;
+   if(!scope||scope.window!=scroll.window||![scroll isDescendantOfView:scope])scope=MangoPageView(scroll.window);
+   if(scope&&scope!=cell&&(extra&3)!=3)extra|=MangoAWECommercialOverlay(scope,cell,scroll);
+   if(extra&1)[markers addObject:@"adOverlayLabel"];
+   if(extra&2)[markers addObject:@"adOverlayCTA"];
+   if(MangoAWEAdPayload(model))[markers addObject:@"modelAdPayload"];
+  }
   BOOL adSurface=[markers containsObject:@"adCell"]||[markers containsObject:@"adLabel"];
   BOOL promo=[markers containsObject:@"promoComponent"]||([markers containsObject:@"promoAction"]&&adFlag);
-  BOOL paid=center&&(adSurface||promo||cardKind==5||MangoInteractiveCard(cell));
-  if(paid){kind=4;[markers addObject:@"commercialConfirmed"];}
-  else if(adFlag){kind=0;[markers addObject:@"adRejectedNoSurface"];}
+  BOOL corroborated=adFlag&&currentModel&&([markers containsObject:@"adOverlayLabel"]||[markers containsObject:@"adOverlayCTA"]||[markers containsObject:@"modelAdPayload"]);
+  BOOL paid=center&&(adSurface||promo||corroborated||cardKind==5||MangoInteractiveCard(cell));
+  if(paid){kind=4;[markers addObject:@"commercialConfirmed"];[markers addObject:MangoAdInstant()?@"instantSkip":@"adDelay3s"];}
+  else if(adFlag){kind=0;[markers addObject:center?@"adRejectedNoSurface":@"adRejectedNotCenter"];}
   if(kind==1){id images=nil;BOOL text=NO;MangoAWECheckedObject(model,@"albumImages",&images);MangoAWECheckedBool(model,@"isNewTextMode",&text);
    BOOL album=[images isKindOfClass:NSArray.class]&&[images count]>0;
    if(album)[markers addObject:@"modelAlbum"];if(text)[markers addObject:@"modelText"];
@@ -1023,6 +1086,7 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
  double remaining=MAX(0,dwell-(now-mangoStaticSince));
  mangoVideoStatus=[NSString stringWithFormat:@"%@：剩余 %.1f 秒",kind,remaining];
  mangoStaticReady=remaining<=0;
+ if(mangoTimedKind==4&&mangoStaticReady)MangoHUDHide();
  if(!mangoStaticReady)MangoHUDReport(mangoTimedKind==7?9:mangoTimedKind==6?8:mangoTimedKind==5?7:mangoTimedKind==4?5:mangoTimedKind==2?3:mangoTimedKind==3?4:2,remaining);
  return mangoStaticReady;
 }
@@ -3003,12 +3067,14 @@ static NSString *MangoStoreDiagnostics(void){return [NSString stringWithFormat:@
 - (void)setInteger:(NSInteger)value forKey:(NSString *)key;
 - (void)setDouble:(double)value forKey:(NSString *)key;
 @end
+static NSUInteger mangoStoreCacheGeneration=0;
 @implementation MangoCareStore
 + (instancetype)shared{static MangoCareStore *s;static dispatch_once_t once;dispatch_once(&once,^{s=[MangoCareStore new];});return s;}
 - (id)access:(NSString *)key value:(id)value write:(BOOL)write{
  BOOL shared=![key hasPrefix:@"MangoMemo"]||MangoMemoShared();NSString *root=[key hasPrefix:@"MangoMemo"]?MangoMemoStorageRoot():MangoCareStoreRoot();
  static NSMutableDictionary *cache,*expiry;static NSMutableSet *migrationChecked;
  if(!cache){cache=[NSMutableDictionary new];expiry=[NSMutableDictionary new];migrationChecked=[NSMutableSet new];}
+ static NSUInteger generation=0;if(generation!=mangoStoreCacheGeneration){[cache removeAllObjects];[expiry removeAllObjects];generation=mangoStoreCacheGeneration;}
  NSString *cacheKey=[NSString stringWithFormat:@"%@/%@",root,key];CFTimeInterval now=CACurrentMediaTime();
  if(!write&&[expiry[cacheKey] doubleValue]>now){id v=cache[cacheKey];return v==NSNull.null?nil:v;}
  if(write){[cache removeAllObjects];[expiry removeAllObjects];}
@@ -3862,6 +3928,7 @@ static void MangoPulseEvent(UIEvent *event){
 @property(nonatomic,strong) UIStackView *stack;
 @property(nonatomic,strong) NSLayoutConstraint *heightRule;
 @property(nonatomic,strong) NSLayoutConstraint *widthRule;
+@property(nonatomic) CGFloat fixedHeaderHeight;
 @property(nonatomic) BOOL closing;
 + (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style;
 - (void)addAction:(MangoGlassAction *)action;
@@ -3969,7 +4036,7 @@ static UIView *MangoCredits(void){
  }
  if(fabs(self.widthRule.constant-width)>.5)self.widthRule.constant=width;
  CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
- CGFloat target=MAX(1,MIN(MAX(1,available),MIN(620,MAX(170,fit.height+38))));
+ CGFloat target=MAX(1,MIN(MAX(1,available),MIN(620,MAX(170,fit.height+38+self.fixedHeaderHeight))));
  if(fabs(self.heightRule.constant-target)>.5)self.heightRule.constant=target;
 }
 - (void)choose:(UIButton *)sender{
@@ -4006,6 +4073,9 @@ static UIView *MangoCredits(void){
 @property(nonatomic) BOOL editingTimer;
 @property(nonatomic,strong) UISwitch *watchChoice;
 @property(nonatomic,strong) UILabel *watchNote;
+@property(nonatomic,strong) UIButton *fixedBack;
+@property(nonatomic,strong) UILabel *fixedTitle;
+@property(nonatomic,weak) UIScrollView *panelScroll;
 @end
 @implementation MangoQuickPanel
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
@@ -4244,7 +4314,7 @@ static UIView *MangoCredits(void){
  apply.backgroundColor=[UIColor colorWithRed:1 green:.72 blue:.86 alpha:1];apply.titleLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
  UIButton *back=[UIButton buttonWithType:UIButtonTypeSystem];[back setTitle:@"返回" forState:UIControlStateNormal];[back setTitleColor:[UIColor colorWithRed:.44 green:.23 blue:.36 alpha:1] forState:UIControlStateNormal];
  [back.heightAnchor constraintEqualToConstant:30].active=YES;[back addTarget:self action:@selector(backFromTimer) forControlEvents:UIControlEventTouchUpInside];
- UIStackView *page=[[UIStackView alloc]initWithArrangedSubviews:@[symbol,heading,description,self.timerValue,row1,row2,self.timerCustom,apply,back]];
+ UIStackView *page=[[UIStackView alloc]initWithArrangedSubviews:@[symbol,heading,description,self.timerValue,row1,row2,self.timerCustom,apply]];
  if(!MangoNovelApp()){
   UILabel *title=[self label:@"▶ 看完就滑" size:14 bold:YES];title.textAlignment=NSTextAlignmentLeft;
   UILabel *note=[self label:@"" size:10 bold:NO];note.textAlignment=NSTextAlignmentLeft;self.watchNote=note;
@@ -4271,12 +4341,12 @@ static UIView *MangoCredits(void){
 - (void)showMemo{[self openCareMemoPage:5];}
 - (void)showTimer{
  self.timerDraft=MAX(2,MIN(4000,round(self.seconds)));
- self.editingTimer=YES;
+ self.editingTimer=YES;self.fixedBack.hidden=NO;self.fixedTitle.text=@"倒计时设置";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=YES;
  self.timerPage.hidden=NO;[self refreshTimerValue];[self.view setNeedsLayout];
 }
 - (void)backFromTimer{
- self.editingTimer=NO;self.timerPage.hidden=YES;
+ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=NO;
  [self refreshWatchChoice];
  [self.view setNeedsLayout];
@@ -4303,7 +4373,12 @@ static UIView *MangoCredits(void){
  [tint.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor]]];
  UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;
  scroll.showsVerticalScrollIndicator=NO;scroll.alwaysBounceVertical=NO;
- [self.glassCard.contentView addSubview:scroll];
+ [self.glassCard.contentView addSubview:scroll];self.panelScroll=scroll;
+ UIView *nav=[UIView new];nav.translatesAutoresizingMaskIntoConstraints=NO;nav.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.98 alpha:1];[self.glassCard.contentView addSubview:nav];
+ UIButton *navBack=[UIButton buttonWithType:UIButtonTypeSystem];[navBack setTitle:@"‹ 返回" forState:UIControlStateNormal];navBack.tintColor=[UIColor colorWithRed:.62 green:.25 blue:.43 alpha:1];navBack.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];navBack.translatesAutoresizingMaskIntoConstraints=NO;[navBack addTarget:self action:@selector(backFromTimer) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:navBack];self.fixedBack=navBack;navBack.hidden=YES;
+ UIButton *navClose=[UIButton buttonWithType:UIButtonTypeSystem];[navClose setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];navClose.tintColor=navBack.tintColor;navClose.accessibilityLabel=@"关闭芒果面板";navClose.translatesAutoresizingMaskIntoConstraints=NO;[navClose addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:navClose];
+ UILabel *navTitle=[self label:@"芒果自动滑动" size:14 bold:YES];navTitle.translatesAutoresizingMaskIntoConstraints=NO;navTitle.numberOfLines=1;[nav addSubview:navTitle];self.fixedTitle=navTitle;
+ [NSLayoutConstraint activateConstraints:@[[nav.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],[nav.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],[nav.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],[nav.heightAnchor constraintEqualToConstant:46],[navBack.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:8],[navBack.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navBack.widthAnchor constraintEqualToConstant:56],[navBack.heightAnchor constraintEqualToConstant:44],[navClose.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-6],[navClose.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navClose.widthAnchor constraintEqualToConstant:44],[navClose.heightAnchor constraintEqualToConstant:44],[navTitle.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navTitle.leadingAnchor constraintEqualToAnchor:navBack.trailingAnchor],[navTitle.trailingAnchor constraintEqualToAnchor:navClose.leadingAnchor]]];
  UILabel *icon=[self label:@"🥭" size:32 bold:NO];icon.layer.shadowColor=[UIColor colorWithRed:.55 green:.22 blue:.28 alpha:1].CGColor;icon.layer.shadowOpacity=.32;icon.layer.shadowRadius=4;icon.layer.shadowOffset=CGSizeMake(0,3);MangoFloatAnimation(icon.layer,YES);
  UILabel *title=[self label:@"芒果自动滑动" size:21 bold:YES];
  title.userInteractionEnabled=YES;
@@ -4352,7 +4427,6 @@ static UIView *MangoCredits(void){
  [care setImage:[UIImage systemImageNamed:@"heart.fill"] forState:UIControlStateNormal];[memo setImage:[UIImage systemImageNamed:@"note.text"] forState:UIControlStateNormal];
  care.tintColor=memo.tintColor=[UIColor colorWithRed:.72 green:.32 blue:.51 alpha:1];
  UIStackView *reminders=[[UIStackView alloc]initWithArrangedSubviews:@[care,memo]];reminders.axis=UILayoutConstraintAxisHorizontal;reminders.distribution=UIStackViewDistributionFillEqually;reminders.spacing=8;[rows addObject:reminders];
- [rows addObject:close];
  self.mainRows=[rows copy];
  UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];
  self.timerPage=[self makeTimerPage];self.timerPage.hidden=YES;[stack addArrangedSubview:self.timerPage];[stack addArrangedSubview:MangoCredits()];
@@ -4363,7 +4437,7 @@ static UIView *MangoCredits(void){
  [NSLayoutConstraint activateConstraints:@[
  [scroll.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],
  [scroll.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],
- [scroll.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],
+ [scroll.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor constant:46],
  [scroll.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor],
  [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:18],
  [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-18],
@@ -4374,7 +4448,7 @@ static UIView *MangoCredits(void){
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
- CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(self.editingTimer?(MangoDouyin()?565:515):(MangoDouyin()?460:500),safe.size.height-24));
+ CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(self.editingTimer?(MangoDouyin()?590:540):(MangoDouyin()?486:526),safe.size.height-24));
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
@@ -4779,7 +4853,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.51 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.52 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
@@ -5170,7 +5244,7 @@ static void MangoInstallTT(void){
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.OpenSettings" object:nil queue:nil usingBlock:^(NSNotification *note){
     UIViewController *vc=[note.object isKindOfClass:UIViewController.class]?note.object:nil;NSMutableDictionary *request=note.userInfo[@"request"];
     if(!vc||vc.presentedViewController||![request isKindOfClass:NSMutableDictionary.class])return;
-    MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=12;p.settingsEntry=YES;p.settingsApps=request[@"apps"];p.targetWindow=vc.view.window;request[@"handled"]=@YES;[vc presentViewController:p animated:YES completion:nil];
+    MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=20;p.settingsEntry=YES;p.settingsApps=request[@"apps"];p.targetWindow=vc.view.window;request[@"handled"]=@YES;[vc presentViewController:p animated:YES completion:nil];
    }];
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.AppOption" object:nil queue:nil usingBlock:^(NSNotification *note){
     NSMutableDictionary *r=note.userInfo[@"request"];if(![r isKindOfClass:NSMutableDictionary.class])return;NSString *bid=r[@"bid"],*key=r[@"key"];

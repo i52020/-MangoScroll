@@ -8,6 +8,11 @@
 @property(nonatomic) BOOL selectingBackground;
 @property(nonatomic,strong) UIStackView *memoFooter;
 @property(nonatomic,strong) NSLayoutConstraint *memoScrollBottom;
+@property(nonatomic,weak) UIScrollView *contentScroll;
+@property(nonatomic,strong) UILabel *navTitle;
+@property(nonatomic,strong) UIButton *navBack;
+@property(nonatomic,strong) UIStackView *settingsAppList;
+@property(nonatomic,copy) NSString *settingsSearch;
 @property(nonatomic) NSInteger editIndex;
 @property(nonatomic,strong) NSMutableDictionary *draft;
 @property(nonatomic,copy) NSArray *originalAttachments;
@@ -29,7 +34,7 @@
 - (UIButton *)button:(NSString *)s selected:(BOOL)selected block:(void (^)(void))block{
  UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.backgroundColor=selected?[UIColor colorWithRed:.98 green:.61 blue:.77 alpha:1]:[self pink];b.layer.cornerRadius=13;b.layer.cornerCurve=kCACornerCurveContinuous;
  [b setTitle:s forState:UIControlStateNormal];[b setTitleColor:[self ink] forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];b.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.72;
- [b.heightAnchor constraintEqualToConstant:38].active=YES;
+ [b.heightAnchor constraintEqualToConstant:self.page==5?34:38].active=YES;
  [b addAction:[UIAction actionWithHandler:^(UIAction *a){if(block)block();}] forControlEvents:UIControlEventTouchUpInside];return b;
 }
 - (void)row:(NSArray<UIView *> *)views{
@@ -47,14 +52,77 @@
 - (UITextField *)field:(NSString *)s placeholder:(NSString *)placeholder{
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
-- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;[self render];}
-- (void)go:(NSInteger)p{[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];}
-- (void)closePanel{UIView *parent=self.parentCard;[self dismissViewControllerAnimated:YES completion:^{parent.hidden=NO;mangoMemoSettingsOpen=NO;}];}
+- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;[self installNavigation];[self render];}
+- (void)go:(NSInteger)p{[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointZero animated:NO];}
+- (void)closePanel{if(self.closing)return;self.closing=YES;UIView *parent=self.parentCard;[self.view endEditing:YES];[self dismissViewControllerAnimated:YES completion:^{parent.hidden=NO;mangoMemoSettingsOpen=NO;}];}
+- (void)navClose{
+ if(self.imports){[self error:@"附件正在导入，请稍后关闭。"];return;}
+ if(self.draft){UIAlertController *a=[UIAlertController alertControllerWithTitle:@"放弃编辑？" message:@"未保存的更改将被取消。" preferredStyle:UIAlertControllerStyleAlert];__weak typeof(self) ws=self;
+  [a addAction:[UIAlertAction actionWithTitle:@"继续编辑" style:UIAlertActionStyleCancel handler:nil]];
+  [a addAction:[UIAlertAction actionWithTitle:@"放弃并关闭" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[ws cancelMemo];[ws closePanel];}]];[self presentViewController:a animated:YES completion:nil];return;}
+ [self closePanel];
+}
+- (void)navReturn{
+ if(self.imports){[self error:@"附件正在导入，请稍后返回。"];return;}
+ switch(self.page){
+  case 0:case 5:if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
+  case 1:[self go:0];break;case 2:case 3:[self go:1];break;case 4:[self go:2];break;
+  case 6:[self cancelMemo];break;case 7:[self go:5];break;case 8:case 11:case 12:[self go:6];break;
+  case 10:[self go:self.settingsEntry?20:9];break;case 21:[self go:20];break;case 22:[self go:21];break;
+  default:[self navClose];break;
+ }
+}
+- (void)installNavigation{
+ UIView *host=self.card.contentView;UIScrollView *scroll=nil;
+ for(UIView *v in host.subviews)if([v isKindOfClass:UIScrollView.class]){scroll=(UIScrollView *)v;break;}
+ if(!scroll)return;self.contentScroll=scroll;scroll.showsVerticalScrollIndicator=YES;
+ for(NSLayoutConstraint *c in host.constraints)if(c.firstItem==scroll&&c.firstAttribute==NSLayoutAttributeTop&&c.secondItem==host){c.constant=50;break;}
+ self.fixedHeaderHeight=50;
+ UIView *nav=[UIView new];nav.translatesAutoresizingMaskIntoConstraints=NO;nav.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.98 alpha:1];[host addSubview:nav];
+ UIButton *back=[UIButton buttonWithType:UIButtonTypeSystem];[back setTitle:@"‹ 返回" forState:UIControlStateNormal];[back setTitleColor:[self ink] forState:UIControlStateNormal];back.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];back.translatesAutoresizingMaskIntoConstraints=NO;[back addTarget:self action:@selector(navReturn) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:back];self.navBack=back;
+ UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.72 green:.29 blue:.48 alpha:1];close.accessibilityLabel=@"关闭芒果设置";close.translatesAutoresizingMaskIntoConstraints=NO;[close addTarget:self action:@selector(navClose) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:close];
+ UILabel *title=[self caption:@"芒果设置"];title.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];title.numberOfLines=1;title.adjustsFontSizeToFitWidth=YES;title.minimumScaleFactor=.7;title.textAlignment=NSTextAlignmentCenter;title.translatesAutoresizingMaskIntoConstraints=NO;[nav addSubview:title];self.navTitle=title;
+ UIView *divider=[UIView new];divider.backgroundColor=[UIColor colorWithRed:.88 green:.55 blue:.69 alpha:.22];divider.translatesAutoresizingMaskIntoConstraints=NO;[nav addSubview:divider];
+ [NSLayoutConstraint activateConstraints:@[[nav.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],[nav.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],[nav.topAnchor constraintEqualToAnchor:host.topAnchor],[nav.heightAnchor constraintEqualToConstant:50],
+ [back.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:8],[back.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[back.widthAnchor constraintEqualToConstant:56],[back.heightAnchor constraintEqualToConstant:44],
+ [close.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-6],[close.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[close.widthAnchor constraintEqualToConstant:44],[close.heightAnchor constraintEqualToConstant:44],
+ [title.leadingAnchor constraintEqualToAnchor:back.trailingAnchor constant:2],[title.trailingAnchor constraintEqualToAnchor:close.leadingAnchor constant:-2],[title.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],
+ [divider.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:14],[divider.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-14],[divider.bottomAnchor constraintEqualToAnchor:nav.bottomAnchor],[divider.heightAnchor constraintEqualToConstant:.5]]];
+}
+- (UIButton *)memoTile:(NSString *)title subtitle:(NSString *)subtitle symbol:(NSString *)symbol block:(void (^)(void))block{
+ UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.backgroundColor=[self pink];b.layer.cornerRadius=12;b.layer.cornerCurve=kCACornerCurveContinuous;b.accessibilityLabel=[NSString stringWithFormat:@"%@，%@",title?:@"",subtitle?:@""];[b.heightAnchor constraintEqualToConstant:46].active=YES;
+ UILabel *h=[self caption:title];h.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];h.numberOfLines=1;h.lineBreakMode=NSLineBreakByTruncatingTail;
+ UILabel *s=[self caption:subtitle];s.font=[UIFont systemFontOfSize:10 weight:UIFontWeightRegular];s.textColor=[UIColor colorWithRed:.57 green:.32 blue:.46 alpha:1];s.numberOfLines=1;s.lineBreakMode=NSLineBreakByTruncatingTail;
+ UIStackView *text=[[UIStackView alloc]initWithArrangedSubviews:@[h,s]];text.axis=UILayoutConstraintAxisVertical;text.spacing=1;text.translatesAutoresizingMaskIntoConstraints=NO;text.userInteractionEnabled=NO;[b addSubview:text];
+ UIImageView *chevron=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightSemibold]]];chevron.tintColor=[self ink];chevron.translatesAutoresizingMaskIntoConstraints=NO;chevron.userInteractionEnabled=NO;[b addSubview:chevron];
+ CGFloat left=10;if(symbol.length){UIImageView *icon=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:symbol]];icon.tintColor=[UIColor colorWithRed:.75 green:.30 blue:.49 alpha:1];icon.contentMode=UIViewContentModeScaleAspectFit;icon.translatesAutoresizingMaskIntoConstraints=NO;icon.userInteractionEnabled=NO;[b addSubview:icon];[NSLayoutConstraint activateConstraints:@[[icon.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:9],[icon.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],[icon.widthAnchor constraintEqualToConstant:17],[icon.heightAnchor constraintEqualToConstant:17]]];left=32;}
+ [NSLayoutConstraint activateConstraints:@[[text.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:left],[text.trailingAnchor constraintEqualToAnchor:chevron.leadingAnchor constant:-6],[text.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],[chevron.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-9],[chevron.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],[chevron.widthAnchor constraintEqualToConstant:10]]];
+ [b addAction:[UIAction actionWithHandler:^(UIAction *a){if(block)block();}] forControlEvents:UIControlEventTouchUpInside];return b;
+}
+- (void)confirmDeleteSelected{
+ NSArray *selected=MangoMemoEnabled();if(!selected.count)return;
+ NSMutableSet *ids=[NSMutableSet set];for(NSDictionary *memo in selected)if([memo[@"id"] isKindOfClass:NSString.class])[ids addObject:memo[@"id"]];
+ if(!ids.count)return;NSString *root=[MangoMemoStorageRoot() copy];__weak typeof(self) ws=self;
+ UIAlertController *a=[UIAlertController alertControllerWithTitle:@"删除已勾选备忘录？" message:[NSString stringWithFormat:@"将永久删除 %lu 条备忘录及其独立提醒和专属附件，无法撤销。",(unsigned long)ids.count] preferredStyle:UIAlertControllerStyleAlert];
+ [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ [a addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){if(!MangoMemoDeleteIDs(ids,root)){[ws error:@"删除失败或存储模式已改变，请重试。"];return;}if([mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];[ws render];}]];
+ [self presentViewController:a animated:YES completion:nil];
+}
+- (void)refreshSettingsApps{
+ UIStackView *list=self.settingsAppList;if(!list)return;
+ for(UIView *v in list.arrangedSubviews.copy){[list removeArrangedSubview:v];[v removeFromSuperview];}
+ NSString *q=self.settingsSearch?:@"";__weak typeof(self) ws=self;NSUInteger count=0;
+ for(NSDictionary *app in self.settingsApps){NSString *bid=app[@"id"],*name=app[@"name"]?:bid;if(!bid.length)continue;if(q.length&&[name localizedCaseInsensitiveContainsString:q]==NO&&[bid localizedCaseInsensitiveContainsString:q]==NO)continue;
+  UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.backgroundColor=[self pink];b.layer.cornerRadius=10;b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];[b setTitle:[NSString stringWithFormat:@"  %@  ›",name] forState:UIControlStateNormal];[b setTitleColor:[self ink] forState:UIControlStateNormal];b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[b.heightAnchor constraintEqualToConstant:34].active=YES;
+  UIImage *icon=nil;@try{SEL sel=NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");if([UIImage respondsToSelector:sel])icon=((id(*)(id,SEL,id,NSInteger,CGFloat))objc_msgSend)(UIImage.class,sel,bid,0,UIScreen.mainScreen.scale);}@catch(NSException *e){}
+  if([icon isKindOfClass:UIImage.class]){UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc]initWithSize:CGSizeMake(24,24)];icon=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){[[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,24,24) cornerRadius:5] addClip];[icon drawInRect:CGRectMake(0,0,24,24)];}];[b setImage:[icon imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] forState:UIControlStateNormal];}
+  [b addAction:[UIAction actionWithHandler:^(UIAction *x){ws.settingsBid=bid;ws.settingsName=name;[ws go:22];}] forControlEvents:UIControlEventTouchUpInside];[list addArrangedSubview:b];count++;
+ }if(!count)[list addArrangedSubview:[self caption:@"未找到匹配应用"]];
+}
 - (void)header:(NSString *)title sub:(NSString *)sub{
  for(UIView *v in self.stack.arrangedSubviews.copy){[self.stack removeArrangedSubview:v];[v removeFromSuperview];}
- self.stack.spacing=8;
- UILabel *tag=[self caption:@"MANGO  ·  芒果设置"];[self.stack addArrangedSubview:tag];
- UILabel *h=[self caption:title];h.font=[UIFont systemFontOfSize:23 weight:UIFontWeightBold];[self.stack addArrangedSubview:h];
+ self.stack.spacing=self.page==5?5:7;
+ self.navTitle.text=title.length?title:@"芒果设置";self.navBack.hidden=self.page==9||self.page==20;
  if(sub.length)[self.stack addArrangedSubview:[self caption:sub]];
 }
 - (void)number:(NSString *)title value:(NSInteger)value max:(NSInteger)max done:(void (^)(NSInteger))done{
@@ -86,7 +154,7 @@
   UILabel *sub=[self caption:@"MANGO  /  日常陪伴"];sub.font=[UIFont systemFontOfSize:10 weight:UIFontWeightMedium];sub.textColor=[UIColor colorWithRed:.52 green:.27 blue:.42 alpha:1];
   UIStackView *titles=[[UIStackView alloc]initWithArrangedSubviews:@[title,sub]];titles.axis=UILayoutConstraintAxisVertical;titles.spacing=3;
   UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];[close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];close.tintColor=accent;close.backgroundColor=[UIColor colorWithWhite:1 alpha:.78];close.layer.cornerRadius=15;[close.widthAnchor constraintEqualToConstant:30].active=YES;[close.heightAnchor constraintEqualToConstant:30].active=YES;[close addAction:[UIAction actionWithHandler:^(UIAction *a){[ws closePanel];}] forControlEvents:UIControlEventTouchUpInside];
-  UIStackView *top=[[UIStackView alloc]initWithArrangedSubviews:@[brand,titles,[UIView new],close]];top.alignment=UIStackViewAlignmentCenter;top.spacing=8;[self.stack addArrangedSubview:top];
+  UIStackView *top=[[UIStackView alloc]initWithArrangedSubviews:@[brand,titles,[UIView new]]];top.alignment=UIStackViewAlignmentCenter;top.spacing=8;[self.stack addArrangedSubview:top];
   NSMutableArray<UIView *> *tiles=[NSMutableArray array];NSArray *names=@[@"小芒关心你",@"小芒备忘录"],*symbols=@[@"heart.fill",@"note.text"],*hints=@[@"温柔陪伴",@"随手记录"];
   for(NSInteger i=0;i<2;i++){
    NSInteger page=i?5:0;UIButton *tile=[UIButton buttonWithType:UIButtonTypeCustom];tile.backgroundColor=[UIColor colorWithRed:1 green:i?.95:.91 blue:i?.98:.95 alpha:.98];tile.layer.cornerRadius=21;tile.layer.cornerCurve=kCACornerCurveContinuous;tile.layer.borderWidth=1;tile.layer.borderColor=[UIColor colorWithWhite:1 alpha:.95].CGColor;tile.accessibilityLabel=names[i];[tile.heightAnchor constraintEqualToConstant:112].active=YES;
@@ -99,21 +167,22 @@
    [tile addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[tiles addObject:tile];
   }
   [self row:tiles];UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[[UIImage systemImageNamed:@"waveform.path.ecg"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];diagnostic.tintColor=accent;diagnostic.backgroundColor=[UIColor colorWithWhite:1 alpha:.56];[self.stack addArrangedSubview:diagnostic];
- }else if(self.page==12){
+ }else if(self.page==20){
   [self header:@"芒果悬浮功能" sub:@"MANGO · 与悬浮面板共用设置"];
-  [self addButton:@"◈ 自动滑动与视频设置  ›" block:^{[ws go:13];}];
+  [self addButton:@"◈ 自动滑动与视频设置  ›" block:^{[ws go:21];}];
   [self addButton:@"♡ 小芒关心你  ›" block:^{[ws go:0];}];
   [self addButton:@"▤ 小芒备忘录  ›" block:^{[ws go:5];}];
   if(!MangoMemoShared())[self.stack addArrangedSubview:[self caption:@"备忘录独立保存已开启；此处管理系统设置内的独立备忘录，其他应用请在各自悬浮面板管理。"]];
   [self addButton:@"诊断信息  ›" block:^{[ws go:10];}];
-  [self addButton:@"返回" block:^{[ws closePanel];}];
- }else if(self.page==13){
+ 
+ }else if(self.page==21){
   [self header:@"应用滑动设置" sub:@"选择应用 · 设置与该应用悬浮面板同步"];
-  for(NSDictionary *app in self.settingsApps){NSString *bid=app[@"id"];if(!bid.length)continue;NSString *name=app[@"name"]?:bid;
-   [self addButton:[NSString stringWithFormat:@"%@  ›",name] block:^{ws.settingsBid=bid;ws.settingsName=name;[ws go:14];}];
-  }
-  [self addButton:@"返回" block:^{[ws go:12];}];
- }else if(self.page==14){
+  UITextField *search=[self field:self.settingsSearch?:@"" placeholder:@"搜索应用或 Bundle ID"];search.clearButtonMode=UITextFieldViewModeWhileEditing;search.autocorrectionType=UITextAutocorrectionTypeNo;search.returnKeyType=UIReturnKeyDone;
+  [search addAction:[UIAction actionWithHandler:^(UIAction *x){ws.settingsSearch=((UITextField *)x.sender).text;[ws refreshSettingsApps];}] forControlEvents:UIControlEventEditingChanged];
+  [search addAction:[UIAction actionWithHandler:^(UIAction *x){[(UITextField *)x.sender resignFirstResponder];}] forControlEvents:UIControlEventEditingDidEndOnExit];
+  UIStackView *list=[UIStackView new];list.axis=UILayoutConstraintAxisVertical;list.spacing=4;self.settingsAppList=list;[self.stack addArrangedSubview:list];[self refreshSettingsApps];
+ 
+ }else if(self.page==22){
   NSString *bid=self.settingsBid;NSDictionary *base=MangoSharedSnapshot(Domain)[@"Apps"][bid]?:@{};
   [self header:self.settingsName?:@"应用滑动设置" sub:bid];
   NSInteger sp=[MangoAppOption(bid,@"speed") integerValue];if(sp<10||sp>400)sp=[base[@"speed"] integerValue]?:65;
@@ -123,12 +192,12 @@
   id watch=MangoAppOption(bid,@"watch");[self switchRow:@"看完就滑" on:!watch||[watch boolValue] block:^(BOOL on){MangoSetAppOption(bid,@"watch",@(on));}];
   if([bid isEqualToString:@"com.ss.iphone.ugc.Aweme"]){id ad=MangoAppOption(bid,@"ad");[self switchRow:@"广告秒滑" on:!ad||[ad boolValue] block:^(BOOL on){MangoSetAppOption(bid,@"ad",@(on));}];}
   [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
-  [self addButton:@"返回" block:^{[ws go:13];}];
+ 
  }else if(self.page==10){
-  NSString *info=[NSString stringWithFormat:@"1.1beta12.51 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.52 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
   UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
-  [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:ws.settingsEntry?12:9];}];
+  [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
   [self switchRow:@"启用暖心提醒" on:![d boolForKey:@"MangoCareOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}];
@@ -139,8 +208,8 @@
   [self row:[buttons subarrayWithRange:NSMakeRange(0,3)]];[self row:[buttons subarrayWithRange:NSMakeRange(3,3)]];
   [self switchRow:@"每10分钟重复提醒" on:![d boolForKey:@"MangoCareRepeatOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareRepeatOff"];}];
   [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];
-  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;[ws dismissViewControllerAnimated:NO completion:^{[parent dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;MangoCareShow(w);}];}];}];
-  [self addButton:@"返回" block:^{if(ws.settingsEntry)[ws go:12];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[ws go:9];else [ws closePanel];}];
+  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];}];
+ 
  }else if(self.page==1){
   [self header:@"提醒内容" sub:nil];
   [self.stack addArrangedSubview:[self caption:@"提醒来源"]];
@@ -149,12 +218,12 @@
   NSString *title=[d stringForKey:@"MangoCareTitle"];[self.stack addArrangedSubview:[self caption:@"提醒标题"]];
   [self addButton:[NSString stringWithFormat:@"%@  ›",title.length?title:@"小芒关心你"] block:^{[ws go:3];}];
   [self addButton:[NSString stringWithFormat:@"暖心文案库 · %lu条  ›",(unsigned long)MangoCareMessages().count] block:^{[ws go:2];}];
-  [self row:@[[self button:@"恢复默认" selected:NO block:^{for(NSString *k in @[@"MangoCareTitle",@"MangoCareSource",@"MangoCareMinutes",@"MangoCareRepeatOff",@"MangoCareOff"])[d removeObjectForKey:k];mangoCareElapsed=0;mangoCareSent=NO;[ws render];}],[self button:@"返回" selected:NO block:^{[ws go:0];}]]];
+  [self addButton:@"恢复默认" block:^{for(NSString *k in @[@"MangoCareTitle",@"MangoCareSource",@"MangoCareMinutes",@"MangoCareRepeatOff",@"MangoCareOff"])[d removeObjectForKey:k];mangoCareElapsed=0;mangoCareSent=NO;[ws render];}];
  }else if(self.page==2){
   NSArray *items=MangoCareMessages();[self header:@"暖心文案库" sub:[NSString stringWithFormat:@"自定义 %lu 条 · 内置30条",(unsigned long)items.count]];
   [self addButton:@"＋ 添加文案" block:^{ws.editIndex=-1;[ws go:4];}];
   for(NSUInteger i=0;i<items.count;i++){NSString *t=[items[i] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];[self addButton:[NSString stringWithFormat:@"%lu · %@  ›",(unsigned long)i+1,t] block:^{ws.editIndex=(NSInteger)i;[ws go:4];}];}
-  [self addButton:@"返回" block:^{[ws go:1];}];
+ 
  }else if(self.page==3){
   [self header:@"自定义标题" sub:nil];UITextField *f=[self field:[d stringForKey:@"MangoCareTitle"]?:@"小芒关心你" placeholder:@"提醒标题"];
   __weak UITextField *wf=f;[self row:@[[self button:@"取消" selected:NO block:^{[ws go:1];}],[self button:@"保存" selected:YES block:^{[d setObject:wf.text?:@"" forKey:@"MangoCareTitle"];[ws go:1];}]]];
@@ -167,31 +236,29 @@
   NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/150 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
   [self switchRow:@"备忘录总开关" on:MangoMemoOn() block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];if(!on&&[mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];}];
 
-  [self addButton:[NSString stringWithFormat:@"◷ 全局提醒 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
-  [self.stack addArrangedSubview:[self caption:@"每条备忘录支持独立提醒，点击对应备忘录设置时间；未单独设置的条目使用全局提醒。"]];
-  [self addButton:[NSString stringWithFormat:@"◷ 显示时长 · %ld秒  ›",(long)MangoMemoSeconds()] block:^{[ws number:@"自定义显示时长（秒）" value:MangoMemoSeconds() max:60 done:^(NSInteger n){[d setInteger:n forKey:@"MangoMemoSeconds"];[ws render];}];}];
-  [self.stack addArrangedSubview:[self caption:@"点击上方自定义备忘录停留时间"]];
+  [self.stack addArrangedSubview:[self memoTile:@"全局提醒时间" subtitle:MangoMemoGlobalDateText() symbol:@"clock" block:^{[ws go:7];}]];
+  UILabel *guide=[self caption:@"每条备忘录可单独设置提醒；未设置时使用全局提醒。"];guide.font=[UIFont systemFontOfSize:11];[self.stack addArrangedSubview:guide];
+  [self.stack addArrangedSubview:[self memoTile:@"显示时长" subtitle:[NSString stringWithFormat:@"%ld秒 · 点击自定义",(long)MangoMemoSeconds()] symbol:@"timer" block:^{[ws number:@"自定义显示时长（秒）" value:MangoMemoSeconds() max:60 done:^(NSInteger n){[d setInteger:n forKey:@"MangoMemoSeconds"];[ws render];}];}]];
   if(items.count){
-   BOOL all=selected==items.count;
-   [self.stack addArrangedSubview:[self button:all?@"✓  全选":@"○  全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}]];
-  }
-  if(items.count<150)[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];
+   BOOL all=selected==items.count;UIButton *select=[self button:all?@"✓ 取消全选":@"○ 全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}];
+   UIButton *del=[self button:[NSString stringWithFormat:@"删除（%lu）",(unsigned long)selected] selected:NO block:^{[ws confirmDeleteSelected];}];del.enabled=selected>0;del.alpha=selected?1:.45;del.backgroundColor=[UIColor colorWithRed:1 green:.84 blue:.88 alpha:1];[del setTitleColor:[UIColor colorWithRed:.68 green:.19 blue:.32 alpha:1] forState:UIControlStateNormal];
+   if(items.count<150)[self row:@[select,del,[self button:@"＋ 新建" selected:NO block:^{[ws beginMemo:nil];}]]];else [self row:@[select,del]];
+  }else if(items.count<150)[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];
+  NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"yyyy-MM-dd HH:mm";
   for(NSDictionary *m in items){
    BOOL on=![m[@"off"] boolValue];NSString *title=m[@"title"];if(!title.length)title=[m[@"body"] length]?m[@"body"]:@"附件备忘";
-   UIButton *check=[self button:on?@"✓":@"○" selected:on block:^{MangoMemoSetSelected(m[@"id"],!on,NO);[ws render];}];[check.widthAnchor constraintEqualToConstant:40].active=YES;check.accessibilityLabel=on?@"取消勾选":@"勾选";
-   UIButton *edit=[self button:[NSString stringWithFormat:@"%@  ›",title] selected:NO block:^{[ws beginMemo:m];}];
-   NSTimeInterval remind=[m[@"remindAt"] doubleValue];NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"MM月dd日 HH:mm";
-   NSString *status=remind>0?[NSString stringWithFormat:@"◷ 独立提醒 · %@",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"◷ 未设置独立提醒 · 点击编辑";
-   UILabel *hint=[self caption:status];hint.textColor=[UIColor colorWithRed:.57 green:.36 blue:.48 alpha:1];hint.font=[UIFont systemFontOfSize:11];
-   UIStackView *col=[[UIStackView alloc]initWithArrangedSubviews:@[edit,hint]];col.axis=UILayoutConstraintAxisVertical;col.spacing=2;
-   UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[check,col]];r.axis=UILayoutConstraintAxisHorizontal;r.alignment=UIStackViewAlignmentTop;r.spacing=8;[self.stack addArrangedSubview:r];
+   UIButton *check=[self button:on?@"✓":@"○" selected:on block:^{MangoMemoSetSelected(m[@"id"],!on,NO);[ws render];}];[check.widthAnchor constraintEqualToConstant:36].active=YES;check.accessibilityLabel=on?@"取消勾选":@"勾选";
+   NSTimeInterval remind=[m[@"remindAt"] doubleValue];
+   NSString *status=remind>0?[NSString stringWithFormat:@"已设置独立提醒 · %@",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"未设置独立提醒 · 点击编辑";
+   UIButton *edit=[self memoTile:title subtitle:status symbol:nil block:^{[ws beginMemo:m];}];
+   UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[check,edit]];r.axis=UILayoutConstraintAxisHorizontal;r.alignment=UIStackViewAlignmentCenter;r.spacing=6;[self.stack addArrangedSubview:r];
   }
   [self addButton:[NSString stringWithFormat:@"立即测试已选备忘录（%lu）",(unsigned long)selected] block:^{
    if(!MangoMemoEnabled().count){[ws error:@"请先勾选至少一条备忘录。"];return;}
    UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;
-   MangoMemoStartTest();[ws dismissViewControllerAnimated:YES completion:^{[parent dismissViewControllerAnimated:YES completion:^{mangoMemoSettingsOpen=NO;MangoMemoTick(w);}];}];
+   MangoMemoStartTest();BOOL direct=ws.settingsEntry||!ws.parentCard;[ws dismissViewControllerAnimated:YES completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoMemoTick(w);else [parent dismissViewControllerAnimated:YES completion:^{MangoMemoTick(w);}];}];
   }];
-  [self addButton:@"返回" block:^{if(ws.settingsEntry)[ws go:12];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[ws go:9];else [ws closePanel];}];
+ 
  }else if(self.page==6){
   [self header:@"编辑备忘录" sub:self.imports?@"正在导入附件":nil];self.stack.spacing=6;
   self.memoTitle=[self field:self.draft[@"title"] placeholder:@"标题（可选）"];
@@ -230,7 +297,7 @@
   [self header:@"文件预览图" sub:@"自动生成 · 不修改原文件"];
   NSDictionary *file=nil;for(NSDictionary *a in MangoMemoAttachments(self.draft))if(!MangoMemoThumbnail(a,32)){file=a;break;}
   if(file){UIImageView *iv=[[UIImageView alloc]initWithImage:MangoMemoFileCard(file,self.draft)];iv.contentMode=UIViewContentModeScaleAspectFit;[iv.heightAnchor constraintEqualToConstant:174].active=YES;[self.stack addArrangedSubview:iv];}
-  [self addButton:@"返回编辑" block:^{[ws go:6];}];
+ 
  }else if(self.page==12){
   [self header:self.selectingBackground?@"选择背景图":@"选择预览图" sub:@"点击选中 · 长按查看大图 · 随备忘录保存"];
   NSArray *names=@[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海"];
@@ -248,7 +315,7 @@
    __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *image=MangoMemoBuiltinPhoto(j);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=image;});});
    [b addAction:[UIAction actionWithHandler:^(UIAction *a){[ws.draft removeObjectForKey:albumKey];ws.draft[photoKey]=@(j+1);ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}] forControlEvents:UIControlEventTouchUpInside];b.tag=j;[b addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:ws action:@selector(previewMemoPhoto:)]];[row addObject:b];
   }[self row:row];}
-  [self addButton:@"返回编辑" block:^{[ws go:6];}];
+ 
  }else if(self.page==11){
   [self header:@"自定义提醒时间" sub:@"选择日期、小时与分钟，不设重复周期"];
   UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"zh_CN"];picker.minuteInterval=1;

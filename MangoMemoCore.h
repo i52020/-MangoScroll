@@ -146,6 +146,29 @@ static void MangoMemoSetSelected(NSString *ident,BOOL on,BOOL all){
  }
  [[MangoCareStore shared] setObject:items forKey:@"MangoMemoItems"];
 }
+// Delete exactly the confirmed IDs under the shared memo store lock.
+static BOOL MangoMemoDeleteIDs(NSSet<NSString *> *ids,NSString *expectedRoot){
+ if(!ids.count||![MangoMemoStorageRoot() isEqualToString:expectedRoot])return NO;
+ if(MangoMemoShared())MangoApplyStoreAccess();
+ int fd=open([[expectedRoot stringByAppendingPathComponent:@"store.lock"] fileSystemRepresentation],O_CREAT|O_RDWR|O_NOFOLLOW,0600);
+ if(fd<0)return NO;if(flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return NO;}
+ NSString *path=[expectedRoot stringByAppendingPathComponent:@"settings.plist"];
+ NSMutableDictionary *data=[[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];
+ NSArray *items=[data[@"MangoMemoItems"] isKindOfClass:NSArray.class]?data[@"MangoMemoItems"]:nil;
+ if(!data||!items){flock(fd,LOCK_UN);close(fd);return NO;}
+ NSMutableArray *keep=[NSMutableArray array],*removed=[NSMutableArray array];
+ NSMutableSet *keepAttachments=[NSMutableSet set];
+ for(id raw in items){
+  if([raw isKindOfClass:NSDictionary.class]&&[ids containsObject:raw[@"id"]]){[removed addObject:raw];[data removeObjectForKey:[@"MangoMemoDelivered." stringByAppendingString:raw[@"id"]]];}
+  else{[keep addObject:raw];if([raw isKindOfClass:NSDictionary.class])for(NSDictionary *a in MangoMemoAttachments(raw))if([a[@"id"] isKindOfClass:NSString.class])[keepAttachments addObject:a[@"id"]];}
+ }
+ data[@"MangoMemoItems"]=keep;
+ BOOL ok=removed.count>0&&[data writeToFile:path atomically:YES];
+ // Keep the lock while removing only attachments no remaining memo references.
+ if(ok){for(NSDictionary *memo in removed)for(NSDictionary *a in MangoMemoAttachments(memo))if(![keepAttachments containsObject:a[@"id"]?:@""])MangoMemoRemoveAttachment(a);}
+ flock(fd,LOCK_UN);close(fd);if(ok)mangoStoreCacheGeneration++;
+ return ok;
+}
 static BOOL MangoMemoGlobalDue(void){NSTimeInterval t=MangoMemoGlobalDate();return t>0&&t<=NSDate.date.timeIntervalSince1970&&t!=[[MangoCareStore shared] doubleForKey:@"MangoMemoGlobalDelivered"];}
 static NSString *MangoMemoDiagnostics(void){
  NSUInteger independent=0,due=0;NSTimeInterval now=NSDate.date.timeIntervalSince1970;
@@ -268,7 +291,6 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
   for(CALayer *layer in card.contentView.layer.sublayers.copy)if([layer isKindOfClass:CAGradientLayer.class])[layer removeFromSuperlayer];
   card.accessibilityIdentifier=nil;
  }
- if(visible)for(UIView *child in card.contentView.subviews)if([child.accessibilityIdentifier isEqualToString:@"MangoMemoExpand"]&&[child isKindOfClass:UIButton.class]){UIButton *b=(UIButton *)child;b.hidden=self.cards.count<2;[b setTitle:self.expanded?@"收起 ⌃":@"展开 ⌄" forState:UIControlStateNormal];}
 }
 - (void)updateExpandedCards{
  if(!self.expanded||!self.expandedScroll)return;
@@ -368,8 +390,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  if(i>=items.count||i>=banner.cards.count||!w)return;
  NSDictionary *m=items[i];UIVisualEffectView *card=(UIVisualEffectView *)banner.cards[i];
  CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.99 alpha:.90].CGColor,(id)[UIColor colorWithRed:1 green:.80 blue:.88 alpha:.78].CGColor];[card.contentView.layer insertSublayer:g atIndex:0];
- UILabel *tag=MangoMemoLabel(@"♡ 小芒备忘录",11,YES);tag.frame=CGRectMake(7,7,81,22);tag.adjustsFontSizeToFitWidth=YES;tag.minimumScaleFactor=.7;tag.textAlignment=NSTextAlignmentLeft;[card.contentView addSubview:tag];
- UIButton *expand=[UIButton buttonWithType:UIButtonTypeSystem];expand.frame=CGRectMake(85,4,57,25);expand.accessibilityIdentifier=@"MangoMemoExpand";expand.backgroundColor=[UIColor colorWithWhite:1 alpha:.48];expand.layer.cornerRadius=10;expand.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];expand.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];[expand setTitle:banner.expanded?@"收起 ⌃":@"展开 ⌄" forState:UIControlStateNormal];expand.hidden=items.count<2;expand.accessibilityLabel=@"展开或收起全部备忘录";[expand addTarget:banner action:@selector(toggleExpanded:) forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:expand];
+ UILabel *tag=MangoMemoLabel(@"♡ 小芒备忘录",11,YES);tag.frame=CGRectMake(10,7,MAX(1,width-84),22);tag.adjustsFontSizeToFitWidth=YES;tag.minimumScaleFactor=.7;tag.textAlignment=NSTextAlignmentLeft;[card.contentView addSubview:tag];
  UILabel *clock=banner.clocks[i];clock.frame=CGRectMake(width-70,7,34,22);clock.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];[card.contentView addSubview:clock];
  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.frame=CGRectMake(width-35,3,32,30);[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];close.tag=i;close.accessibilityIdentifier=@"MangoMemoClose";[close addTarget:banner action:@selector(closeCard:) forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:close];
  CGFloat y=31,inner=width-20;

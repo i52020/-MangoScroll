@@ -1,4 +1,6 @@
-# MangoScroll 1.1beta12.51
+# MangoScroll 1.1beta12.52
+
+Beta12.52: combined app selection, compact memo rows with independent time, confirmed atomic batch deletion, fixed non-overlapping navigation, bottom-only deck expansion, searchable app settings and current-work ad corroboration. Resolved settings/photo page ID collision. Device testing pending.
 
 Beta12.51: dual-column expandable memo deck with visible controls and lazy card contents, 150 memo capacity, explicit duration and independent reminder settings, watch switch row, selected-app floating visibility, collapsible app list, and shared settings entry. Device validation pending.
 MIT; original UIScroller copyright retained. Build with Theos and iOS SDK: `make package THEOS_PACKAGE_SCHEME=rootless` or `make package THEOS_PACKAGE_SCHEME=roothide` with a compatible RootHide Theos setup. RootHide package architecture must be iphoneos-arm64e; verify before distribution.
@@ -280,7 +282,7 @@ Moving full memo cards with pan and spring, right upper-middle placement, Chines
 Right-stacked memo deck, closer edge, countdown reset on page change and preview return, care test inside care settings, compact reminder menu row, animated mango glyph with glass shading. Device testing pending.
 
 
-## 1.1beta12.51
+## 1.1beta12.52
 - 纯文字备忘录标题与正文整体水平、垂直居中，保留附件布局。
 - 小芒关心你新增关闭按钮及5秒倒计时，非按钮区域触摸穿透。
 
@@ -295,11 +297,11 @@ Right-stacked memo deck, closer edge, countdown reset on page change and preview
 ### Shared memo storage (12.40)
 The optional shared mode uses a single plugin-owned jailbreak-local directory and libSandy for scoped access by injected applications. Diagnostics report real file access rather than local CFPreferences fallback. Local memo mode keeps separate app storage.
 
-### 1.1beta12.51 — beta verification
+### 1.1beta12.52 — beta verification
 
 Memo photo assets use eight CC0 Wikimedia Commons photographs. `tools/prepare_memo_photos.py` downloads and scales them at build time, embeds JPEGs for offline use, and packages the source credits. Runtime does not download images. Device-specific scrolling and playback recognition requires physical-device testing.
 
-### 1.1beta12.51
+### 1.1beta12.52
 
 Adds offline background previews, compact high-contrast controls, refreshed desktop panel, navigation-origin-aware detail handling, Lynx list classification, atomic memo delivery claims, and experimental Kuaishou native table paging and current-cell playback clock probes. App-specific private playback interfaces require on-device validation.
 
