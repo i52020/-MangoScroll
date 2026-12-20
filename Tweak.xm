@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.26"
+#define MANGO_INSTALL_VERSION @"1.1beta12.27"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2653,6 +2653,7 @@ static void MangoTestSharePanel(UIWindow *w){
   [vc presentViewController:tip animated:YES completion:nil];
  }
 }
+#import "MangoMemoCore.h"
 static CFTimeInterval mangoCareElapsed=0,mangoCareLast=0;
 static BOOL mangoCareSent=NO;
 static NSInteger MangoCareMinutes(void){NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:@"MangoCareMinutes"];return n>=1&&n<=120?n:20;}
@@ -2662,7 +2663,7 @@ static NSArray<NSString *> *MangoCareMessages(void){
 }
 static void MangoCareShow(UIWindow *w){
  if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
- static __weak UIView *previous;[previous removeFromSuperview];
+ if(mangoReminderBanner.superview)return;
  static NSMutableArray *bag; if(!bag.count)bag=[@[@"宝宝，看了好久啦，记得休息一下眼睛哦～",@"喝口水吧，今天也要水灵灵的。",@"伸个懒腰，给自己放个小假。",@"手机可以慢慢看，身体要好好照顾。",@"今天也要记得好好爱自己呀。",@"揉揉肩膀，别让自己太累啦。",@"快乐很重要，休息也很重要。",@"给眼睛一点时间，看看远方吧。",@"小芒提醒你，记得补充水分哦。",@"放松一下眉头，今天也要开开心心。",@"视频不会跑掉，休息一下也没关系。",@"偷偷给努力生活的你送一朵小花。",@"今天的你，也值得被温柔对待。",@"别忘了眨眨眼睛哦，小可爱。",@"抬抬头，让脖子也休息一会儿。",@"慢一点也没关系，舒服最重要。",@"给自己留一点发呆的时间吧。",@"记得吃饭，记得喝水，记得开心。",@"手机里的世界很精彩，窗外也是。",@"换个舒服的姿势，别一直低着头啦。",@"愿你今天的小烦恼都悄悄溜走。",@"休息几分钟，再继续收集快乐吧。",@"小芒送你一颗甜甜的糖，开心一点呀。",@"照顾好自己，是每天都要做的小事。",@"别只顾着看屏幕，也看看身边的美好。",@"今天有没有给自己一个甜甜的微笑？",@"如果有点累，就把手机放下一会儿吧。",@"愿你的生活像芒果一样甜甜的。",@"给疲惫的眼睛放个迷你假期吧。",@"世界很热闹，也别忘了享受自己的安静时光。"] mutableCopy];
  NSUserDefaults *d=NSUserDefaults.standardUserDefaults;NSArray *custom=MangoCareMessages();NSInteger source=[d integerForKey:@"MangoCareSource"];
  NSString *message=nil;
@@ -2680,16 +2681,17 @@ static void MangoCareShow(UIWindow *w){
  UILabel *heart=[[UILabel alloc]initWithFrame:CGRectMake((width-44)/2,8,44,34)];heart.text=@"♡";heart.textAlignment=NSTextAlignmentCenter;heart.font=[UIFont systemFontOfSize:31 weight:UIFontWeightMedium];heart.textColor=[UIColor colorWithRed:.79 green:.30 blue:.49 alpha:1];[banner.contentView addSubview:heart];
  title.frame=CGRectMake(18,43,width-36,th);title.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:title];
  label.frame=CGRectMake(18,49+th,width-36,MIN(mh,available));label.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:label];
- [w addSubview:banner];previous=banner;banner.alpha=0;banner.transform=CGAffineTransformMakeScale(.90,.90);
+ [w addSubview:banner];mangoReminderBanner=banner;banner.alpha=0;banner.transform=CGAffineTransformMakeScale(.90,.90);
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{banner.alpha=1;banner.transform=CGAffineTransformIdentity;} completion:nil];
- if(!reduce){CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pulse.values=@[@1,@1.14,@1,@1.07,@1];pulse.duration=.75;[heart.layer addAnimation:pulse forKey:@"mangoCarePulse"];}
+ if(!reduce){CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pulse.values=@[@1,@1.07,@1.12,@1.07,@1];pulse.duration=2.0;pulse.repeatCount=HUGE_VALF;pulse.calculationMode=kCAAnimationLinear;pulse.timingFunctions=@[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];[heart.layer addAnimation:pulse forKey:@"mangoCarePulse"];}
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{[UIView animateWithDuration:.25 animations:^{banner.alpha=0;if(!reduce)banner.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[banner removeFromSuperview];}];});
 }
 static void MangoCareTick(CFTimeInterval now,UIWindow *w){
  CFTimeInterval dt=mangoCareLast?now-mangoCareLast:0;mangoCareLast=now;
- if([NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareOff"]||(mangoCareSent&&[NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareRepeatOff"])||mangoHUDPaused||!w||dt<=0||dt>.25)return;
- mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)){mangoCareElapsed=0;mangoCareSent=YES;MangoCareShow(w);}
+ if(mangoHUDPaused||!w||dt<=0||dt>.25||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+ if(![NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareOff"]&&!(mangoCareSent&&[NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareRepeatOff"])){mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)&&!mangoReminderBanner.superview){MangoCareShow(w);mangoCareElapsed=0;mangoCareSent=YES;}}
+ MangoMemoTick(dt,w);
 }
 // Resolve a nested recommendation card's scroll view to its enclosing full-screen feed.
 static UIScrollView *MangoWatchFeedOwner(UIView *origin,UIWindow *w){
@@ -2790,7 +2792,6 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  }
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
  UIScrollView *v=active;
- MangoCareTick(s.timestamp,v.window);
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))){
   mangoGestureStatus=@"滚动区域离开或不可用";
   if(mangoRunningSession&&(!v.window||v.window.windowScene.activationState!=UISceneActivationStateForegroundActive))MangoDetachForeground();
@@ -2809,6 +2810,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
   if(s.timestamp-startedAt>5.0 && (v.tracking||v.dragging)){stop();return;}
   last=0;return;
  }
+ MangoCareTick(s.timestamp,v.window);
  UIEdgeInsets i=v.adjustedContentInset;
  CGFloat lo=horizontal?-i.left:-i.top;
  CGFloat hi=horizontal?MAX(lo,v.contentSize.width-v.bounds.size.width+i.right):MAX(lo,v.contentSize.height-v.bounds.size.height+i.bottom);
@@ -3452,6 +3454,7 @@ static BOOL MangoDesktopVisible(void){
 }
 @end
 
+#import "MangoCareMemoUI.h"
 @interface MangoQuickPanel : UIViewController
 @property(nonatomic) NSInteger chosenMode;
 @property(nonatomic) double seconds;
@@ -3710,59 +3713,11 @@ static BOOL MangoDesktopVisible(void){
  return page;
 }
 - (void)testCare{UIWindow *w=self.view.window;[self dismissViewControllerAnimated:YES completion:^{MangoCareShow(w);}];}
-- (void)careCustom{
- MangoGlassSheet *a=[MangoGlassSheet alertControllerWithTitle:@"自定义首次提醒" message:@"输入 1–120 分钟" preferredStyle:UIAlertControllerStyleAlert];
- [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.keyboardType=UIKeyboardTypeNumberPad;f.text=[NSString stringWithFormat:@"%ld",(long)MangoCareMinutes()];}];
- __weak MangoGlassSheet *wa=a;
- [a addAction:[MangoGlassAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){NSString *t=wa.textFields.firstObject.text;NSInteger n=t.integerValue;if(t.length&&[t rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound&&n>=1&&n<=120){[NSUserDefaults.standardUserDefaults setInteger:n forKey:@"MangoCareMinutes"];mangoCareElapsed=0;mangoCareSent=NO;}}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
+- (void)openCareMemoPage:(NSInteger)page{
+ MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=page;p.targetWindow=self.view.window;[self presentViewController:p animated:YES completion:nil];
 }
-- (void)careEdit:(NSInteger)index titleOnly:(BOOL)titleOnly{
- NSUserDefaults *d=NSUserDefaults.standardUserDefaults;NSMutableArray *items=[MangoCareMessages() mutableCopy];
- UIViewController *editor=[UIViewController new];editor.modalPresentationStyle=UIModalPresentationPageSheet;
- editor.view.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.98 alpha:1];
- UITextView *input=[UITextView new];input.translatesAutoresizingMaskIntoConstraints=NO;input.font=[UIFont systemFontOfSize:17];input.backgroundColor=UIColor.systemBackgroundColor;input.layer.cornerRadius=18;input.textContainerInset=UIEdgeInsetsMake(14,14,14,14);
- input.text=titleOnly?([d stringForKey:@"MangoCareTitle"]?:@"小芒关心你"):(index>=0&&index<(NSInteger)items.count?items[index]:@"");
- UILabel *heading=[self label:titleOnly?@"自定义标题":@"自定义暖心文案" size:22 bold:YES];heading.translatesAutoresizingMaskIntoConstraints=NO;
- UIButton *save=[UIButton buttonWithType:UIButtonTypeSystem];save.translatesAutoresizingMaskIntoConstraints=NO;[save setTitle:@"保存" forState:UIControlStateNormal];save.backgroundColor=[UIColor colorWithRed:1 green:.75 blue:.87 alpha:1];save.layer.cornerRadius=16;
- UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem];cancel.translatesAutoresizingMaskIntoConstraints=NO;[cancel setTitle:@"取消" forState:UIControlStateNormal];
- __weak UIViewController *we=editor;__weak UITextView *wi=input;__weak typeof(self) ws=self;
- [save addAction:[UIAction actionWithHandler:^(UIAction *action){NSString *t=[wi.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(titleOnly){[d setObject:t?:@"" forKey:@"MangoCareTitle"];}else if(t.length){if(index>=0&&index<(NSInteger)items.count)items[index]=t;else[items addObject:t];[d setObject:items forKey:@"MangoCareMessages"];}[we dismissViewControllerAnimated:YES completion:^{[ws careContent];}];}] forControlEvents:UIControlEventTouchUpInside];
- [cancel addAction:[UIAction actionWithHandler:^(UIAction *action){[we dismissViewControllerAnimated:YES completion:^{[ws careContent];}];}] forControlEvents:UIControlEventTouchUpInside];
- for(UIView *v in @[heading,input,save,cancel])[editor.view addSubview:v];
- UILayoutGuide *g=editor.view.safeAreaLayoutGuide;
- [NSLayoutConstraint activateConstraints:@[[heading.topAnchor constraintEqualToAnchor:g.topAnchor constant:20],[heading.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[input.topAnchor constraintEqualToAnchor:heading.bottomAnchor constant:18],[input.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:18],[input.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-18],[input.bottomAnchor constraintEqualToAnchor:save.topAnchor constant:-14],[save.leadingAnchor constraintEqualToAnchor:input.leadingAnchor],[save.trailingAnchor constraintEqualToAnchor:input.trailingAnchor],[save.heightAnchor constraintEqualToConstant:44],[cancel.topAnchor constraintEqualToAnchor:save.bottomAnchor constant:6],[cancel.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],[cancel.heightAnchor constraintEqualToConstant:40],[cancel.bottomAnchor constraintEqualToAnchor:editor.view.keyboardLayoutGuide.topAnchor constant:-8]]];
- [self presentViewController:editor animated:YES completion:nil];
-}
-- (void)careContent{
- NSUserDefaults *d=NSUserDefaults.standardUserDefaults;NSArray *items=MangoCareMessages();NSInteger source=[d integerForKey:@"MangoCareSource"];__weak typeof(self) ws=self;
- MangoGlassSheet *a=[MangoGlassSheet alertControllerWithTitle:@"自定义提醒内容" message:[NSString stringWithFormat:@"当前：%@ · 自定义 %lu 条",source==1?@"自定义":source==2?@"混合随机":@"内置30条",(unsigned long)items.count] preferredStyle:UIAlertControllerStyleAlert];
- for(NSInteger i=0;i<3;i++){NSString *name=@[@"内置30条",@"自定义文案",@"混合随机"][i];[a addAction:[MangoGlassAction actionWithTitle:[NSString stringWithFormat:@"%@%@",source==i?@"✓ ":@"",name] style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setInteger:i forKey:@"MangoCareSource"];}]];}
- [a addAction:[MangoGlassAction actionWithTitle:@"自定义标题 ›" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[ws careEdit:-1 titleOnly:YES];});}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"添加文案 ＋" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[ws careEdit:-1 titleOnly:NO];});}]];
- for(NSUInteger i=0;i<items.count;i++){NSString *t=items[i];NSString *preview=[t stringByReplacingOccurrencesOfString:@"\n" withString:@" "];if(preview.length>20)preview=[[preview substringWithRange:[preview rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,20)]] stringByAppendingString:@"…"];
- [a addAction:[MangoGlassAction actionWithTitle:[NSString stringWithFormat:@"%lu · %@",(unsigned long)i+1,preview] style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[ws careManage:i];});}]];}
- [a addAction:[MangoGlassAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){for(NSString *k in @[@"MangoCareTitle",@"MangoCareSource",@"MangoCareMinutes",@"MangoCareRepeatOff",@"MangoCareOff"])[d removeObjectForKey:k];mangoCareElapsed=0;mangoCareSent=NO;}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"返回" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
-}
-- (void)careManage:(NSUInteger)i{
- NSArray *items=MangoCareMessages();if(i>=items.count)return;__weak typeof(self) ws=self;
- MangoGlassSheet *a=[MangoGlassSheet alertControllerWithTitle:@"管理文案" message:nil preferredStyle:UIAlertControllerStyleAlert];
- [a addAction:[MangoGlassAction actionWithTitle:@"编辑" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[ws careEdit:i titleOnly:NO];});}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"删除此条" style:UIAlertActionStyleDestructive handler:^(MangoGlassAction *x){NSMutableArray *m=[MangoCareMessages() mutableCopy];if(i<m.count){[m removeObjectAtIndex:i];[NSUserDefaults.standardUserDefaults setObject:m forKey:@"MangoCareMessages"];}}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
-}
-- (void)showCare{
- NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
- MangoGlassSheet *a=[MangoGlassSheet alertControllerWithTitle:@"小芒关心你" message:[NSString stringWithFormat:@"首次 %ld 分钟 · %@",(long)MangoCareMinutes(),[d boolForKey:@"MangoCareRepeatOff"]?@"仅提醒一次":@"后续每10分钟"] preferredStyle:UIAlertControllerStyleAlert];
- for(NSNumber *n in @[@10,@15,@20,@30,@45])[a addAction:[MangoGlassAction actionWithTitle:[NSString stringWithFormat:@"%@%@ 分钟",n.integerValue==MangoCareMinutes()?@"✓  ":@"",n] style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setInteger:n.integerValue forKey:@"MangoCareMinutes"];mangoCareElapsed=0;mangoCareSent=NO;}]];
- __weak typeof(self) weakSelf=self;
- [a addAction:[MangoGlassAction actionWithTitle:@"自定义提醒内容  ›" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf careContent];});}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"自定义时间  ›" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakSelf careCustom];});}]];
- [a addAction:[MangoGlassAction actionWithTitle:[d boolForKey:@"MangoCareRepeatOff"]?@"每10分钟提醒 · 关闭":@"每10分钟提醒 · 开启" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setBool:![d boolForKey:@"MangoCareRepeatOff"] forKey:@"MangoCareRepeatOff"];}]];
- [a addAction:[MangoGlassAction actionWithTitle:[d boolForKey:@"MangoCareOff"]?@"开启提醒":@"关闭提醒" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setBool:![d boolForKey:@"MangoCareOff"] forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}]];
- [a addAction:[MangoGlassAction actionWithTitle:@"返回" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
-}
+- (void)showCare{[self openCareMemoPage:0];}
+- (void)showMemo{[self openCareMemoPage:5];}
 - (void)showTimer{
  self.timerDraft=MAX(2,MIN(4000,round(self.seconds)));
  self.editingTimer=YES;
@@ -3839,6 +3794,7 @@ static BOOL MangoDesktopVisible(void){
   [rows addObject:diagnostic];
  }
  [rows addObject:[self timerButton:@"小芒关心你  ›" action:@selector(showCare)]];
+ [rows addObject:[self timerButton:@"小芒备忘录  ›" action:@selector(showMemo)]];
  [rows addObject:[self timerButton:@"♡ 立即测试提醒" action:@selector(testCare)]];
  [rows addObject:close];
  self.mainRows=[rows copy];
@@ -4222,7 +4178,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.26 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.27 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
