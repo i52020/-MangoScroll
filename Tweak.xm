@@ -17,7 +17,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.44"
+#define MANGO_INSTALL_VERSION @"1.1beta12.45"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -949,7 +949,9 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   // The exact feed live badges are usable even without the model.
   // A large album-specific rendering view inside the center cell also
   // provides positive photo evidence; never infer a photo merely from no player.
-  if(kind==2&&!MangoAWELiveSurface(cell))kind=0;
+  BOOL exactLive=[NSStringFromClass(cell.class) isEqualToString:@"AWEFeedLiveStreamTableViewCell"];
+  if(exactLive)kind=2;
+  else if(kind==2&&!MangoAWELiveSurface(cell))kind=0;
   if(!kind&&MangoAWELiveSurface(cell)){kind=2;[markers addObject:@"liveSurface"];}
   if(!kind&&!model&&models.count==0&&cell&&[markers containsObject:@"albumView"])kind=1;
   NSString *itemID=MangoAWEItemID(model);
@@ -4585,7 +4587,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.44 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.45 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n关心提醒：%@ · 已累计 %.0fs / %lds",[[MangoCareStore shared] boolForKey:@"MangoCareOff"]?@"关闭":@"开启",mangoCareElapsed,(long)(mangoCareSent?600:MangoCareMinutes()*60)];
