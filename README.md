@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.27
+# MangoScroll 1.1beta12.28
 MIT; original UIScroller copyright retained. Build with Theos and iOS SDK: `make package THEOS_PACKAGE_SCHEME=rootless` or `make package THEOS_PACKAGE_SCHEME=roothide` with a compatible RootHide Theos setup. RootHide package architecture must be iphoneos-arm64e; verify before distribution.
 
 Light swipe starts, touch stops. Per-app settings in PreferenceLoader, with manual bundle ID fallback. Douyin and Xiaohongshu default to timed paging (10 s), other apps continuous. Timed paging uses UIScrollView offsets, not synthetic touches; custom feeds may require dedicated hooks. Timed paging interval: 2–4000 seconds (default 10 seconds). Preferences apply on next swipe. No network code. No device or compiler verification yet.
@@ -255,3 +255,7 @@ New installation receipt notice: postinst writes a package-specific, unique rece
 
 ## 1.1beta12.27
 Continuous gentle heart animation, compact single-card care settings and editors; local per-app memo library (10 entries), photo/file picker attachments, safe non-interactive reminders and native share sheet. Defaults: memo off, 10 active minutes, sequential, 5 seconds. No automatic execution of attachments. Runtime verification pending.
+
+
+## 1.1beta12.28
+Scope keyboard avoidance to window geometry and notification transition; separate stopped/paused/running diagnostics from historical video samples. Preserve touch-stop and native swipe continuation. Runtime verification pending.

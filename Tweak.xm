@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.27"
+#define MANGO_INSTALL_VERSION @"1.1beta12.28"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -460,6 +460,29 @@ static void MangoHUDCommand(BOOL next);
 static MangoManualContinuation *mangoManualContinuation;
 static void MangoManualSchedule(void);
 static BOOL mangoHUDKeyboard;
+static CGRect mangoKeyboardEndFrame;
+static BOOL mangoKeyboardEndKnown;
+static CFTimeInterval mangoKeyboardGraceUntil;
+static BOOL MangoKeyboardVisibleIn(UIWindow *w){
+ if(!w)return NO;
+ CGFloat minimum=MAX(12,w.safeAreaInsets.bottom+8);
+ CGRect g=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
+ BOOL guide=!CGRectIsNull(g)&&!CGRectIsEmpty(g)&&g.size.height>minimum;
+ CGRect frame=mangoKeyboardEndKnown?CGRectIntersection([w convertRect:mangoKeyboardEndFrame fromCoordinateSpace:w.screen.coordinateSpace],w.bounds):CGRectNull;
+ BOOL notified=mangoHUDKeyboard&&!CGRectIsNull(frame)&&!CGRectIsEmpty(frame)&&frame.size.height>minimum;
+ if(guide)return YES;
+ if(mangoHUDKeyboard&&CACurrentMediaTime()<mangoKeyboardGraceUntil&&(!mangoKeyboardEndKnown||notified))return YES;
+ if(notified){
+  for(UIWindow *kw in w.windowScene.windows){
+   if(kw==w||kw.hidden||kw.alpha<.01)continue;
+   NSString *name=NSStringFromClass(kw.class);
+   if(![name containsString:@"RemoteKeyboard"]&&![name containsString:@"KeyboardWindow"])continue;
+   CGRect r=CGRectIntersection([kw convertRect:kw.bounds toWindow:w],w.bounds);
+   if(!CGRectIsNull(r)&&!CGRectIsEmpty(r)&&r.size.height>minimum)return YES;
+  }
+ }
+ return NO;
+}
 static NSString *mangoHUDStatus=@"尚未启动";
 static NSInteger mangoHUDKind; // 1 video, 2 photo/text, 3 live, 4 animated photo, 5 advertisement
 static double mangoHUDRemaining;
@@ -1537,8 +1560,7 @@ static BOOL MangoHUDContextOK(void){
  // launcher; it must not erase this feed's own countdown.
  if(!MangoDouyin()&&!(MangoNovelApp()&&mode==5)&&MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
  if(MangoQuickPanelView(MangoPageView(w))){mangoHUDStatus=@"快捷面板打开";return NO;}
- CGRect kb=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
- if(mangoHUDKeyboard||(!CGRectIsNull(kb)&&!CGRectIsEmpty(kb)&&kb.size.height>MAX(12,w.safeAreaInsets.bottom+8))){mangoHUDStatus=@"键盘避让";return NO;}
+ if(MangoKeyboardVisibleIn(w)){mangoHUDStatus=@"键盘避让（当前窗口）";return NO;}
  if(MangoDouyin()&&MangoDouyinMessageSurface(v)){mangoHUDStatus=@"消息页面";return NO;}
  return YES;
 }
@@ -1739,7 +1761,7 @@ static void MangoNovelFindReader(UIView *view,UIWindow *w,NSUInteger depth,NSUIn
 static BOOL MangoNovelTransitionTick(CFTimeInterval now){
  if(!mangoNovelTransitionAt)return NO;
  UIWindow *w=mangoNovelWindow;UIView *page=mangoNovelPage;
- if(!w||!page||page.window!=w||now-mangoNovelTransitionAt>4||mangoHUDKeyboard||
+ if(!w||!page||page.window!=w||now-mangoNovelTransitionAt>4||MangoKeyboardVisibleIn(w)||
     UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
     (w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){
   stop();mangoNovelStatus=@"无法确认下一章已打开，停止";return YES;
@@ -1764,7 +1786,7 @@ static BOOL MangoNovelTransitionTick(CFTimeInterval now){
 static BOOL MangoNovelAtBottom(UIScrollView *v,CFTimeInterval now,CGFloat current,CGFloat high){
  if(mode!=5)return NO;
  UIWindow *w=v.window;
- if(!MangoNovelReaderSurface(v)||mangoHUDKeyboard||MangoQuickPanelView(MangoPageView(w))||
+ if(!MangoNovelReaderSurface(v)||MangoKeyboardVisibleIn(w)||MangoQuickPanelView(MangoPageView(w))||
     (w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){
   stop();mangoNovelStatus=@"阅读区不可用，停止";return YES;
  }
@@ -3187,7 +3209,7 @@ static void MangoRestoreForeground(UIWindow *window){
   if(matches.count==1)v=matches.firstObject;
  }
  if(!v){mangoForegroundStatus=@"等待原信息流重新挂载";return;}
- if(mangoHUDKeyboard||v.tracking||v.dragging||v.decelerating){mangoForegroundStatus=@"等待滚动区域稳定";return;}
+ if(MangoKeyboardVisibleIn(v.window)||v.tracking||v.dragging||v.decelerating){mangoForegroundStatus=@"等待滚动区域稳定";return;}
  BOOL paused=record.wasPaused;CGFloat sign=record.sign;
  if([driver startIn:v axisX:NO direction:sign velocity:150]){
   mangoHUDPaused=paused;mangoHUDReacquiring=!paused;
@@ -4027,8 +4049,18 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)keyboardChanged:(NSNotification *)note{
  NSString *name=note.name;
- mangoHUDKeyboard=![name isEqualToString:UIKeyboardDidHideNotification];
- if(mangoHUDKeyboard)MangoHUDHide();
+ BOOL hiding=[name isEqualToString:UIKeyboardWillHideNotification],hidden=[name isEqualToString:UIKeyboardDidHideNotification];
+ NSValue *endValue=note.userInfo[UIKeyboardFrameEndUserInfoKey];
+ if(endValue){mangoKeyboardEndFrame=endValue.CGRectValue;mangoKeyboardEndKnown=MangoRectValid(mangoKeyboardEndFrame);}
+ if(hidden){mangoHUDKeyboard=NO;mangoKeyboardEndKnown=NO;mangoKeyboardGraceUntil=0;}
+ else{
+  UIWindow *content=MangoContentWindow();
+  CGRect intersection=content&&mangoKeyboardEndKnown?CGRectIntersection([content convertRect:mangoKeyboardEndFrame fromCoordinateSpace:content.screen.coordinateSpace],content.bounds):CGRectNull;
+  BOOL onScreen=content&&!CGRectIsNull(intersection)&&!CGRectIsEmpty(intersection)&&intersection.size.height>MAX(12,content.safeAreaInsets.bottom+8);
+  mangoHUDKeyboard=!hiding&&(onScreen||(!mangoKeyboardEndKnown&&[name isEqualToString:UIKeyboardWillShowNotification]));
+  mangoKeyboardGraceUntil=CACurrentMediaTime()+.45;
+  if(mangoHUDKeyboard)MangoHUDHide();
+ }
  if([name isEqualToString:UIKeyboardDidHideNotification]){
   self.keyboardReported=NO;self.keyboardFrameKnown=NO;self.keyboardTransition=NO;
  }else if([name isEqualToString:UIKeyboardWillHideNotification]){
@@ -4173,15 +4205,17 @@ static BOOL MangoRectValid(CGRect r){
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||[vc isKindOfClass:MangoQuickPanel.class]||MangoQuickPanelView(MangoPageView(window)))return;
  NSDictionary *c=config();NSString *videoInfo=mangoVideoStatus;
+ BOOL wasRunning=mangoDisplayLink!=nil;BOOL wasPaused=mangoHUDPaused;BOOL keyboardVisible=MangoKeyboardVisibleIn(window);NSString *hudBefore=mangoHUDStatus?:@"未知";
  stop();
  MangoQuickPanel *panel=[MangoQuickPanel new];panel.modalPresentationStyle=UIModalPresentationOverFullScreen;
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.27 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.28 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
- if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
+ if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,hudBefore];
  if(MangoShareFeatureEnabled&&MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n前后台：%@\n首次分享：%@\n分享设置：间隔 %ld · %@\n分享辅助：%@\n触发检查：%@\n控件检查：%@\n入口检测：%@\n分享界面诊断：\n%@",mangoForegroundStatus,MangoShareInitialized()?@"用户已确认（非发送回执）":@"未初始化",(long)MangoShareEvery(),MangoShareBefore()?@"播放前":@"播放后",mangoShareStatus,mangoShareTriggerInfo,mangoShareControlInfo,mangoShareAvailability,mangoSharePanelInfo];
  if(MangoShareFeatureEnabled&&MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n最近分享阶段：%@\n分别发送：%@\n手动分享跟踪：%@",mangoShareRecentInfo,mangoShareSendInfo,mangoShareManualTrace];
  if(MangoShareFeatureEnabled&&MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n固定好友自动分享：%@\n授权状态：%@\n登记跟踪：%@\n最近发送判定：%@\n自动发送设置：%lu分钟 / %@ / 最短%lu秒",mangoShareAutoInfo,MangoShareAutoStateText(),mangoShareAutoEnrollTrace,mangoShareAutoDecision,(unsigned long)MangoShareAutoMinutesSetting(),MangoShareAutoCountText(MangoShareAutoCountSetting(),MangoShareAutoCountSetting()==0),(unsigned long)MangoShareAutoIntervalSetting()];
@@ -4261,7 +4295,7 @@ static void MangoStopForTouch(void){
  }
  stop();
  if(paging&&v.window)[v setContentOffset:offset animated:NO];
- mangoGestureStatus=@"触摸停止，下一次滑动才重新启动";
+ mangoGestureStatus=@"触摸停止，下一次滑动才重新启动";mangoHUDStatus=@"已停止 · 等待重新启动";
 }
 static BOOL MangoHUDHit(UITouch *t){
  if(!mangoCountdownHUD.window||t.window!=mangoCountdownHUD.window)return NO;
@@ -4274,7 +4308,7 @@ static void MangoManualCheck(MangoManualContinuation *record){
  UIScrollView *v=record.scroll;UIView *page=record.page;UIWindow *w=record.window;
  if(record.generation!=gestureGeneration||!v||!page||!w||v.window!=w||page.window!=w||
     !MangoVisibleOnPage(page)||!MangoVisibleOnPage(v)||MangoQuickPanelView(MangoPageView(w))||
-    mangoHUDKeyboard||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||mangoDisplayLink){
+    MangoKeyboardVisibleIn(w)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||mangoDisplayLink){
   mangoManualContinuation=nil;return;
  }
  // Increasing vertical offset means the next work; decreasing offset
@@ -4333,7 +4367,7 @@ static void MangoBeginTouch(UITouch *t){
    CGPoint point=[t locationInView:w];
    CGRect visible=v.window==w?[v convertRect:v.bounds toView:w]:CGRectNull;
    BOOL eligible=MangoDouyin()&&mode==4&&!horizontal&&v&&page&&w&&v.window==w&&
-    MangoVisibleOnPage(v)&&CGRectContainsPoint(visible,point)&&!mangoHUDKeyboard&&
+    MangoVisibleOnPage(v)&&CGRectContainsPoint(visible,point)&&!MangoKeyboardVisibleIn(w)&&
     !MangoDouyinMessageSurface(v)&&!MangoQuickPanelView(MangoPageView(w));
    CGFloat sign=direction;BOOL paused=mangoHUDPaused;
    // The home indicator is outside AWEFeedTableView. Save a separate short-
@@ -4539,7 +4573,7 @@ static void MangoInstallTT(void){
      (n.object==mangoRunningSession.scene||n.object==mangoInterruptedSession.scene||n.object==mangoForegroundSession.scene);
     if(!MangoDesktopProcess()&&(appLeaving||sceneLeaving)){
      MangoSuspendForeground();
-     edge.applicationSuspended=YES;edge.keyboardReported=NO;edge.keyboardFrameKnown=NO;mangoHUDKeyboard=NO;MangoHUDHide();
+     edge.applicationSuspended=YES;edge.keyboardReported=NO;edge.keyboardFrameKnown=NO;mangoHUDKeyboard=NO;mangoKeyboardEndKnown=NO;mangoKeyboardGraceUntil=0;MangoHUDHide();
      edge.eligible=NO;edge.desktopExpanded=NO;edge.collapseToken++;
      [edge hideOverlay];MangoRelinquishOwner();return;
     }
