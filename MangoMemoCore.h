@@ -253,7 +253,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 @property(nonatomic) CFTimeInterval last;
 @property(nonatomic) NSInteger index;
 @property(nonatomic) CGFloat width,height,gap;
-@property(nonatomic) BOOL moving,wasPreview,contentScrolling,expanded;
+@property(nonatomic) BOOL moving,wasPreview,contentScrolling,expanded,closing;
 @property(nonatomic,strong) UIScrollView *expandedScroll;
 @property(nonatomic) CGRect lastSafe;
 - (void)layoutDeck:(CGFloat)dx;
@@ -265,15 +265,30 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 @property(nonatomic,strong) NSHashTable<UITouch *> *heldTouches;
 @end
 @implementation MangoMemoBanner
-- (void)close{[self.timer invalidate];self.timer=nil;[self removeFromSuperview];}
-- (void)closeAll:(UIButton *)sender{(void)sender;[self close];}
+- (void)close{
+ if(self.closing)return;self.closing=YES;[self.timer invalidate];self.timer=nil;
+ [self removeFromSuperview];if(mangoReminderBanner==self)mangoReminderBanner=nil;
+}
+- (void)closeAll:(UIButton *)sender{
+ (void)sender;
+ if(self.closing)return;
+ if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]){[self close];return;}
+ // Keep the banner attached during SpringBoard's current touch dispatch.
+ // Remove only our own view on the next main-loop turn, without a modal,
+ // key-window change or status-bar manipulation.
+ self.closing=YES;[self.timer invalidate];self.timer=nil;
+ dispatch_async(dispatch_get_main_queue(),^{
+  [UIView performWithoutAnimation:^{[self removeFromSuperview];}];
+  if(mangoReminderBanner==self)mangoReminderBanner=nil;
+ });
+}
 - (void)resetCountdown{
  self.remaining=MangoMemoSeconds();self.last=CACurrentMediaTime();
  for(NSUInteger i=0;i<self.times.count;i++){self.times[i]=@(self.remaining);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];}
 }
 
 - (void)closeCard:(UIButton *)sender{
- NSUInteger i=sender?(NSUInteger)sender.tag:(NSUInteger)self.index;
+ if(self.closing)return;NSUInteger i=sender?(NSUInteger)sender.tag:(NSUInteger)self.index;
  if(i>=self.cards.count)return;
  UIView *card=self.cards[i];[card removeFromSuperview];[self.cards removeObjectAtIndex:i];[self.clocks removeObjectAtIndex:i];[self.times removeObjectAtIndex:i];
  NSMutableArray *items=[self.items mutableCopy];[items removeObjectAtIndex:i];self.items=items;
@@ -287,7 +302,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 }
 - (void)didMoveToSuperview{[super didMoveToSuperview];if(!self.superview){[self.timer invalidate];self.timer=nil;}}
 - (void)toggleExpanded:(UIButton *)sender{
- if(self.cards.count<2)return;self.expanded=!self.expanded;self.moving=NO;[self resetCountdown];
+ if(self.closing||self.cards.count<2)return;self.expanded=!self.expanded;self.moving=NO;[self resetCountdown];
  [UIView animateWithDuration:.28 delay:0 usingSpringWithDamping:.86 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{[self reflow];} completion:nil];
 }
 - (void)loadCard:(NSUInteger)i visible:(BOOL)visible{
@@ -381,7 +396,7 @@ static BOOL MangoMemoInteractionActive(void){
 static BOOL MangoMemoTouchEvent(UIEvent *event){
  UIView *view=mangoReminderBanner;
  if(![view isKindOfClass:MangoMemoBanner.class]||!view.superview||!view.window||event.type!=UIEventTypeTouches)return NO;
- MangoMemoBanner *b=(MangoMemoBanner *)view;BOOL handled=NO;
+ MangoMemoBanner *b=(MangoMemoBanner *)view;if(b.closing)return YES;BOOL handled=NO;
  for(UITouch *touch in event.allTouches){
   BOOL tracked=[b.heldTouches containsObject:touch];
   UIView *hit=touch.view;BOOL inside=hit&&(hit==b||[hit isDescendantOfView:b]);
