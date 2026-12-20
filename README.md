@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.57
+# MangoScroll 1.1beta12.58
 
 Beta12.56: original eight offline photographs retained; expansion deferred, stable card position counters, four-row independent memo list and fixed expand/collapse control, return rail from center to bottom, and foreground direct type-0 video-ad model fallback when a player is visible. Device validation pending.
 
@@ -318,3 +318,5 @@ Adds offline background previews, compact high-contrast controls, refreshed desk
 Per-memo photo selection and preview; compact two-card desktop panel; stable home overlay handoff; Kuaishou persisted mode selection, explicit playback clock mode and expanded current-cell clock diagnostics. Private playback interfaces remain experimental until verified on-device.
 
 Beta12.57: memo list toolbar contains select/deselect, delete, new and expand/collapse; both modes use an independent list viewport, with outer scrolling only on very short screens. SpringBoard close-all removal is deferred until the current touch dispatch finishes, without touching status-bar or key-window state. Existing eight photographs retained. Device verification pending.
+
+Beta12.58: compact memo list uses a dedicated scroll viewport with explicit content extent, outside the settings scroll view in normal layouts; expand presents a separate memo manager with shared storage, fixed controls and independent scrolling. Close/collapse returns to the refreshed compact settings panel. Extremely short layouts retain outer scrolling for accessibility. Eight existing photographs retained; device validation pending.

@@ -1,4 +1,28 @@
-// Compact, single-card settings navigation. No stacked configuration modals.
+// The memo list owns its scroll gesture and explicit content extent.
+// It is not a descendant of the settings scroll view in normal layouts.
+@interface MangoMemoRowsScroll : UIScrollView
+@property(nonatomic,strong) UIStackView *memoRows;
+@property(nonatomic) CGFloat rowsHeight;
+@property(nonatomic,weak) UIButton *memoRail;
+@property(nonatomic,weak) UIScrollView *railViewport;
+@end
+@implementation MangoMemoRowsScroll
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view{
+ if(view==self.memoRows||[view isDescendantOfView:self.memoRows])return YES;
+ return [super touchesShouldCancelInContentView:view];
+}
+- (void)layoutSubviews{
+ [super layoutSubviews];
+ CGFloat width=MAX(1,CGRectGetWidth(self.bounds));
+ CGRect frame=CGRectMake(0,0,width,self.rowsHeight);
+ if(self.memoRows&&!CGRectEqualToRect(self.memoRows.frame,frame)){self.memoRows.frame=frame;[self.memoRows setNeedsLayout];}
+ CGSize size=CGSizeMake(width,self.rowsHeight);
+ if(!CGSizeEqualToSize(self.contentSize,size))self.contentSize=size;
+ if(self.memoRail&&self.railViewport)MangoUpdateSideReturnForViewport(self.memoRail,self.railViewport,self);
+}
+@end
+
+// Settings navigation is shared by the compact list and the separate memo manager.
 @interface MangoCareMemoPanel : MangoGlassSheet <UIDocumentPickerDelegate,PHPickerViewControllerDelegate>
 @property(nonatomic) NSInteger page;
 @property(nonatomic) BOOL settingsEntry;
@@ -13,8 +37,12 @@
 @property(nonatomic,strong) UIButton *navBack;
 @property(nonatomic,copy) NSString *diagnosticText;
 @property(nonatomic) BOOL diagnosticCopied;
-@property(nonatomic) BOOL memoListExpanded;
-@property(nonatomic,weak) UIScrollView *memoListScroll;
+@property(nonatomic) BOOL memoManager,presentingMemoManager;
+@property(nonatomic,weak) MangoCareMemoPanel *managerParent;
+@property(nonatomic,strong) UIStackView *memoOuterStack;
+@property(nonatomic,strong) UIStackView *memoFixedStack;
+@property(nonatomic,strong) NSArray<NSLayoutConstraint *> *memoFixedRules;
+@property(nonatomic,weak) MangoMemoRowsScroll *memoListScroll;
 @property(nonatomic,strong) NSLayoutConstraint *memoListHeight;
 @property(nonatomic) NSUInteger memoListCount;
 @property(nonatomic) CGFloat memoListOffset;
@@ -60,9 +88,29 @@
 - (UITextField *)field:(NSString *)s placeholder:(NSString *)placeholder{
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
-- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;[self installNavigation];[self render];}
+- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
 - (void)go:(NSInteger)p{if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
-- (void)closePanel{if(self.closing)return;self.closing=YES;UIView *parent=self.parentCard;[self.view endEditing:YES];[self dismissViewControllerAnimated:YES completion:^{parent.hidden=NO;mangoMemoSettingsOpen=NO;}];}
+- (void)closePanel{
+ if(self.closing)return;self.closing=YES;[self.view endEditing:YES];
+ if(self.memoManager){
+  MangoCareMemoPanel *parent=self.managerParent;
+  [self dismissViewControllerAnimated:YES completion:^{
+   parent.card.hidden=NO;parent.presentingMemoManager=NO;
+   mangoMemoSettingsOpen=parent!=nil&&parent.view.window!=nil;
+   if(parent&&parent.page==5)[parent render];
+  }];return;
+ }
+ UIView *parent=self.parentCard;[self dismissViewControllerAnimated:YES completion:^{parent.hidden=NO;mangoMemoSettingsOpen=NO;}];
+}
+- (void)openMemoManager{
+ if(self.memoManager||self.page!=5||self.closing||self.presentingMemoManager||self.presentedViewController||self.isBeingDismissed||!self.view.window)return;
+ self.presentingMemoManager=YES;
+ MangoCareMemoPanel *manager=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
+ manager.memoManager=YES;manager.managerParent=self;manager.page=5;manager.targetWindow=self.view.window?:self.targetWindow;
+ manager.modalPresentationStyle=UIModalPresentationOverFullScreen;manager.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+ self.card.hidden=YES;
+ [self presentViewController:manager animated:YES completion:nil];
+}
 - (void)navClose{
  if(self.imports){[self error:@"附件正在导入，请稍后关闭。"];return;}
  if(self.draft){UIAlertController *a=[UIAlertController alertControllerWithTitle:@"放弃编辑？" message:@"未保存的更改将被取消。" preferredStyle:UIAlertControllerStyleAlert];__weak typeof(self) ws=self;
@@ -73,7 +121,7 @@
 - (void)navReturn{
  if(self.imports){[self error:@"附件正在导入，请稍后返回。"];return;}
  switch(self.page){
-  case 0:case 5:if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
+  case 0:case 5:if(self.memoManager){[self closePanel];break;}if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
   case 1:[self go:0];break;case 2:case 3:[self go:1];break;case 4:[self go:2];break;
   case 6:[self cancelMemo];break;case 7:[self go:5];break;case 8:case 11:case 12:[self go:6];break;
   case 10:if(self.diagnosticText.length)[self closePanel];else [self go:self.settingsEntry?20:9];break;case 21:[self go:20];break;case 22:[self go:21];break;
@@ -150,33 +198,72 @@
  [NSLayoutConstraint activateConstraints:@[[f.leadingAnchor constraintEqualToAnchor:self.card.contentView.leadingAnchor constant:18],[f.trailingAnchor constraintEqualToAnchor:self.card.contentView.trailingAnchor constant:-18-MangoReturnRailWidth],[f.bottomAnchor constraintEqualToAnchor:self.card.contentView.bottomAnchor constant:-12]]];}
  self.memoScrollBottom.constant=-60;
 }
+- (void)mountMemoStackInOuterScroll:(BOOL)outer{
+ UIStackView *fixed=self.memoFixedStack;if(!fixed)return;
+ UIView *host=self.card.contentView;
+ if(outer&&fixed.superview!=self.memoOuterStack){
+  [NSLayoutConstraint deactivateConstraints:self.memoFixedRules?:@[]];self.memoFixedRules=nil;
+  [fixed removeFromSuperview];[self.memoOuterStack addArrangedSubview:fixed];
+ }else if(!outer&&fixed.superview!=host){
+  [self.memoOuterStack removeArrangedSubview:fixed];[fixed removeFromSuperview];
+  fixed.translatesAutoresizingMaskIntoConstraints=NO;[host addSubview:fixed];
+  self.memoFixedRules=@[[fixed.topAnchor constraintEqualToAnchor:host.topAnchor constant:70],
+    [fixed.leadingAnchor constraintEqualToAnchor:host.leadingAnchor constant:18],
+    [fixed.trailingAnchor constraintEqualToAnchor:host.trailingAnchor constant:-18-MangoReturnRailWidth]];
+  [NSLayoutConstraint activateConstraints:self.memoFixedRules];
+ }
+ self.contentScroll.hidden=!outer;self.contentScroll.scrollEnabled=YES;self.contentScroll.showsVerticalScrollIndicator=outer;
+ self.returnScroll.sideReturn=outer?self.sideReturnButton:nil;
+ self.memoListScroll.memoRail=outer?nil:self.sideReturnButton;
+ self.memoListScroll.railViewport=self.contentScroll;
+}
+- (void)prepareMemoStack{
+ if(self.page!=5){
+  if(self.memoFixedStack){
+   [NSLayoutConstraint deactivateConstraints:self.memoFixedRules?:@[]];self.memoFixedRules=nil;
+   [self.memoOuterStack removeArrangedSubview:self.memoFixedStack];[self.memoFixedStack removeFromSuperview];self.memoFixedStack=nil;
+  }
+  self.stack=self.memoOuterStack?:self.stack;
+  self.contentScroll.hidden=NO;self.contentScroll.scrollEnabled=YES;self.contentScroll.showsVerticalScrollIndicator=YES;self.returnScroll.sideReturn=self.sideReturnButton;
+  return;
+ }
+ if(!self.memoFixedStack){
+  for(UIView *v in self.memoOuterStack.arrangedSubviews.copy){[self.memoOuterStack removeArrangedSubview:v];[v removeFromSuperview];}
+  UIStackView *fixed=[UIStackView new];fixed.axis=UILayoutConstraintAxisVertical;fixed.spacing=5;fixed.translatesAutoresizingMaskIntoConstraints=NO;
+  self.memoFixedStack=fixed;self.stack=fixed;[self mountMemoStackInOuterScroll:NO];
+ }else self.stack=self.memoFixedStack;
+}
 - (CGFloat)memoListPreferredHeight{
  CGFloat total=self.memoListCount?self.memoListCount*46+MAX(0,(NSInteger)self.memoListCount-1)*5:0;
- return MIN(total,199);
+ return MIN(total,self.memoManager?450:199);
 }
 - (void)layoutMemoListViewport{
- if(self.page!=5||!self.memoListHeight)return;
+ if(self.page!=5||!self.memoFixedStack)return;
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
  if(safe.size.width<=1||safe.size.height<=1)return;
  CGFloat width=MAX(1,MIN(350,safe.size.width-24));
  CGFloat available=MAX(1,MIN(620,safe.size.height-16));
- CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
- CGFloat fixed=MAX(0,fit.height-self.memoListHeight.constant)+38+self.fixedHeaderHeight;
+ CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutFittingSizeLevel];
+ CGFloat fixed=MAX(0,fit.height-(self.memoListHeight?self.memoListHeight.constant:0))+38+self.fixedHeaderHeight;
  CGFloat room=MAX(0,available-fixed-2);
  CGFloat total=self.memoListCount*46+MAX(0,(NSInteger)self.memoListCount-1)*5;
- CGFloat desired=self.memoListExpanded?total:MIN(total,199);
- // Keep every control stationary whenever there is room for at least one row.
- // Very short landscape viewports retain access to controls via the outer scroll.
- CGFloat height=MIN(desired,MAX(46,room));
- BOOL needsOuter=room<46;
- if(fabs(self.memoListHeight.constant-height)>.5)self.memoListHeight.constant=height;
- self.contentScroll.scrollEnabled=needsOuter;
- self.contentScroll.showsVerticalScrollIndicator=needsOuter;
- if(!needsOuter){CGPoint top=CGPointMake(0,-self.contentScroll.adjustedContentInset.top);if(!CGPointEqualToPoint(self.contentScroll.contentOffset,top))[self.contentScroll setContentOffset:top animated:NO];}
+ CGFloat desired=self.memoManager?total:MIN(total,199);
+ BOOL outer=self.memoListHeight?room<46:fixed>available;
+ if(self.memoListHeight){
+  CGFloat height=MIN(desired,MAX(46,room));
+  if(fabs(self.memoListHeight.constant-height)>.5)self.memoListHeight.constant=height;
+ }
+ // Only extremely short layouts use the ordinary outer scroll to keep
+ // all controls reachable. Both list and outer scroll remain enabled there.
+ [self mountMemoStackInOuterScroll:outer];
 }
 - (void)viewDidLayoutSubviews{
  [self layoutMemoListViewport];
  [super viewDidLayoutSubviews];
+ if(self.page==5&&self.contentScroll.hidden){
+  if(self.memoListScroll)MangoUpdateSideReturnForViewport(self.sideReturnButton,self.contentScroll,self.memoListScroll);
+  else MangoUpdateSideReturn(self.sideReturnButton,self.contentScroll);
+ }
 }
 - (void)addDiagnosticSection:(NSString *)name lines:(NSArray<NSString *> *)lines{
  if(!lines.count)return;
@@ -212,7 +299,7 @@
 }
 - (void)render{
  if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;
- self.memoListScroll=nil;self.memoListHeight=nil;self.contentScroll.scrollEnabled=YES;self.contentScroll.showsVerticalScrollIndicator=YES;
+ self.memoListScroll=nil;self.memoListHeight=nil;[self prepareMemoStack];
  MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
  if(self.page==9){
   [self header:@"" sub:nil];for(UIView *v in self.stack.arrangedSubviews.copy){[self.stack removeArrangedSubview:v];[v removeFromSuperview];}
@@ -263,7 +350,7 @@
   [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
  
  }else if(self.page==10){
-  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.57 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.58 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"运行诊断" sub:@"仅显示运行状态，不包含备忘录正文"];
   UIButton *copy=[self button:self.diagnosticCopied?@"✓ 已复制 · 再次复制":@"复制完整诊断信息" selected:YES block:^{UIPasteboard.generalPasteboard.string=info;ws.diagnosticCopied=YES;[ws render];}];
   [copy setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];copy.tintColor=[self ink];[self.stack addArrangedSubview:copy];
@@ -303,46 +390,46 @@
   [self row:@[[self button:@"取消" selected:NO block:^{[ws go:2];}],[self button:@"保存" selected:YES block:^{NSString *t=ws.input.text;if(![t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;NSMutableArray *a=[MangoCareMessages() mutableCopy];if(old&&i<(NSInteger)a.count)a[i]=t;else[a addObject:t];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}]]];
   if(old)[self addButton:@"删除此条文案" block:^{NSMutableArray *a=[MangoCareMessages() mutableCopy];if(i<(NSInteger)a.count)[a removeObjectAtIndex:i];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}];
  }else if(self.page==5){
-  NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/150 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
+  NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:self.memoManager?@"全部备忘录":@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/150 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
+  if(!self.memoManager){
   [self switchRow:@"备忘录总开关" on:MangoMemoOn() block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];if(!on&&[mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];}];
 
   [self.stack addArrangedSubview:[self memoTile:@"全局提醒时间" subtitle:MangoMemoGlobalDateText() symbol:@"clock" block:^{[ws go:7];}]];
   UILabel *guide=[self caption:@"每条备忘录可单独设置提醒；未设置时使用全局提醒。"];guide.font=[UIFont systemFontOfSize:11];[self.stack addArrangedSubview:guide];
   [self.stack addArrangedSubview:[self memoTile:@"显示时长" subtitle:[NSString stringWithFormat:@"%ld秒 · 点击自定义",(long)MangoMemoSeconds()] symbol:@"timer" block:^{[ws number:@"自定义显示时长（秒）" value:MangoMemoSeconds() max:60 done:^(NSInteger n){[d setInteger:n forKey:@"MangoMemoSeconds"];[ws render];}];}]];
-  if(items.count){
-   BOOL all=selected==items.count;UIButton *select=[self button:all?@"取消全选":@"✓ 全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}];select.accessibilityLabel=all?@"取消全选":@"全选";
+  }
+  if(items.count||self.memoManager){
+   BOOL all=items.count&&selected==items.count;UIButton *select=[self button:all?@"取消全选":@"✓ 全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}];select.accessibilityLabel=all?@"取消全选":@"全选";
    UIButton *del=[self button:[NSString stringWithFormat:@"删除(%lu)",(unsigned long)selected] selected:NO block:^{[ws confirmDeleteSelected];}];del.enabled=selected>0;del.alpha=selected?1:.45;del.backgroundColor=[UIColor colorWithRed:1 green:.84 blue:.88 alpha:1];[del setTitleColor:[UIColor colorWithRed:.68 green:.19 blue:.32 alpha:1] forState:UIControlStateNormal];
    UIButton *create=[self button:@"＋ 新建" selected:NO block:^{[ws beginMemo:nil];}];create.enabled=items.count<150;create.alpha=create.enabled?1:.45;
-   if(items.count<=4)self.memoListExpanded=NO;
-   BOOL expanded=self.memoListExpanded;
-   UIButton *toggle=[self button:expanded?@"⌃ 收纳":@"⌄ 展开" selected:expanded block:^{ws.memoListExpanded=!ws.memoListExpanded;[ws render];}];
-   toggle.enabled=items.count>4;toggle.alpha=toggle.enabled?1:.45;toggle.accessibilityLabel=expanded?@"收纳备忘录列表":@"展开备忘录列表";
+   select.enabled=items.count>0;select.alpha=select.enabled?1:.45;
+   BOOL expanded=self.memoManager;
+   UIButton *toggle=[self button:expanded?@"⌃ 收纳":@"⌄ 展开" selected:expanded block:^{if(ws.memoManager)[ws closePanel];else [ws openMemoManager];}];
+   toggle.enabled=expanded||items.count>0;toggle.alpha=toggle.enabled?1:.45;toggle.accessibilityLabel=expanded?@"收纳全部备忘录窗口":@"展开全部备忘录窗口";
    for(UIButton *b in @[select,del,create,toggle]){b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];b.titleLabel.minimumScaleFactor=.75;b.layer.cornerRadius=11;b.layer.borderWidth=.65;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.8].CGColor;}
    UIStackView *toolbar=[[UIStackView alloc]initWithArrangedSubviews:@[select,del,create,toggle]];toolbar.axis=UILayoutConstraintAxisHorizontal;toolbar.spacing=4;toolbar.distribution=UIStackViewDistributionFillEqually;[self.stack addArrangedSubview:toolbar];
-  }else if(items.count<150){self.memoListExpanded=NO;[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];}
+  }else if(items.count<150){[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];}
   NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"yyyy-MM-dd HH:mm";
   self.memoListCount=items.count;
-  UIStackView *memoRows=[UIStackView new];memoRows.axis=UILayoutConstraintAxisVertical;memoRows.spacing=5;memoRows.translatesAutoresizingMaskIntoConstraints=NO;
+  UIStackView *memoRows=[UIStackView new];memoRows.axis=UILayoutConstraintAxisVertical;memoRows.spacing=5;memoRows.translatesAutoresizingMaskIntoConstraints=YES;
   for(NSDictionary *m in items){
    BOOL on=![m[@"off"] boolValue];NSString *title=m[@"title"];if(!title.length)title=[m[@"body"] length]?m[@"body"]:@"附件备忘";
    UIButton *check=[self button:on?@"✓":@"○" selected:on block:^{MangoMemoSetSelected(m[@"id"],!on,NO);[ws render];}];[check.widthAnchor constraintEqualToConstant:36].active=YES;check.accessibilityLabel=on?@"取消勾选":@"勾选";
    NSTimeInterval remind=[m[@"remindAt"] doubleValue];
    NSString *status=remind>0?[NSString stringWithFormat:@"已设置独立提醒 · %@",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"未设置独立提醒 · 点击编辑";
    UIButton *edit=[self memoTile:title subtitle:status symbol:nil block:^{[ws beginMemo:m];}];
-   UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[check,edit]];r.axis=UILayoutConstraintAxisHorizontal;r.alignment=UIStackViewAlignmentCenter;r.spacing=6;[memoRows addArrangedSubview:r];
+   UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[check,edit]];r.axis=UILayoutConstraintAxisHorizontal;r.alignment=UIStackViewAlignmentCenter;r.spacing=6;[r.heightAnchor constraintEqualToConstant:46].active=YES;[memoRows addArrangedSubview:r];
   }
   if(items.count){
-   {
-    UIScrollView *list=[UIScrollView new];list.translatesAutoresizingMaskIntoConstraints=NO;list.showsVerticalScrollIndicator=YES;list.alwaysBounceVertical=NO;list.directionalLockEnabled=YES;list.delaysContentTouches=NO;list.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;list.layer.cornerRadius=12;list.clipsToBounds=YES;
-    [list addSubview:memoRows];self.memoListScroll=list;
-    self.memoListHeight=[list.heightAnchor constraintEqualToConstant:[self memoListPreferredHeight]];
-    [NSLayoutConstraint activateConstraints:@[self.memoListHeight,[memoRows.leadingAnchor constraintEqualToAnchor:list.contentLayoutGuide.leadingAnchor],[memoRows.trailingAnchor constraintEqualToAnchor:list.contentLayoutGuide.trailingAnchor],[memoRows.topAnchor constraintEqualToAnchor:list.contentLayoutGuide.topAnchor],[memoRows.bottomAnchor constraintEqualToAnchor:list.contentLayoutGuide.bottomAnchor],[memoRows.widthAnchor constraintEqualToAnchor:list.frameLayoutGuide.widthAnchor]]];
-    [self.stack addArrangedSubview:list];
-    __weak UIScrollView *weakList=list;CGFloat saved=MAX(0,self.memoListOffset);
-    dispatch_async(dispatch_get_main_queue(),^{UIScrollView *live=weakList;if(!live||live!=ws.memoListScroll)return;[live layoutIfNeeded];[live setContentOffset:CGPointMake(0,MIN(saved,MAX(0,live.contentSize.height-live.bounds.size.height))) animated:NO];});
-   }
-
-  }
+   MangoMemoRowsScroll *list=[MangoMemoRowsScroll new];list.translatesAutoresizingMaskIntoConstraints=NO;list.showsVerticalScrollIndicator=YES;list.alwaysBounceVertical=NO;list.bounces=YES;list.directionalLockEnabled=YES;list.canCancelContentTouches=YES;list.delaysContentTouches=YES;list.scrollEnabled=YES;list.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;list.layer.cornerRadius=12;list.clipsToBounds=YES;
+   list.rowsHeight=items.count*46+(items.count-1)*5;list.memoRows=memoRows;
+   memoRows.frame=CGRectMake(0,0,1,list.rowsHeight);[list addSubview:memoRows];list.contentSize=CGSizeMake(1,list.rowsHeight);
+   self.memoListScroll=list;self.memoListHeight=[list.heightAnchor constraintEqualToConstant:[self memoListPreferredHeight]];self.memoListHeight.active=YES;
+   [self.stack addArrangedSubview:list];
+   __weak MangoMemoRowsScroll *weakList=list;CGFloat saved=MAX(0,self.memoListOffset);
+   dispatch_async(dispatch_get_main_queue(),^{MangoMemoRowsScroll *live=weakList;if(!live||live!=ws.memoListScroll)return;[ws.view layoutIfNeeded];[live layoutIfNeeded];[live setContentOffset:CGPointMake(0,MIN(saved,MAX(0,live.contentSize.height-live.bounds.size.height))) animated:NO];});
+  }else if(self.memoManager){[self.stack addArrangedSubview:[self caption:@"暂无备忘录，点击新建添加。"]];}
+  if(!self.memoManager)
   [self addButton:[NSString stringWithFormat:@"立即测试已选备忘录（%lu）",(unsigned long)selected] block:^{
    if(!MangoMemoEnabled().count){[ws error:@"请先勾选至少一条备忘录。"];return;}
    UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;

@@ -17,9 +17,9 @@ static inline UIButton *MangoCreateSideReturn(id target,SEL action){
  b.accessibilityLabel=@"返回上一级";b.accessibilityHint=@"随页面滚动位置移动";
  [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];return b;
 }
-static inline void MangoUpdateSideReturn(UIButton *button,UIScrollView *scroll){
- UIView *host=button.superview;if(!host||!scroll.superview||button.hidden)return;
- CGRect frame=[scroll.superview convertRect:scroll.frame toView:host];
+static inline void MangoUpdateSideReturnForViewport(UIButton *button,UIScrollView *viewport,UIScrollView *scroll){
+ UIView *host=button.superview;if(!host||!viewport.superview||!scroll.superview||button.hidden)return;
+ CGRect frame=[viewport.superview convertRect:viewport.frame toView:host];
  CGRect visible=CGRectIntersection(frame,UIEdgeInsetsInsetRect(host.bounds,host.safeAreaInsets));
  if(CGRectIsNull(visible)||CGRectIsEmpty(visible))return;
  UIEdgeInsets inset=scroll.adjustedContentInset;
@@ -39,3 +39,5 @@ static inline void MangoUpdateSideReturn(UIButton *button,UIScrollView *scroll){
  CGRect target=CGRectMake(x,y,w,h);
  if(!CGRectEqualToRect(button.frame,target))[UIView performWithoutAnimation:^{button.frame=target;}];
 }
+
+static inline void MangoUpdateSideReturn(UIButton *button,UIScrollView *scroll){MangoUpdateSideReturnForViewport(button,scroll,scroll);}
