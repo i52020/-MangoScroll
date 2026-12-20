@@ -224,6 +224,7 @@ static NSInteger MangoMemoImageMode(NSDictionary *m){
 @property(nonatomic) CGFloat width,height,gap;
 @property(nonatomic) BOOL moving,wasPreview;
 @property(nonatomic,strong) UIButton *closeAllButton;
+@property(nonatomic,strong) NSHashTable<UITouch *> *heldTouches;
 @end
 @implementation MangoMemoBanner
 - (void)close{[self.timer invalidate];self.timer=nil;[self removeFromSuperview];}
@@ -248,7 +249,7 @@ static NSInteger MangoMemoImageMode(NSDictionary *m){
  if(!MangoMemoOn()){[self close];return;}
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
  BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;self.wasPreview=preview;
- BOOL running=!self.moving&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+ BOOL running=!self.moving&&!self.heldTouches.count&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  if(!self.cards.count||self.index<0||self.index>=(NSInteger)self.cards.count)return;
  if(running)self.remaining=MAX(0,self.remaining-dt);
  for(NSUInteger i=0;i<self.times.count;i++){self.times[i]=@(self.remaining);self.clocks[i].text=[NSString stringWithFormat:@"%lds",(long)ceil(self.remaining)];}
@@ -277,11 +278,29 @@ static NSInteger MangoMemoImageMode(NSDictionary *m){
  }
 }
 @end
+static BOOL MangoMemoInteractionActive(void){
+ MangoMemoBanner *b=(MangoMemoBanner *)mangoReminderBanner;
+ return b.superview&&(b.moving||b.heldTouches.count>0);
+}
+static BOOL MangoMemoTouchEvent(UIEvent *event){
+ MangoMemoBanner *b=(MangoMemoBanner *)mangoReminderBanner;
+ if(!b.superview||event.type!=UIEventTypeTouches)return NO;
+ BOOL handled=NO;
+ for(UITouch *touch in event.allTouches){
+  BOOL tracked=[b.heldTouches containsObject:touch];
+  if(touch.phase==UITouchPhaseBegan&&touch.window==b.window){
+   UIView *hit=touch.view?:[touch.window hitTest:[touch locationInView:touch.window] withEvent:event];
+   if(hit&&(hit==b||[hit isDescendantOfView:b])){[b.heldTouches addObject:touch];tracked=YES;b.last=CACurrentMediaTime();}
+  }
+  if(tracked){handled=YES;if(touch.phase==UITouchPhaseEnded||touch.phase==UITouchPhaseCancelled){[b.heldTouches removeObject:touch];b.last=CACurrentMediaTime();}}
+ }
+ return handled;
+}
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  if(!w||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat extra=items.count>1?40:0;CGFloat width=MIN(218,safe.size.width-85),height=MIN(220,safe.size.height-35-extra);if(width<130||height<130)return NO;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
- MangoMemoBanner *banner=[MangoMemoBanner new];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;
+ MangoMemoBanner *banner=[MangoMemoBanner new];banner.heldTouches=[NSHashTable weakObjectsHashTable];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;
  CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-extra-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height+extra);
  for(NSUInteger i=0;i<items.count;i++){
  NSDictionary *m=items[i];UIVisualEffectView *card=[[UIVisualEffectView alloc]initWithEffect:nil];card.frame=CGRectMake(peek,0,width,height);card.layer.cornerRadius=22;card.clipsToBounds=YES;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;[banner addSubview:card];[banner.cards addObject:card];

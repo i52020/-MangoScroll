@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.47
+# MangoScroll 1.1beta12.48
 MIT; original UIScroller copyright retained. Build with Theos and iOS SDK: `make package THEOS_PACKAGE_SCHEME=rootless` or `make package THEOS_PACKAGE_SCHEME=roothide` with a compatible RootHide Theos setup. RootHide package architecture must be iphoneos-arm64e; verify before distribution.
 
 Light swipe starts, touch stops. Per-app settings in PreferenceLoader, with manual bundle ID fallback. Douyin and Xiaohongshu default to timed paging (10 s), other apps continuous. Timed paging uses UIScrollView offsets, not synthetic touches; custom feeds may require dedicated hooks. Timed paging interval: 2–4000 seconds (default 10 seconds). Preferences apply on next swipe. No network code. No device or compiler verification yet.
@@ -278,7 +278,7 @@ Moving full memo cards with pan and spring, right upper-middle placement, Chines
 Right-stacked memo deck, closer edge, countdown reset on page change and preview return, care test inside care settings, compact reminder menu row, animated mango glyph with glass shading. Device testing pending.
 
 
-## 1.1beta12.47
+## 1.1beta12.48
 - 纯文字备忘录标题与正文整体水平、垂直居中，保留附件布局。
 - 小芒关心你新增关闭按钮及5秒倒计时，非按钮区域触摸穿透。
 
@@ -293,11 +293,11 @@ Right-stacked memo deck, closer edge, countdown reset on page change and preview
 ### Shared memo storage (12.40)
 The optional shared mode uses a single plugin-owned jailbreak-local directory and libSandy for scoped access by injected applications. Diagnostics report real file access rather than local CFPreferences fallback. Local memo mode keeps separate app storage.
 
-### 1.1beta12.47 — beta verification
+### 1.1beta12.48 — beta verification
 
 Memo photo assets use eight CC0 Wikimedia Commons photographs. `tools/prepare_memo_photos.py` downloads and scales them at build time, embeds JPEGs for offline use, and packages the source credits. Runtime does not download images. Device-specific scrolling and playback recognition requires physical-device testing.
 
-### 1.1beta12.47
+### 1.1beta12.48
 
 Adds offline background previews, compact high-contrast controls, refreshed desktop panel, navigation-origin-aware detail handling, Lynx list classification, atomic memo delivery claims, and experimental Kuaishou native table paging and current-cell playback clock probes. App-specific private playback interfaces require on-device validation.
 
