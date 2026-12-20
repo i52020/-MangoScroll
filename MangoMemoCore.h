@@ -273,8 +273,9 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  CGFloat y=31,inner=width-20;
  NSArray *attachments=MangoMemoAttachments(m);
  if(!attachments.count){
-  if(![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"]){
-   NSUInteger pick=arc4random_uniform(8);UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.42;bg.userInteractionEnabled=NO;[card.contentView insertSubview:bg atIndex:0];
+  id preference=m[@"previewPhoto"];NSInteger selected=[preference integerValue];
+  if(selected>=0&&(preference||![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"])){ 
+   NSUInteger pick=selected>=1&&selected<=8?(NSUInteger)(selected-1):arc4random_uniform(8);UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.42;bg.userInteractionEnabled=NO;[card.contentView insertSubview:bg atIndex:0];
    __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
    UIView *veil=[[UIView alloc]initWithFrame:CGRectMake(0,30,width,height-51)];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:.32];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
   }

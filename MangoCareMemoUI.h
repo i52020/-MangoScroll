@@ -59,20 +59,33 @@
  [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act){NSString *s=wa.textFields.firstObject.text;NSInteger n=s.integerValue;if(s.length&&[s rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound&&n>=1&&n<=max){done(n);}}]];
  MangoAttachTapPulse(a.view);[self presentViewController:a animated:YES completion:nil];
 }
+- (void)previewMemoPhoto:(UILongPressGestureRecognizer *)g{if(g.state!=UIGestureRecognizerStateBegan)return;UIImage *im=MangoMemoBuiltinPhoto((NSUInteger)g.view.tag);if(!im)return;MangoMemoImagePreview *p=[MangoMemoImagePreview new];p.image=im;p.modalPresentationStyle=UIModalPresentationFullScreen;mangoMemoPreviewOpen=YES;[self presentViewController:p animated:YES completion:nil];}
 - (void)render{
  MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
  if(self.page==9){
   [self header:@"" sub:nil];for(UIView *v in self.stack.arrangedSubviews.copy){[self.stack removeArrangedSubview:v];[v removeFromSuperview];}
-  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];[close.widthAnchor constraintEqualToConstant:30].active=YES;[close addAction:[UIAction actionWithHandler:^(UIAction *a){[ws closePanel];}] forControlEvents:UIControlEventTouchUpInside];
-  UILabel *tag=[self caption:@"MANGO  ·  日常陪伴"];tag.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];UIStackView *top=[[UIStackView alloc]initWithArrangedSubviews:@[tag,[UIView new],close]];top.alignment=UIStackViewAlignmentCenter;[self.stack addArrangedSubview:top];
-  UILabel *icon=[self caption:@"🥭"];icon.font=[UIFont systemFontOfSize:34];icon.textAlignment=NSTextAlignmentCenter;[self.stack addArrangedSubview:icon];
-  UILabel *title=[self caption:@"芒果自动滑动"];title.font=[UIFont systemFontOfSize:22 weight:UIFontWeightBold];title.textAlignment=NSTextAlignmentCenter;[self.stack addArrangedSubview:title];
-  UILabel *sub=[self caption:@"轻轻提醒，随心记录"];sub.textAlignment=NSTextAlignmentCenter;[self.stack addArrangedSubview:sub];
-  NSArray *titles=@[@"小芒关心你",@"小芒备忘录"],*icons=@[@"heart.fill",@"note.text"],*subs=@[@"温柔陪伴 · 定时关心",@"随手记录 · 独立提醒"];
-  for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration];cfg.title=titles[i];cfg.subtitle=subs[i];cfg.image=[UIImage systemImageNamed:icons[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIImageSymbolWeightSemibold]];cfg.imagePadding=14;cfg.titlePadding=4;cfg.contentInsets=NSDirectionalEdgeInsetsMake(12,16,12,12);cfg.baseForegroundColor=[self ink];cfg.background.backgroundColor=i?[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1]:[UIColor colorWithRed:1 green:.88 blue:.93 alpha:1];cfg.background.cornerRadius=17;b.configuration=cfg;b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;[b.heightAnchor constraintGreaterThanOrEqualToConstant:62].active=YES;[b addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:b];}
-  UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[UIImage systemImageNamed:@"waveform.path.ecg"] forState:UIControlStateNormal];diagnostic.tintColor=[self ink];[self.stack addArrangedSubview:diagnostic];self.stack.spacing=7;
+  self.stack.spacing=12;
+  UIColor *accent=[UIColor colorWithRed:.77 green:.27 blue:.48 alpha:1];
+  UILabel *brand=[self caption:@"🥭"];brand.font=[UIFont systemFontOfSize:30];brand.textAlignment=NSTextAlignmentCenter;[brand.widthAnchor constraintEqualToConstant:46].active=YES;
+  UILabel *title=[self caption:@"芒果自动滑动"];title.font=[UIFont systemFontOfSize:19 weight:UIFontWeightBold];
+  UILabel *sub=[self caption:@"MANGO  /  日常陪伴"];sub.font=[UIFont systemFontOfSize:10 weight:UIFontWeightMedium];sub.textColor=[UIColor colorWithRed:.52 green:.27 blue:.42 alpha:1];
+  UIStackView *titles=[[UIStackView alloc]initWithArrangedSubviews:@[title,sub]];titles.axis=UILayoutConstraintAxisVertical;titles.spacing=3;
+  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];[close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];close.tintColor=accent;close.backgroundColor=[UIColor colorWithWhite:1 alpha:.78];close.layer.cornerRadius=15;[close.widthAnchor constraintEqualToConstant:30].active=YES;[close.heightAnchor constraintEqualToConstant:30].active=YES;[close addAction:[UIAction actionWithHandler:^(UIAction *a){[ws closePanel];}] forControlEvents:UIControlEventTouchUpInside];
+  UIStackView *top=[[UIStackView alloc]initWithArrangedSubviews:@[brand,titles,[UIView new],close]];top.alignment=UIStackViewAlignmentCenter;top.spacing=8;[self.stack addArrangedSubview:top];
+  NSMutableArray<UIView *> *tiles=[NSMutableArray array];NSArray *names=@[@"小芒关心你",@"小芒备忘录"],*symbols=@[@"heart.fill",@"note.text"],*hints=@[@"温柔陪伴",@"随手记录"];
+  for(NSInteger i=0;i<2;i++){
+   NSInteger page=i?5:0;UIButton *tile=[UIButton buttonWithType:UIButtonTypeCustom];tile.backgroundColor=[UIColor colorWithRed:1 green:i?.95:.91 blue:i?.98:.95 alpha:.98];tile.layer.cornerRadius=21;tile.layer.cornerCurve=kCACornerCurveContinuous;tile.layer.borderWidth=1;tile.layer.borderColor=[UIColor colorWithWhite:1 alpha:.95].CGColor;tile.accessibilityLabel=names[i];[tile.heightAnchor constraintEqualToConstant:112].active=YES;
+   UIView *circle=[UIView new];circle.backgroundColor=[UIColor colorWithRed:1 green:.80 blue:.89 alpha:.85];circle.layer.cornerRadius=19;circle.translatesAutoresizingMaskIntoConstraints=NO;circle.userInteractionEnabled=NO;
+   UIImageView *glyph=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:symbols[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]]];glyph.tintColor=accent;glyph.contentMode=UIViewContentModeScaleAspectFit;glyph.translatesAutoresizingMaskIntoConstraints=NO;[circle addSubview:glyph];
+   UILabel *name=[self caption:names[i]];name.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];name.textAlignment=NSTextAlignmentCenter;name.adjustsFontSizeToFitWidth=YES;name.minimumScaleFactor=.8;
+   UILabel *hint=[self caption:hints[i]];hint.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];hint.textColor=[UIColor colorWithRed:.55 green:.29 blue:.43 alpha:1];hint.textAlignment=NSTextAlignmentCenter;
+   UIStackView *column=[[UIStackView alloc]initWithArrangedSubviews:@[circle,name,hint]];column.axis=UILayoutConstraintAxisVertical;column.alignment=UIStackViewAlignmentCenter;column.spacing=5;column.userInteractionEnabled=NO;column.translatesAutoresizingMaskIntoConstraints=NO;[tile addSubview:column];
+   [NSLayoutConstraint activateConstraints:@[[circle.widthAnchor constraintEqualToConstant:38],[circle.heightAnchor constraintEqualToConstant:38],[glyph.centerXAnchor constraintEqualToAnchor:circle.centerXAnchor],[glyph.centerYAnchor constraintEqualToAnchor:circle.centerYAnchor],[glyph.widthAnchor constraintEqualToConstant:22],[glyph.heightAnchor constraintEqualToConstant:22],[column.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],[column.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:6],[column.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-6]]];
+   [tile addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[tiles addObject:tile];
+  }
+  [self row:tiles];UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[[UIImage systemImageNamed:@"waveform.path.ecg"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];diagnostic.tintColor=accent;diagnostic.backgroundColor=[UIColor colorWithWhite:1 alpha:.56];[self.stack addArrangedSubview:diagnostic];
  }else if(self.page==10){
-  NSString *info=[NSString stringWithFormat:@"1.1beta12.43 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.44 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
   UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
   [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:9];}];
@@ -113,8 +126,7 @@
  }else if(self.page==5){
   NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/10 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
   [self switchRow:@"备忘录总开关" on:MangoMemoOn() block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];if(!on&&[mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];}];
-  [self switchRow:@"内置风景背景" on:![d boolForKey:@"MangoMemoBackgroundOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoMemoBackgroundOff"];}];
-  [self addButton:@"风景背景预览 · 8款  ›" block:^{[ws go:12];}];
+
   [self addButton:[NSString stringWithFormat:@"提醒时间 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
   if(items.count){
    BOOL all=selected==items.count;
@@ -139,6 +151,9 @@
   self.memoTitle=[self field:self.draft[@"title"] placeholder:@"标题（可选）"];
   [self.stack addArrangedSubview:[self caption:@"备忘文案"]];self.memoBody=[self editor:self.draft[@"body"] height:104];
   [self switchRow:@"启用此条" on:![self.draft[@"off"] boolValue] block:^(BOOL on){ws.draft[@"off"]=@(!on);}];
+  NSArray *previewNames=@[@"随机",@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海"];
+  NSInteger preview=[self.draft[@"previewPhoto"] integerValue];NSString *previewName=preview<0?@"不使用":preview<=8?previewNames[preview]:@"随机";
+  [self addButton:[NSString stringWithFormat:@"选择预览图 · %@  ›",previewName] block:^{[ws captureDraft];[ws go:12];}];
   NSTimeInterval remind=[self.draft[@"remindAt"] doubleValue];NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"yyyy-MM-dd HH:mm";
   [self addButton:remind>0?[NSString stringWithFormat:@"独立提醒 · %@  ›",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"自定义独立提醒时间  ›" block:^{[ws captureDraft];[ws go:11];}];
   if(remind>0)[self addButton:@"取消独立提醒" block:^{[ws captureDraft];[ws.draft removeObjectForKey:@"remindAt"];[ws render];}];
@@ -168,18 +183,20 @@
   if(file){UIImageView *iv=[[UIImageView alloc]initWithImage:MangoMemoFileCard(file,self.draft)];iv.contentMode=UIViewContentModeScaleAspectFit;[iv.heightAnchor constraintEqualToConstant:174].active=YES;[self.stack addArrangedSubview:iv];}
   [self addButton:@"返回编辑" block:^{[ws go:6];}];
  }else if(self.page==12){
-  [self header:@"风景背景预览" sub:@"内置8款 · 点击预览原图"];
+  [self header:@"选择预览图" sub:@"点击选中 · 长按查看大图 · 随备忘录保存"];
   NSArray *names=@[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海"];
+  NSInteger chosen=[self.draft[@"previewPhoto"] integerValue];
+  [self row:@[[self button:@"随机风景" selected:chosen==0 block:^{ws.draft[@"previewPhoto"]=@0;[ws go:6];}],[self button:@"不使用" selected:chosen<0 block:^{ws.draft[@"previewPhoto"]=@(-1);[ws go:6];}]]];
   for(NSUInteger i=0;i<8;i+=2){NSMutableArray *row=[NSMutableArray array];for(NSUInteger j=i;j<i+2;j++){
-   UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];b.clipsToBounds=YES;b.layer.cornerRadius=14;[b.heightAnchor constraintEqualToConstant:72].active=YES;b.backgroundColor=[self pink];b.accessibilityLabel=names[j];
+   UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];b.clipsToBounds=YES;b.layer.cornerRadius=14;[b.heightAnchor constraintEqualToConstant:72].active=YES;b.backgroundColor=[self pink];b.accessibilityLabel=names[j];b.layer.borderWidth=chosen==(NSInteger)j+1?3:0;b.layer.borderColor=[UIColor colorWithRed:.82 green:.32 blue:.55 alpha:1].CGColor;
    UIImageView *iv=[[UIImageView alloc]initWithFrame:CGRectZero];iv.translatesAutoresizingMaskIntoConstraints=NO;iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.userInteractionEnabled=NO;[b addSubview:iv];
    [NSLayoutConstraint activateConstraints:@[[iv.leadingAnchor constraintEqualToAnchor:b.leadingAnchor],[iv.trailingAnchor constraintEqualToAnchor:b.trailingAnchor],[iv.topAnchor constraintEqualToAnchor:b.topAnchor],[iv.bottomAnchor constraintEqualToAnchor:b.bottomAnchor]]];
-   UILabel *label=[self caption:names[j]];label.translatesAutoresizingMaskIntoConstraints=NO;label.backgroundColor=[UIColor colorWithWhite:1 alpha:.84];label.textAlignment=NSTextAlignmentCenter;label.userInteractionEnabled=NO;[b addSubview:label];
+   UILabel *label=[self caption:chosen==(NSInteger)j+1?[NSString stringWithFormat:@"✓ %@",names[j]]:names[j]];label.translatesAutoresizingMaskIntoConstraints=NO;label.backgroundColor=[UIColor colorWithWhite:1 alpha:.84];label.textAlignment=NSTextAlignmentCenter;label.userInteractionEnabled=NO;[b addSubview:label];
    [NSLayoutConstraint activateConstraints:@[[label.leadingAnchor constraintEqualToAnchor:b.leadingAnchor],[label.trailingAnchor constraintEqualToAnchor:b.trailingAnchor],[label.bottomAnchor constraintEqualToAnchor:b.bottomAnchor],[label.heightAnchor constraintEqualToConstant:21]]];
    __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *image=MangoMemoBuiltinPhoto(j);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=image;});});
-   [b addAction:[UIAction actionWithHandler:^(UIAction *a){UIImage *im=MangoMemoBuiltinPhoto(j);if(!im){[ws error:@"背景图片无法读取"];return;}MangoMemoImagePreview *p=[MangoMemoImagePreview new];p.image=im;p.modalPresentationStyle=UIModalPresentationFullScreen;mangoMemoPreviewOpen=YES;[ws presentViewController:p animated:YES completion:nil];}] forControlEvents:UIControlEventTouchUpInside];[row addObject:b];
+   [b addAction:[UIAction actionWithHandler:^(UIAction *a){ws.draft[@"previewPhoto"]=@(j+1);[ws go:6];}] forControlEvents:UIControlEventTouchUpInside];b.tag=j;[b addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:ws action:@selector(previewMemoPhoto:)]];[row addObject:b];
   }[self row:row];}
-  [self addButton:@"返回" block:^{[ws go:5];}];
+  [self addButton:@"返回编辑" block:^{[ws go:6];}];
  }else if(self.page==11){
   [self header:@"自定义提醒时间" sub:@"选择日期、小时与分钟，不设重复周期"];
   UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"zh_CN"];picker.minuteInterval=1;
