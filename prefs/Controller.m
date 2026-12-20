@@ -185,6 +185,7 @@ static BOOL MangoBlankIcon(UIImage *image){
 @interface MangoScrollPrefsController : PSViewController <UITableViewDataSource,UITableViewDelegate,UISearchBarDelegate>
 @property(nonatomic,strong) UITableView *mangoTable;
 @property(nonatomic,strong) UIButton *sideReturn;
+@property(nonatomic,strong) NSLayoutConstraint *mangoTableTrailing;
 @property(nonatomic,strong) NSArray<NSDictionary *> *mangoApps;
 @property(nonatomic,strong) NSArray<NSDictionary *> *mangoResults;
 @property(nonatomic) BOOL mangoAppsExpanded;
@@ -206,10 +207,11 @@ static BOOL MangoBlankIcon(UIImage *image){
  table.translatesAutoresizingMaskIntoConstraints=NO;table.backgroundColor=UIColor.systemGroupedBackgroundColor;
  table.delegate=self;table.dataSource=self;table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
  table.rowHeight=58;table.estimatedRowHeight=58;table.sectionHeaderTopPadding=16;
- [root addSubview:table];[NSLayoutConstraint activateConstraints:@[
+ [root addSubview:table];self.mangoTableTrailing=[table.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor];
+ [NSLayoutConstraint activateConstraints:@[
   [table.topAnchor constraintEqualToAnchor:root.topAnchor],[table.bottomAnchor constraintEqualToAnchor:root.keyboardLayoutGuide.topAnchor],
-  [table.leadingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.leadingAnchor],[table.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor constant:-MangoReturnRailWidth]]];
- self.sideReturn=MangoCreateSideReturn(self,@selector(mangoSideReturn));[root addSubview:self.sideReturn];
+  [table.leadingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.leadingAnchor],self.mangoTableTrailing]];
+ self.sideReturn=MangoCreateSideReturn(self,@selector(mangoSideReturn));[root addSubview:self.sideReturn];self.sideReturn.hidden=YES;
  self.mangoTable=table;self.view=root;
 }
 - (void)viewDidLoad{
@@ -297,7 +299,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.54", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.55", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -409,7 +411,7 @@ static BOOL MangoBlankIcon(UIImage *image){
    c.detailTextLabel.text=@[[NSString stringWithFormat:@"已启用 %lu/%lu 个 · %@",(unsigned long)selected,(unsigned long)total,all?@"点击关闭全部":@"点击启用全部"],@"获取更新 · 交流与反馈",@"查看微信二维码",@"输入 Bundle ID"][p.row];
    c.imageView.image=[UIImage systemImageNamed:@[all?@"minus.circle.fill":@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"plus.circle.fill"][p.row]];
   }
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.54",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.55",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==2&&p.row==0){NSUInteger enabled=[self mangoEnabledCount];c.textLabel.text=self.mangoAppsExpanded?@"收起应用列表":@"展开应用列表";c.detailTextLabel.text=[NSString stringWithFormat:@"共 %lu 个 · 已启用 %lu 个",(unsigned long)self.mangoApps.count,(unsigned long)enabled];c.imageView.image=[UIImage systemImageNamed:self.mangoAppsExpanded?@"chevron.up.circle.fill":@"chevron.down.circle.fill"];c.accessoryType=UITableViewCellAccessoryNone;}
   else if(p.section==2&&p.row>0&&p.row-1<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row-1];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
@@ -435,11 +437,11 @@ static BOOL MangoBlankIcon(UIImage *image){
 - (void)mangoToggle:(UISwitch *)sender{if(self.mangoBid.length)MangoSave(self.mangoBid,@"enabled",@(sender.on));else MangoWrite(@"Enabled",@(sender.on));}
 - (void)mangoOpen:(NSString *)bid name:(NSString *)name{
  if(![bid isKindOfClass:NSString.class]||!bid.length)return;
- [self.view endEditing:YES];self.mangoBid=[bid copy];self.mangoName=name.length?[name copy]:[bid copy];self.title=self.mangoName;
+ [self.view endEditing:YES];self.mangoBid=[bid copy];self.mangoName=name.length?[name copy]:[bid copy];self.title=self.mangoName;self.sideReturn.hidden=NO;self.mangoTableTrailing.constant=-MangoReturnRailWidth;[self.view layoutIfNeeded];
  [self mangoRefreshHeader];[self.mangoTable reloadData];[self.mangoTable setContentOffset:CGPointMake(0,-self.mangoTable.adjustedContentInset.top) animated:NO];
 }
 - (void)mangoBack{
- self.mangoBid=nil;self.mangoName=nil;self.title=@"芒果自动滑动";
+ self.mangoBid=nil;self.mangoName=nil;self.title=@"芒果自动滑动";self.sideReturn.hidden=YES;self.mangoTableTrailing.constant=0;[self.view layoutIfNeeded];
  [self mangoLoadApps];[self mangoApplyFilter];[self mangoRefreshHeader];[self.mangoTable reloadData];[self.mangoTable setContentOffset:CGPointMake(0,-self.mangoTable.adjustedContentInset.top) animated:NO];
 }
 - (NSDictionary *)community {

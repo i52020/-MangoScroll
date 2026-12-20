@@ -1,4 +1,6 @@
-# MangoScroll 1.1beta12.54
+# MangoScroll 1.1beta12.55
+
+Beta12.55: hide redundant return rails on root panels and Preferences home; restore full-width content. Memo list has a bounded 4–5 row independent viewport (smaller in landscape) and expand-all mode; preserve reminder and editing controls. Reuse one categorized pink-glass diagnostics page with original full-text copy in desktop, Settings and app panels. Recognize observed type-145 hotspot card markers 1668 and preserve existing 5-second hotspot timer. Device validation pending.
 
 Beta12.54: intrinsic media kind is independent of ad flag; rejected ad candidates resume photo/live classification, including center type-68 with no visible player. Current-feed commercial badge/CTA/accessibility scanning extended; recognized media timers take priority in smart and fixed modes. Edge launcher uses parent-local geometry, orientation-specific position storage and refresh-checked collapse deadline; repositions on rotation. Device validation pending.
 

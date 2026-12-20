@@ -27,7 +27,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.54"
+#define MANGO_INSTALL_VERSION @"1.1beta12.55"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -976,7 +976,12 @@ static NSInteger MangoSpecialCard(UIScrollView *scroll,UIView *cell){
   flags|=MangoCouponMarkers(root,w,r);kind=MangoSpecialCardKind(flags);
  }
  if(!kind){flags|=MangoCouponMarkers(w,w,r);kind=MangoSpecialCardKind(flags);}
- if(!kind&&MangoAWECenterCell(cell,scroll)&&[NSStringFromClass(cell.class) isEqualToString:@"AWESpecialCardTemplatePureCell"]&&MangoAWEInteger(MangoAWECellModel(cell),@"awemeType")==145&&(flags&6)==6&&!MangoDouyinPlayerOnSurface(scroll))kind=7;
+ BOOL special145=MangoAWECenterCell(cell,scroll)&&[NSStringFromClass(cell.class) isEqualToString:@"AWESpecialCardTemplatePureCell"]&&MangoAWEInteger(MangoAWECellModel(cell),@"awemeType")==145;
+ // Observed 41.5.0 hotspot card: flags 1668 = headline + channel + heat + swipe hint.
+ // These three topic-specific markers suffice even if the subscribe button
+ // is drawn by a custom view and missing from accessibility/hit testing.
+ if(special145&&(flags&(128|512|1024))==(128|512|1024)&&!MangoDouyinPlayerOnSurface(scroll))kind=6;
+ if(!kind&&special145&&(flags&6)==6&&!MangoDouyinPlayerOnSurface(scroll))kind=7;
  mangoCouponProbe=[NSString stringWithFormat:@"%@ · 标记 %lu",kind==7?@"命中特殊推荐卡145（无可见播放器）":kind==6?@"命中24小时精选热点":kind==5?@"命中商品卡":@"未确认商品卡或热点卡",(unsigned long)flags];
  return kind;
 }
@@ -3955,6 +3960,7 @@ static void MangoPulseEvent(UIEvent *event){
 @property(nonatomic,strong) UIButton *sideReturnButton;
 @property(nonatomic,weak) MangoReturnScrollView *returnScroll;
 - (UIButton *)installSideReturn:(SEL)action;
+- (void)setSideReturnVisible:(BOOL)visible;
 @property(nonatomic) BOOL closing;
 + (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style;
 - (void)addAction:(MangoGlassAction *)action;
@@ -4060,6 +4066,13 @@ static UIView *MangoCredits(void){
  self.returnRailWidth=MangoReturnRailWidth;UIButton *button=MangoCreateSideReturn(self,action);[host addSubview:button];self.sideReturnButton=button;scroll.sideReturn=button;
  [self.view setNeedsLayout];return button;
 }
+- (void)setSideReturnVisible:(BOOL)visible{
+ MangoReturnScrollView *scroll=self.returnScroll;UIView *host=self.card.contentView;
+ if(!self.sideReturnButton||!scroll||!host)return;
+ self.sideReturnButton.hidden=!visible;self.returnRailWidth=visible?MangoReturnRailWidth:0;
+ for(NSLayoutConstraint *c in host.constraints)if(c.firstItem==scroll&&c.firstAttribute==NSLayoutAttributeTrailing&&c.secondItem==host){c.constant=-self.returnRailWidth;break;}
+ [self.view setNeedsLayout];[scroll setNeedsLayout];
+}
 - (void)returnFromSheet{
  NSUInteger index=[self.actions indexOfObjectPassingTest:^BOOL(MangoGlassAction *a,NSUInteger i,BOOL *stop){return a.style==UIAlertActionStyleCancel;}];
  if(index!=NSNotFound){UIButton *b=[UIButton new];b.tag=(NSInteger)index;[self choose:b];}
@@ -4115,6 +4128,7 @@ static UIView *MangoCredits(void){
 @property(nonatomic,strong) UIButton *fixedBack;
 @property(nonatomic,strong) UILabel *fixedTitle;
 @property(nonatomic,weak) UIScrollView *panelScroll;
+@property(nonatomic,strong) NSLayoutConstraint *panelScrollTrailing;
 @end
 @implementation MangoQuickPanel
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
@@ -4380,13 +4394,13 @@ static UIView *MangoCredits(void){
 - (void)showMemo{[self openCareMemoPage:5];}
 - (void)showTimer{
  self.timerDraft=MAX(2,MIN(4000,round(self.seconds)));
- self.editingTimer=YES;self.fixedTitle.text=@"倒计时设置";[self.panelScroll setContentOffset:CGPointZero animated:NO];
+ self.editingTimer=YES;self.fixedBack.hidden=NO;self.panelScrollTrailing.constant=-MangoReturnRailWidth;self.fixedTitle.text=@"倒计时设置";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=YES;
  self.timerPage.hidden=NO;[self refreshTimerValue];[self.view setNeedsLayout];
 }
 - (void)returnFromQuickPage{if(self.editingTimer)[self backFromTimer];else [self close];}
 - (void)backFromTimer{
- self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
+ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.panelScrollTrailing.constant=0;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=NO;
  [self refreshWatchChoice];
  [self.view setNeedsLayout];
@@ -4415,7 +4429,7 @@ static UIView *MangoCredits(void){
  scroll.showsVerticalScrollIndicator=YES;scroll.alwaysBounceVertical=NO;
  [self.glassCard.contentView addSubview:scroll];self.panelScroll=scroll;
  UIView *nav=[UIView new];nav.translatesAutoresizingMaskIntoConstraints=NO;nav.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.98 alpha:1];[self.glassCard.contentView addSubview:nav];
- UIButton *navBack=MangoCreateSideReturn(self,@selector(returnFromQuickPage));[self.glassCard.contentView addSubview:navBack];self.fixedBack=navBack;scroll.sideReturn=navBack;
+ UIButton *navBack=MangoCreateSideReturn(self,@selector(returnFromQuickPage));[self.glassCard.contentView addSubview:navBack];self.fixedBack=navBack;scroll.sideReturn=navBack;navBack.hidden=YES;self.panelScrollTrailing=[scroll.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor];
  UIButton *navClose=[UIButton buttonWithType:UIButtonTypeSystem];[navClose setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];navClose.tintColor=navBack.tintColor;navClose.accessibilityLabel=@"关闭芒果面板";navClose.translatesAutoresizingMaskIntoConstraints=NO;[navClose addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:navClose];
  UILabel *navTitle=[self label:@"芒果自动滑动" size:14 bold:YES];navTitle.translatesAutoresizingMaskIntoConstraints=NO;navTitle.numberOfLines=1;[nav addSubview:navTitle];self.fixedTitle=navTitle;
  [NSLayoutConstraint activateConstraints:@[[nav.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],[nav.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],[nav.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],[nav.heightAnchor constraintEqualToConstant:46],[navClose.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-6],[navClose.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navClose.widthAnchor constraintEqualToConstant:44],[navClose.heightAnchor constraintEqualToConstant:44],[navTitle.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navTitle.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:50],[navTitle.trailingAnchor constraintEqualToAnchor:navClose.leadingAnchor]]];
@@ -4476,7 +4490,7 @@ static UIView *MangoCredits(void){
  [scroll addSubview:stack];
  [NSLayoutConstraint activateConstraints:@[
  [scroll.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],
- [scroll.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor constant:-MangoReturnRailWidth],
+ self.panelScrollTrailing,
  [scroll.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor constant:46],
  [scroll.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor],
  [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:18],
@@ -4509,15 +4523,15 @@ static UIView *MangoCredits(void){
  if(MangoKuaishou()){[NSUserDefaults.standardUserDefaults setInteger:self.chosenMode forKey:@"MangoKSMode"];if(self.chosenMode!=0)MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch",@(self.chosenMode==4));mangoSessionMode=self.chosenMode;[self refreshWatchChoice];}[self updateHint];
 }
 - (void)showDiagnostics{
+ if(self.presentedViewController)return;
  NSString *info=[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];
  UIPasteboard.generalPasteboard.string=info;
- UIAlertController *report=[UIAlertController alertControllerWithTitle:@"运行诊断（已复制）" message:info preferredStyle:UIAlertControllerStyleAlert];
- [report addAction:[UIAlertAction actionWithTitle:@"复制" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){UIPasteboard.generalPasteboard.string=info;}]];
- [report addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
- MangoAttachTapPulse(report.view);[self presentViewController:report animated:YES completion:nil];
+ MangoCareMemoPanel *report=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
+ report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=self.view.window;report.parentCard=self.glassCard;
+ self.glassCard.hidden=YES;[self presentViewController:report animated:YES completion:nil];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
- if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=self.diagnostics?:@"";self.hint.text=@"诊断信息已复制";}
+ if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];self.hint.text=@"诊断信息已复制";}
 }
 - (void)refreshWatchChoice{BOOL on=MangoWatchEnabled();self.watchChoice.on=on;self.watchNote.text=on?@"普通视频播放结束后切换":@"按设定倒计时自动切换";}
 - (void)watchChanged:(UISwitch *)sender{if(sender.on!=MangoWatchEnabled())[self toggleVideoOnly:nil];[self refreshWatchChoice];}
@@ -4927,7 +4941,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.54 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.55 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
