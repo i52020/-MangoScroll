@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.29"
+#define MANGO_INSTALL_VERSION @"1.1beta12.30"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2685,7 +2685,7 @@ static NSArray<NSString *> *MangoCareMessages(void){
 }
 static void MangoCareShow(UIWindow *w){
  if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
- if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoSettingsOpen)return;
+ if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen)return;
  static NSMutableArray *bag; if(!bag.count)bag=[@[@"宝宝，看了好久啦，记得休息一下眼睛哦～",@"喝口水吧，今天也要水灵灵的。",@"伸个懒腰，给自己放个小假。",@"手机可以慢慢看，身体要好好照顾。",@"今天也要记得好好爱自己呀。",@"揉揉肩膀，别让自己太累啦。",@"快乐很重要，休息也很重要。",@"给眼睛一点时间，看看远方吧。",@"小芒提醒你，记得补充水分哦。",@"放松一下眉头，今天也要开开心心。",@"视频不会跑掉，休息一下也没关系。",@"偷偷给努力生活的你送一朵小花。",@"今天的你，也值得被温柔对待。",@"别忘了眨眨眼睛哦，小可爱。",@"抬抬头，让脖子也休息一会儿。",@"慢一点也没关系，舒服最重要。",@"给自己留一点发呆的时间吧。",@"记得吃饭，记得喝水，记得开心。",@"手机里的世界很精彩，窗外也是。",@"换个舒服的姿势，别一直低着头啦。",@"愿你今天的小烦恼都悄悄溜走。",@"休息几分钟，再继续收集快乐吧。",@"小芒送你一颗甜甜的糖，开心一点呀。",@"照顾好自己，是每天都要做的小事。",@"别只顾着看屏幕，也看看身边的美好。",@"今天有没有给自己一个甜甜的微笑？",@"如果有点累，就把手机放下一会儿吧。",@"愿你的生活像芒果一样甜甜的。",@"给疲惫的眼睛放个迷你假期吧。",@"世界很热闹，也别忘了享受自己的安静时光。"] mutableCopy];
  NSUserDefaults *d=NSUserDefaults.standardUserDefaults;NSArray *custom=MangoCareMessages();NSInteger source=[d integerForKey:@"MangoCareSource"];
  NSString *message=nil;
@@ -4212,7 +4212,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.29 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.30 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];

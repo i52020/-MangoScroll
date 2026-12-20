@@ -4,7 +4,7 @@
 #import <ImageIO/ImageIO.h>
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
-static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO;
+static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
 static CFTimeInterval mangoMemoNextCheck=0;
 static NSString *MangoMemoRoot(void){
  NSString *p=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MangoScroll/Memos"];
@@ -46,11 +46,81 @@ static UIImage *MangoMemoThumbnail(NSDictionary *a,NSUInteger maxPixel){
  NSURL *u=MangoMemoURL(a);if(!u)return nil;
  CGImageSourceRef s=CGImageSourceCreateWithURL((__bridge CFURLRef)u,(__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache:@NO});
  if(!s)return nil;
+ CFStringRef sourceType=CGImageSourceGetType(s);
+ UTType *type=sourceType?[UTType typeWithIdentifier:(__bridge NSString *)sourceType]:nil;
+ if(!type||![type conformsToType:UTTypeImage]){CFRelease(s);return nil;}
  CGImageRef img=CGImageSourceCreateThumbnailAtIndex(s,0,(__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,(__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,(__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(maxPixel)});
  UIImage *result=img?[UIImage imageWithCGImage:img]:nil;if(img)CGImageRelease(img);CFRelease(s);return result;
 }
 static NSString *MangoMemoFileText(NSDictionary *a){
  return [NSString stringWithFormat:@"%@  ·  %@",a[@"name"]?:@"附件",[NSByteCountFormatter stringFromByteCount:[a[@"size"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]];
+}
+// Render a local decorative image for non-image attachments. Never decode or
+// execute the underlying document, archive, or package to generate the card.
+static NSString *MangoMemoFileCaption(NSDictionary *m){
+ id raw=m[@"filePreviewText"];return [raw isKindOfClass:NSString.class]?raw:@"";
+}
+static NSString *MangoMemoFileKind(NSDictionary *a){
+ NSString *ext=[a[@"name"] pathExtension].lowercaseString;
+ if([@[@"deb",@"ipa",@"tipa",@"pkg",@"apk"] containsObject:ext])return @"安装包";
+ if([@[@"zip",@"rar",@"7z",@"tar",@"gz",@"xz",@"bz2"] containsObject:ext])return @"压缩文件";
+ if([@[@"pdf",@"txt",@"doc",@"docx",@"xls",@"xlsx",@"ppt",@"pptx",@"rtf",@"md"] containsObject:ext])return @"文档";
+ return @"文件附件";
+}
+static NSString *MangoMemoFileSymbol(NSDictionary *a){
+ NSString *kind=MangoMemoFileKind(a);
+ if([kind isEqualToString:@"安装包"])return @"shippingbox.fill";
+ if([kind isEqualToString:@"压缩文件"])return @"archivebox.fill";
+ if([kind isEqualToString:@"文档"])return @"doc.text.fill";
+ return @"doc.fill";
+}
+static void MangoMemoDrawCardText(NSString *s,CGRect rect,CGFloat size,UIFontWeight weight,UIColor *color,NSLineBreakMode mode,BOOL verticalCenter){
+ if(!s.length||rect.size.width<=0||rect.size.height<=0)return;
+ NSMutableParagraphStyle *p=[NSMutableParagraphStyle new];p.alignment=NSTextAlignmentCenter;p.lineBreakMode=mode;
+ NSDictionary *attrs=@{NSFontAttributeName:[UIFont systemFontOfSize:size weight:weight],NSForegroundColorAttributeName:color,NSParagraphStyleAttributeName:p};
+ NSStringDrawingOptions options=NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading|NSStringDrawingTruncatesLastVisibleLine;
+ if(verticalCenter){CGRect measured=[s boundingRectWithSize:CGSizeMake(rect.size.width,CGFLOAT_MAX) options:options attributes:attrs context:nil];CGFloat height=MIN(rect.size.height,ceil(measured.size.height));rect.origin.y+=MAX(0,(rect.size.height-height)/2);rect.size.height=height;}
+ [s drawWithRect:rect options:options attributes:attrs context:nil];
+}
+static UIImage *MangoMemoFileCard(NSDictionary *a,NSDictionary *m){
+ NSString *caption=MangoMemoFileCaption(m),*kind=MangoMemoFileKind(a);
+ if(![caption stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)caption=kind;
+ NSString *name=[a[@"name"] isKindOfClass:NSString.class]?a[@"name"]:@"附件";
+ NSString *ext=name.pathExtension.uppercaseString;if(!ext.length)ext=@"FILE";
+ NSString *meta=[NSString stringWithFormat:@"%@  ·  %@",ext,[NSByteCountFormatter stringFromByteCount:[a[@"size"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]];
+ const CGSize size=CGSizeMake(288,174);
+ UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];format.opaque=NO;format.scale=2;
+ UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc]initWithSize:size format:format];
+ return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+  CGContextRef c=ctx.CGContext;CGRect bounds=(CGRect){CGPointZero,size};
+  UIBezierPath *shape=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds,.5,.5) cornerRadius:18];
+  CGContextSaveGState(c);[shape addClip];
+  UIColor *top=[UIColor colorWithRed:1 green:.97 blue:.99 alpha:1],*bottom=[UIColor colorWithRed:1 green:.81 blue:.89 alpha:1];
+  CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();NSArray *colors=@[(__bridge id)top.CGColor,(__bridge id)bottom.CGColor];CGFloat stops[]={0,1};
+  CGGradientRef gradient=CGGradientCreateWithColors(space,(__bridge CFArrayRef)colors,stops);
+  CGContextDrawLinearGradient(c,gradient,CGPointMake(16,0),CGPointMake(size.width,size.height),0);CGGradientRelease(gradient);CGColorSpaceRelease(space);CGContextRestoreGState(c);
+  [[UIColor colorWithWhite:1 alpha:.88] setStroke];shape.lineWidth=1;[shape stroke];
+  UIColor *ink=[UIColor colorWithRed:.40 green:.17 blue:.30 alpha:1],*accent=[UIColor colorWithRed:.76 green:.29 blue:.48 alpha:1];
+  CGRect badge=CGRectMake((size.width-36)/2,9,36,36);[[UIColor colorWithWhite:1 alpha:.70] setFill];[[UIBezierPath bezierPathWithRoundedRect:badge cornerRadius:12] fill];
+  UIImage *icon=[[UIImage systemImageNamed:MangoMemoFileSymbol(a) withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]] imageWithTintColor:accent renderingMode:UIImageRenderingModeAlwaysOriginal];if(icon)[icon drawInRect:CGRectInset(badge,8,8)];
+  MangoMemoDrawCardText(caption,CGRectMake(13,50,size.width-26,72),16,UIFontWeightSemibold,ink,NSLineBreakByTruncatingTail,YES);
+  [[UIColor colorWithWhite:1 alpha:.8] setStroke];UIBezierPath *divider=[UIBezierPath bezierPath];[divider moveToPoint:CGPointMake(16,126)];[divider addLineToPoint:CGPointMake(size.width-16,126)];divider.lineWidth=.8;[divider stroke];
+  MangoMemoDrawCardText(name,CGRectMake(13,131,size.width-26,17),11,UIFontWeightSemibold,ink,NSLineBreakByTruncatingMiddle,NO);
+  MangoMemoDrawCardText(meta,CGRectMake(13,150,size.width-26,16),10,UIFontWeightMedium,accent,NSLineBreakByTruncatingMiddle,NO);
+ }];
+}
+static BOOL MangoMemoOpenFile(UIWindow *w,NSDictionary *a,UIView *anchor){
+ if(!w||mangoMemoFileShareOpen||mangoMemoPreviewOpen)return NO;
+ NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return NO;
+ UIViewController *vc=w.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
+ if(!vc||vc.isBeingDismissed||vc.presentedViewController)return NO;
+ if(mangoDisplayLink)stop();
+ UIActivityViewController *activity=[[UIActivityViewController alloc]initWithActivityItems:@[u] applicationActivities:nil];
+ activity.popoverPresentationController.sourceView=anchor.window?anchor:vc.view;
+ activity.popoverPresentationController.sourceRect=activity.popoverPresentationController.sourceView.bounds;
+ mangoMemoFileShareOpen=YES;
+ activity.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *returnedItems,NSError *error){mangoMemoFileShareOpen=NO;};
+ [vc presentViewController:activity animated:YES completion:nil];return YES;
 }
 static NSInteger MangoMemoSeconds(void){NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:@"MangoMemoSeconds"];return n>=1&&n<=60?n:5;}
 static NSArray *MangoMemoEnabled(void){NSMutableArray *a=[NSMutableArray array];for(NSDictionary *m in MangoMemoItems())if(![m[@"off"] boolValue])[a addObject:m];return a;}
@@ -132,7 +202,7 @@ static BOOL MangoMemoOpenImage(UIWindow *w,NSDictionary *a){
 }
 @end
 static BOOL MangoMemoShow(UIWindow *w,NSDictionary *m){
- if(!w||!m||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
+ if(!w||!m||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat width=MIN(320,safe.size.width-32),cap=MIN(620,safe.size.height-24);if(width<100||cap<100)return NO;
  UIVisualEffectView *card=[[MangoMemoBanner alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
  card.layer.cornerRadius=26;card.layer.cornerCurve=kCACornerCurveContinuous;card.clipsToBounds=YES;card.userInteractionEnabled=YES;card.layer.borderWidth=1;card.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
@@ -153,7 +223,17 @@ static BOOL MangoMemoShow(UIWindow *w,NSDictionary *m){
    UIImageView *iv=[[UIImageView alloc]initWithImage:image];iv.frame=hit.bounds;iv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;iv.contentMode=UIViewContentModeScaleAspectFit;iv.userInteractionEnabled=NO;iv.layer.cornerRadius=12;iv.clipsToBounds=YES;[hit addSubview:iv];
    __weak UIWindow *ww=w;__weak UIView *wc=card;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(MangoMemoOpenImage(ww,a))[wc removeFromSuperview];}] forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:hit];y+=h+6;
   }
-  else{UILabel *l=MangoMemoLabel([@"▤  " stringByAppendingString:MangoMemoFileText(a)],12,NO);l.numberOfLines=2;l.frame=CGRectMake(16,y,inner,34);[card.contentView addSubview:l];y+=38;}
+  else{
+   CGFloat h=MIN(inner*174.0/288.0,cap-y-38);if(h<105)break;
+   UIButton *hit=[UIButton buttonWithType:UIButtonTypeCustom];hit.frame=CGRectMake(16,y,inner,h);hit.accessibilityLabel=[NSString stringWithFormat:@"打开或分享 %@",a[@"name"]?:@"文件"];
+   UIImageView *iv=[[UIImageView alloc]initWithImage:MangoMemoFileCard(a,m)];iv.frame=hit.bounds;iv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;iv.contentMode=UIViewContentModeScaleAspectFit;iv.userInteractionEnabled=NO;[hit addSubview:iv];
+   __weak UIWindow *ww=w;__weak UIView *wc=card;
+   [hit addAction:[UIAction actionWithHandler:^(UIAction *action){
+    // Anchor popovers to the stable app view, not the transient reminder.
+    if(MangoMemoOpenFile(ww,a,nil))[wc removeFromSuperview];
+   }] forControlEvents:UIControlEventTouchUpInside];
+   [card.contentView addSubview:hit];y+=h+7;
+  }
   shown++;
  }
  if(shown<attachments.count){UILabel *l=MangoMemoLabel([NSString stringWithFormat:@"另有 %lu 个附件 · 在备忘录中查看",(unsigned long)(attachments.count-shown)],11,NO);l.frame=CGRectMake(16,y,inner,18);[card.contentView addSubview:l];y+=22;}
@@ -167,7 +247,7 @@ static void MangoMemoStartTest(void){
  mangoMemoNextCheck=0;
 }
 static void MangoMemoTick(UIWindow *w){
- if(!w||w.hidden||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoReminderBanner.superview||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)||MangoKeyboardVisibleIn(w))return;
+ if(!w||w.hidden||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoReminderBanner.superview||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)||MangoKeyboardVisibleIn(w))return;
  CFTimeInterval now=CACurrentMediaTime();if(now<mangoMemoNextCheck)return;mangoMemoNextCheck=now+.5;
  if(mangoMemoTestQueue.count){
   while(mangoMemoTestQueue.count){

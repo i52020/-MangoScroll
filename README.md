@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.29
+# MangoScroll 1.1beta12.30
 MIT; original UIScroller copyright retained. Build with Theos and iOS SDK: `make package THEOS_PACKAGE_SCHEME=rootless` or `make package THEOS_PACKAGE_SCHEME=roothide` with a compatible RootHide Theos setup. RootHide package architecture must be iphoneos-arm64e; verify before distribution.
 
 Light swipe starts, touch stops. Per-app settings in PreferenceLoader, with manual bundle ID fallback. Douyin and Xiaohongshu default to timed paging (10 s), other apps continuous. Timed paging uses UIScrollView offsets, not synthetic touches; custom feeds may require dedicated hooks. Timed paging interval: 2–4000 seconds (default 10 seconds). Preferences apply on next swipe. No network code. No device or compiler verification yet.
@@ -263,3 +263,7 @@ Scope keyboard avoidance to window geometry and notification transition; separat
 
 ## 1.1beta12.29
 Per-memo one-time wall-clock date/time picker, selectable entries and select-all, sequential test queue, one-time due delivery while the enabled app is foreground (overdue delivered on return), local image thumbnail with original colors and zoomable preview. Previous interval/random settings are ignored; existing memos retain contents and selection and need a reminder date. No system-level background notifications. Existing file import/export retained. Device verification pending.
+
+
+## 1.1beta12.30
+Local generated pink glass file preview image for non-image memo attachments (no underlying file rendering or execution), with type icon, file name, extension, size and user-editable per-memo shared center caption. Preview in the editor before saving; tap a file reminder card to open the native share sheet. Real images retain their original thumbnail and zoom preview. Existing schedule, selection, file storage and passive care banner retained. Device verification pending.

@@ -8,6 +8,7 @@
 @property(nonatomic,strong) UITextView *input;
 @property(nonatomic,strong) UITextField *memoTitle;
 @property(nonatomic,strong) UITextView *memoBody;
+@property(nonatomic,strong) UITextView *filePreviewInput;
 @property(nonatomic,weak) UIWindow *targetWindow;
 @property(nonatomic,weak) UIView *parentCard;
 @property(nonatomic,strong) UIDatePicker *memoDatePicker;
@@ -121,10 +122,17 @@
   [self switchRow:@"启用此条" on:![self.draft[@"off"] boolValue] block:^(BOOL on){ws.draft[@"off"]=@(!on);}];
   [self row:@[[self button:@"相册  ＋" selected:NO block:^{[ws pickPhotos];}],[self button:@"手机文件  ＋" selected:NO block:^{[ws pickFiles];}]]];
   NSArray *attachments=MangoMemoAttachments(self.draft);
+  self.filePreviewInput=nil;
+  NSDictionary *firstFile=nil;for(NSDictionary *a in attachments)if(!MangoMemoThumbnail(a,32)){firstFile=a;break;}
+  if(firstFile){
+   [self.stack addArrangedSubview:[self caption:@"文件预览图文案 · 此条备忘录共用"]];
+   self.filePreviewInput=[self editor:MangoMemoFileCaption(self.draft) height:66];
+   [self addButton:@"查看文件预览图  ›" block:^{[ws captureDraft];[ws go:8];}];
+  }
   for(NSUInteger i=0;i<attachments.count;i++){
-   NSDictionary *a=attachments[i];UIImage *thumb=MangoMemoThumbnail(a,160);
+   NSDictionary *a=attachments[i];UIImage *thumb=MangoMemoThumbnail(a,160);UIImage *rowImage=thumb?:MangoMemoFileCard(a,self.draft);
    UIButton *open=[self button:MangoMemoFileText(a) selected:NO block:^{if(thumb){[ws captureDraft];[ws.view endEditing:YES];if(!MangoMemoOpenImage(ws.view.window?:ws.targetWindow,a))[ws error:@"图片无法预览。"];}else [ws shareAttachment:a];}];
-   if(thumb){[open setTitle:@"" forState:UIControlStateNormal];UIImageView *iv=[[UIImageView alloc]initWithImage:thumb];iv.translatesAutoresizingMaskIntoConstraints=NO;iv.contentMode=UIViewContentModeScaleAspectFit;iv.layer.cornerRadius=7;iv.clipsToBounds=YES;iv.userInteractionEnabled=NO;[open addSubview:iv];
+   if(rowImage){[open setTitle:@"" forState:UIControlStateNormal];UIImageView *iv=[[UIImageView alloc]initWithImage:rowImage];iv.translatesAutoresizingMaskIntoConstraints=NO;iv.contentMode=UIViewContentModeScaleAspectFit;iv.layer.cornerRadius=7;iv.clipsToBounds=YES;iv.userInteractionEnabled=NO;[open addSubview:iv];
     UILabel *name=[self caption:MangoMemoFileText(a)];name.translatesAutoresizingMaskIntoConstraints=NO;name.numberOfLines=1;name.lineBreakMode=NSLineBreakByTruncatingMiddle;name.userInteractionEnabled=NO;[open addSubview:name];
     [NSLayoutConstraint activateConstraints:@[[iv.leadingAnchor constraintEqualToAnchor:open.leadingAnchor constant:8],[iv.centerYAnchor constraintEqualToAnchor:open.centerYAnchor],[iv.widthAnchor constraintEqualToConstant:35],[iv.heightAnchor constraintEqualToConstant:30],[name.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:7],[name.trailingAnchor constraintEqualToAnchor:open.trailingAnchor constant:-7],[name.centerYAnchor constraintEqualToAnchor:open.centerYAnchor]]];}
    UIButton *remove=[self button:@"删除" selected:NO block:^{[ws captureDraft];NSMutableArray *list=[MangoMemoAttachments(ws.draft) mutableCopy];if(i<list.count){NSDictionary *item=list[i];if(![ws.originalAttachments containsObject:item])MangoMemoRemoveAttachment(item);[list removeObjectAtIndex:i];ws.draft[@"attachments"]=list;}[ws render];}];
@@ -132,6 +140,11 @@
   }
   [self row:@[[self button:@"取消" selected:NO block:^{[ws cancelMemo];}],[self button:@"保存" selected:YES block:^{[ws saveMemo];}]]];
   if(self.originalAttachments!=nil&&[MangoMemoItems() filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"id == %@",self.draft[@"id"]]].count)[self addButton:@"删除此条备忘录" block:^{[ws deleteMemo];}];
+ }else if(self.page==8){
+  [self header:@"文件预览图" sub:@"自动生成 · 不修改原文件"];
+  NSDictionary *file=nil;for(NSDictionary *a in MangoMemoAttachments(self.draft))if(!MangoMemoThumbnail(a,32)){file=a;break;}
+  if(file){UIImageView *iv=[[UIImageView alloc]initWithImage:MangoMemoFileCard(file,self.draft)];iv.contentMode=UIViewContentModeScaleAspectFit;[iv.heightAnchor constraintEqualToConstant:174].active=YES;[self.stack addArrangedSubview:iv];}
+  [self addButton:@"返回编辑" block:^{[ws go:6];}];
  }else if(self.page==7){
   [self header:@"提醒时间" sub:@"调整日期、小时与分钟"];
   UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"en_GB"];picker.minuteInterval=1;
@@ -142,10 +155,11 @@
 }
 - (void)beginMemo:(NSDictionary *)m{
  if(!m&&MangoMemoItems().count>=10)return;
+ self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;
  self.draft=m?[m mutableCopy]:[@{@"id":NSUUID.UUID.UUIDString,@"title":@"",@"body":@"",@"attachments":@[],@"off":@NO} mutableCopy];
  self.originalAttachments=[MangoMemoAttachments(self.draft) copy];[self go:6];
 }
-- (void)captureDraft{if(self.memoTitle)self.draft[@"title"]=self.memoTitle.text?:@"";if(self.memoBody)self.draft[@"body"]=self.memoBody.text?:@"";}
+- (void)captureDraft{if(self.memoTitle)self.draft[@"title"]=self.memoTitle.text?:@"";if(self.memoBody)self.draft[@"body"]=self.memoBody.text?:@"";if(self.filePreviewInput)self.draft[@"filePreviewText"]=self.filePreviewInput.text?:@"";}
 - (void)error:(NSString *)message{
  UIAlertController *a=[UIAlertController alertControllerWithTitle:@"小芒备忘录" message:message preferredStyle:UIAlertControllerStyleAlert];[a addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];[self presentViewController:a animated:YES completion:nil];
 }
