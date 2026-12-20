@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.38"
+#define MANGO_INSTALL_VERSION @"1.1beta12.39"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2678,9 +2678,7 @@ static void MangoTestSharePanel(UIWindow *w){
 }
 // Shared local store, using the same jailbreak prefix as the settings mirror.
 static NSString *MangoCareStoreRoot(void){
- NSString *mirror=MangoMirrorPath();
- NSString *dir=mirror?[mirror stringByDeletingLastPathComponent]:@"/var/mobile/Library/Preferences";
- return [dir stringByAppendingPathComponent:@"com.mango.scroll.carememo"];
+ return @"/var/mobile/Library/Preferences/com.mango.scroll.carememo";
 }
 static BOOL MangoMemoShared(void){id v=MangoSharedSnapshot(Domain)[@"MemoShared"];return !v||[v boolValue];}
 static NSString *MangoMemoStorageRoot(void){return MangoMemoShared()?MangoCareStoreRoot():[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MangoScroll/IndependentMemo"];}
@@ -2700,14 +2698,24 @@ static NSString *MangoMemoStorageRoot(void){return MangoMemoShared()?MangoCareSt
 @implementation MangoCareStore
 + (instancetype)shared{static MangoCareStore *s;static dispatch_once_t once;dispatch_once(&once,^{s=[MangoCareStore new];});return s;}
 - (id)access:(NSString *)key value:(id)value write:(BOOL)write{
- NSString *root=[key hasPrefix:@"MangoMemo"]?MangoMemoStorageRoot():MangoCareStoreRoot();NSFileManager *fm=NSFileManager.defaultManager;
+ BOOL shared=![key hasPrefix:@"MangoMemo"]||MangoMemoShared();NSString *root=[key hasPrefix:@"MangoMemo"]?MangoMemoStorageRoot():MangoCareStoreRoot();NSFileManager *fm=NSFileManager.defaultManager;
+ CFStringRef domain=CFSTR("com.mango.scroll.carememo");
+ CFStringRef ck=(__bridge CFStringRef)key;
+ if(shared)CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost);
  [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
  int fd=open([[root stringByAppendingPathComponent:@"store.lock"] fileSystemRepresentation],O_CREAT|O_RDWR,0600);
- if(fd<0)return [NSUserDefaults.standardUserDefaults objectForKey:key];
- if(flock(fd,LOCK_EX)!=0){close(fd);return [NSUserDefaults.standardUserDefaults objectForKey:key];}
+ if(fd<0||flock(fd,LOCK_EX)!=0){
+  if(fd>=0)close(fd);
+  if(shared){if(write){CFPreferencesSetValue(ck,(__bridge CFPropertyListRef)(value?:@{@"MangoDeleted":@YES}),domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost);if(!CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost))return nil;}
+   id v=CFBridgingRelease(CFPreferencesCopyValue(ck,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));return [v isKindOfClass:NSDictionary.class]&&[v[@"MangoDeleted"] boolValue]?nil:v;}
+  if(write){if(value)[NSUserDefaults.standardUserDefaults setObject:value forKey:key];else [NSUserDefaults.standardUserDefaults removeObjectForKey:key];}return [NSUserDefaults.standardUserDefaults objectForKey:key];
+ }
  NSString *path=[root stringByAppendingPathComponent:@"settings.plist"];
  NSMutableDictionary *p=[[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy]?:[NSMutableDictionary dictionary];
  id result=p[key];BOOL changed=NO;
+ if(shared){id common=CFBridgingRelease(CFPreferencesCopyValue(ck,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));if(common){result=common;p[key]=common;changed=YES;}}
+ if(!result&&shared){NSString *mirror=MangoMirrorPath();NSString *oldRoot=[[mirror stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"com.mango.scroll.carememo"];if(oldRoot&&![oldRoot isEqual:root]){id old=[NSDictionary dictionaryWithContentsOfFile:[oldRoot stringByAppendingPathComponent:@"settings.plist"]][key];if(old){result=old;p[key]=old;changed=YES;if([key isEqual:@"MangoMemoItems"]){NSString *src=[oldRoot stringByAppendingPathComponent:@"Memos"],*dest=[root stringByAppendingPathComponent:@"Memos"];[fm createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:nil];for(NSString *n in [fm contentsOfDirectoryAtPath:src error:nil])if([[NSUUID alloc]initWithUUIDString:n]&&![fm fileExistsAtPath:[dest stringByAppendingPathComponent:n]])[fm copyItemAtPath:[src stringByAppendingPathComponent:n] toPath:[dest stringByAppendingPathComponent:n] error:nil];}}}}
+
  if(write){p[key]=value?:NSNull.null;changed=YES;}
  else if(!result){id old=[NSUserDefaults.standardUserDefaults objectForKey:key];if(old){result=old;p[key]=old;changed=YES;
  if([key isEqual:@"MangoMemoItems"]&&[old isKindOfClass:NSArray.class]){
@@ -2718,6 +2726,8 @@ static NSString *MangoMemoStorageRoot(void){return MangoMemoShared()?MangoCareSt
  // A property-list tombstone prevents reset values from being reimported.
  if(write&&!value)p[key]=@{@"MangoDeleted":@YES};
  if(changed&&![p writeToFile:path atomically:YES])NSLog(@"MangoScroll shared care/memo write failed");
+ if(shared&&changed){CFPreferencesSetValue(ck,(__bridge CFPropertyListRef)p[key],domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost);CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost);}
+ if(write)result=p[key];
  flock(fd,LOCK_UN);close(fd);
  return [result isKindOfClass:NSDictionary.class]&&[result[@"MangoDeleted"] boolValue]?nil:result;
 }
@@ -4224,8 +4234,8 @@ static BOOL MangoRectValid(CGRect r){
  }
  if(!desktop&&!MangoQuickPanelView(MangoPageView(content)))MangoMemoTick(content);
  if(!self.eligible){
-  self.eligible=YES;self.desktopExpanded=YES;[self scheduleCollapse];if(!desktop)MangoClaimOwner();
- }else if(!desktop&&MangoReadOwner()==0)MangoClaimOwner();
+  self.eligible=YES;self.desktopExpanded=YES;[self scheduleCollapse];MangoClaimOwner();
+ }else if(MangoReadOwner()==0)MangoClaimOwner();
  // Restore the scrolling session independently of the global edge-button
  // lock; a stale owner must not require the user's next swipe to rearm it.
  if(!desktop&&mangoForegroundSession)MangoRestoreForeground(content);
@@ -4234,7 +4244,7 @@ static BOOL MangoRectValid(CGRect r){
  if(!desktop&&MangoDouyin()&&mangoDisplayLink&&mode==4&&!horizontal&&
     CACurrentMediaTime()>=mangoVideoCooldown&&!mangoHUDTouchPending)MangoHUDRender();
  // Never show when another process owns the overlay or ownership cannot be verified.
- if(!desktop&&(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay())){
+ if(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay()){
   [self hideOverlay];return;
  }
  if(!desktop&&MangoQuickPanelView(MangoPageView(content))){
@@ -4331,7 +4341,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.38 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.39 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];

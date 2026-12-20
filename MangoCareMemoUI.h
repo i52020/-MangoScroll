@@ -63,9 +63,11 @@
  MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
  if(self.page==9){
   [self header:@"芒果自动滑动" sub:@"暖心陪伴 · 随手记录"];
-  UIButton *close=[self button:@"" selected:NO block:^{[ws closePanel];}];[close setImage:[UIImage systemImageNamed:@"xmark.circle"] forState:UIControlStateNormal];close.tintColor=[self ink];[self.stack insertArrangedSubview:close atIndex:0];
-  NSArray *titles=@[@"小芒关心你",@"小芒备忘录"],*icons=@[@"heart",@"note.text"],*subs=@[@"定时提醒 · 温柔陪伴",@"随手记录 · 定时提醒"];
-  for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[self button:titles[i] selected:NO block:^{[ws go:page];}];[b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];b.tintColor=[self ink];b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration];cfg.title=titles[i];cfg.image=[UIImage systemImageNamed:icons[i]];cfg.imagePadding=10;cfg.contentInsets=NSDirectionalEdgeInsetsMake(0,14,0,14);cfg.baseForegroundColor=[self ink];b.configuration=cfg;[self.stack addArrangedSubview:b];[self.stack addArrangedSubview:[self caption:subs[i]]];}
+  UIView *tag=self.stack.arrangedSubviews.firstObject;[self.stack removeArrangedSubview:tag];[tag removeFromSuperview];
+  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.76 green:.46 blue:.65 alpha:1];[close.widthAnchor constraintEqualToConstant:32].active=YES;[close addAction:[UIAction actionWithHandler:^(UIAction *a){[ws closePanel];}] forControlEvents:UIControlEventTouchUpInside];
+  UIStackView *top=[[UIStackView alloc]initWithArrangedSubviews:@[tag,[UIView new],close]];top.alignment=UIStackViewAlignmentCenter;[self.stack insertArrangedSubview:top atIndex:0];
+  NSArray *titles=@[@"小芒关心你",@"小芒备忘录"],*icons=@[@"heart.fill",@"note.text"],*subs=@[@"定时提醒 · 温柔陪伴",@"随手记录 · 定时提醒"];
+  for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration];cfg.title=titles[i];cfg.subtitle=subs[i];cfg.image=[UIImage systemImageNamed:icons[i]];cfg.imagePadding=13;cfg.titlePadding=4;cfg.contentInsets=NSDirectionalEdgeInsetsMake(12,14,12,14);cfg.baseForegroundColor=[self ink];cfg.background.backgroundColor=[UIColor colorWithWhite:1 alpha:.55];cfg.background.cornerRadius=18;b.configuration=cfg;b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;[b.heightAnchor constraintGreaterThanOrEqualToConstant:64].active=YES;[b addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:b];}
   self.stack.spacing=10;
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
@@ -179,10 +181,10 @@
  if(![self.draft[@"title"] length]&&![self.draft[@"body"] length]&&!MangoMemoAttachments(self.draft).count){[self error:@"请输入文字或添加附件。"];return;}
  NSMutableArray *a=[MangoMemoItems() mutableCopy];NSUInteger idx=[a indexOfObjectPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:self.draft[@"id"]];}];
  if(idx!=NSNotFound)a[idx]=[self.draft copy];else if(a.count<10)[a addObject:[self.draft copy]];else{[self error:@"最多保存10条备忘录。"];return;}
- [[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];for(NSDictionary *item in self.originalAttachments)if(![MangoMemoAttachments(self.draft) containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
+ [[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];if(![MangoMemoItems() isEqual:a]){[self error:@"保存失败，请检查共享存储权限。"];return;}for(NSDictionary *item in self.originalAttachments)if(![MangoMemoAttachments(self.draft) containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
 }
 - (void)deleteMemo{
- if(self.imports)return;NSMutableArray *a=[MangoMemoItems() mutableCopy];NSString *ident=self.draft[@"id"];NSIndexSet *idx=[a indexesOfObjectsPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:ident];}];[a removeObjectsAtIndexes:idx];[[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];
+ if(self.imports)return;NSMutableArray *a=[MangoMemoItems() mutableCopy];NSString *ident=self.draft[@"id"];NSIndexSet *idx=[a indexesOfObjectsPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:ident];}];[a removeObjectsAtIndexes:idx];[[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];if(![MangoMemoItems() isEqual:a]){[self error:@"删除未保存，请检查共享存储权限。"];return;}
  for(NSDictionary *item in self.originalAttachments)MangoMemoRemoveAttachment(item);for(NSDictionary *item in MangoMemoAttachments(self.draft))if(![self.originalAttachments containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
 }
 - (void)shareAttachment:(NSDictionary *)a{
