@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.30"
+#define MANGO_INSTALL_VERSION @"1.1beta12.31"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -4212,7 +4212,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.30 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.31 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];

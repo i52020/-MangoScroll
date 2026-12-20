@@ -96,6 +96,7 @@
  }else if(self.page==5){
   NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/10 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
   [self switchRow:@"启用备忘提醒" on:[d boolForKey:@"MangoMemoOn"] block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];}];
+  [self addButton:[NSString stringWithFormat:@"提醒时间 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
   if(items.count){
    BOOL all=selected==items.count;
    [self row:@[[self button:all?@"✓  全选":@"○  全选" selected:all block:^{MangoMemoSetSelected(nil,!all,YES);[ws render];}],[self button:[NSString stringWithFormat:@"显示 %ld秒",(long)MangoMemoSeconds()] selected:NO block:^{[ws number:@"显示时长（秒）" value:MangoMemoSeconds() max:60 done:^(NSInteger n){[d setInteger:n forKey:@"MangoMemoSeconds"];[ws render];}];}]]];
@@ -103,8 +104,8 @@
   for(NSDictionary *m in items){
    BOOL on=![m[@"off"] boolValue];NSString *title=m[@"title"];if(!title.length)title=[m[@"body"] length]?m[@"body"]:@"附件备忘";
    UIButton *check=[self button:on?@"✓":@"○" selected:on block:^{MangoMemoSetSelected(m[@"id"],!on,NO);[ws render];}];[check.widthAnchor constraintEqualToConstant:40].active=YES;check.accessibilityLabel=on?@"取消勾选":@"勾选";
-   UIButton *edit=[self button:[NSString stringWithFormat:@"%@  ›",title] selected:NO block:^{[ws beginMemo:m];}];UILabel *date=[self caption:MangoMemoDateText(m)];date.font=[UIFont systemFontOfSize:11];
-   UIStackView *col=[[UIStackView alloc]initWithArrangedSubviews:@[edit,date]];col.axis=UILayoutConstraintAxisVertical;col.spacing=2;
+   UIButton *edit=[self button:[NSString stringWithFormat:@"%@  ›",title] selected:NO block:^{[ws beginMemo:m];}];
+   UIStackView *col=[[UIStackView alloc]initWithArrangedSubviews:@[edit]];col.axis=UILayoutConstraintAxisVertical;col.spacing=2;
    UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[check,col]];r.axis=UILayoutConstraintAxisHorizontal;r.alignment=UIStackViewAlignmentTop;r.spacing=8;[self.stack addArrangedSubview:r];
   }
   if(items.count<10)[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];
@@ -118,7 +119,6 @@
   [self header:@"编辑备忘录" sub:self.imports?@"正在导入附件，请勿关闭":@"文字与附件均可单独保存"];
   self.memoTitle=[self field:self.draft[@"title"] placeholder:@"标题（可选）"];
   [self.stack addArrangedSubview:[self caption:@"备忘文案"]];self.memoBody=[self editor:self.draft[@"body"] height:104];
-  [self addButton:[NSString stringWithFormat:@"提醒时间 · %@  ›",MangoMemoDateText(self.draft)] block:^{[ws captureDraft];[ws go:7];}];
   [self switchRow:@"启用此条" on:![self.draft[@"off"] boolValue] block:^(BOOL on){ws.draft[@"off"]=@(!on);}];
   [self row:@[[self button:@"相册  ＋" selected:NO block:^{[ws pickPhotos];}],[self button:@"手机文件  ＋" selected:NO block:^{[ws pickFiles];}]]];
   NSArray *attachments=MangoMemoAttachments(self.draft);
@@ -148,8 +148,8 @@
  }else if(self.page==7){
   [self header:@"提醒时间" sub:@"调整日期、小时与分钟"];
   UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"en_GB"];picker.minuteInterval=1;
-  NSTimeInterval time=MangoMemoDate(self.draft);picker.date=time>0?[NSDate dateWithTimeIntervalSince1970:time]:[NSDate dateWithTimeIntervalSinceNow:60];[picker.heightAnchor constraintEqualToConstant:168].active=YES;[self.stack addArrangedSubview:picker];self.memoDatePicker=picker;
-  [self row:@[[self button:@"取消" selected:NO block:^{[ws go:6];}],[self button:@"确定" selected:YES block:^{NSTimeInterval t=floor(ws.memoDatePicker.date.timeIntervalSince1970/60)*60;if(t!=MangoMemoDate(ws.draft)){ws.draft[@"remindAt"]=@(t);[ws.draft removeObjectForKey:@"deliveredAt"];}[ws go:6];}]]];
+  NSTimeInterval time=MangoMemoGlobalDate();picker.date=time>0?[NSDate dateWithTimeIntervalSince1970:time]:[NSDate dateWithTimeIntervalSinceNow:60];[picker.heightAnchor constraintEqualToConstant:168].active=YES;[self.stack addArrangedSubview:picker];self.memoDatePicker=picker;
+  [self row:@[[self button:@"取消" selected:NO block:^{[ws go:5];}],[self button:@"确定" selected:YES block:^{NSTimeInterval t=floor(ws.memoDatePicker.date.timeIntervalSince1970/60)*60;if(t!=MangoMemoGlobalDate()){[d setDouble:t forKey:@"MangoMemoGlobalDate"];[d removeObjectForKey:@"MangoMemoGlobalDelivered"];}[ws go:5];}]]];
  }
  [self.view setNeedsLayout];
 }

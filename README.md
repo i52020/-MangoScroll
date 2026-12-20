@@ -267,3 +267,6 @@ Per-memo one-time wall-clock date/time picker, selectable entries and select-all
 
 ## 1.1beta12.30
 Local generated pink glass file preview image for non-image memo attachments (no underlying file rendering or execution), with type icon, file name, extension, size and user-editable per-memo shared center caption. Preview in the editor before saving; tap a file reminder card to open the native share sheet. Real images retain their original thumbnail and zoom preview. Existing schedule, selection, file storage and passive care banner retained. Device verification pending.
+
+## 1.1beta12.31
+Shared one-time reminder date, compact stacked swipeable memo cards, close countdown, attachment browsing. Existing per-item dates ignored; set shared date. Device testing pending.
