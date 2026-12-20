@@ -4,6 +4,7 @@
 #import <math.h>
 #import <QuartzCore/QuartzCore.h>
 #import <CoreImage/CoreImage.h>
+#import "../MangoReturnRail.h"
 
 static NSString *const MangoDomain=@"com.mango.scroll.settings";
 static UIColor *MangoAccent(void) {
@@ -172,8 +173,18 @@ static BOOL MangoBlankIcon(UIImage *image){
 @implementation MangoAppSwitch
 @end
 
+@interface MangoCommunityReturnPage : UIViewController <UIScrollViewDelegate>
+@property(nonatomic,strong) UIScrollView *contentScroll;
+@property(nonatomic,strong) UIButton *sideReturn;
+@end
+@implementation MangoCommunityReturnPage
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];MangoUpdateSideReturn(self.sideReturn,self.contentScroll);}
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView{MangoUpdateSideReturn(self.sideReturn,scrollView);}
+- (void)goBack{if(self.navigationController.viewControllers.count>1)[self.navigationController popViewControllerAnimated:YES];else [self dismissViewControllerAnimated:YES completion:nil];}
+@end
 @interface MangoScrollPrefsController : PSViewController <UITableViewDataSource,UITableViewDelegate,UISearchBarDelegate>
 @property(nonatomic,strong) UITableView *mangoTable;
+@property(nonatomic,strong) UIButton *sideReturn;
 @property(nonatomic,strong) NSArray<NSDictionary *> *mangoApps;
 @property(nonatomic,strong) NSArray<NSDictionary *> *mangoResults;
 @property(nonatomic) BOOL mangoAppsExpanded;
@@ -196,8 +207,9 @@ static BOOL MangoBlankIcon(UIImage *image){
  table.delegate=self;table.dataSource=self;table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
  table.rowHeight=58;table.estimatedRowHeight=58;table.sectionHeaderTopPadding=16;
  [root addSubview:table];[NSLayoutConstraint activateConstraints:@[
-  [table.topAnchor constraintEqualToAnchor:root.topAnchor],[table.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-  [table.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],[table.trailingAnchor constraintEqualToAnchor:root.trailingAnchor]]];
+  [table.topAnchor constraintEqualToAnchor:root.topAnchor],[table.bottomAnchor constraintEqualToAnchor:root.keyboardLayoutGuide.topAnchor],
+  [table.leadingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.leadingAnchor],[table.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor constant:-MangoReturnRailWidth]]];
+ self.sideReturn=MangoCreateSideReturn(self,@selector(mangoSideReturn));[root addSubview:self.sideReturn];
  self.mangoTable=table;self.view=root;
 }
 - (void)viewDidLoad{
@@ -285,7 +297,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.52", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.53", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -346,6 +358,13 @@ static BOOL MangoBlankIcon(UIImage *image){
  if(header&&width>0&&fabs(CGRectGetWidth(header.frame)-width)>1){
   CGRect frame=header.frame;frame.size.width=width;header.frame=frame;table.tableHeaderView=header;
  }
+ MangoUpdateSideReturn(self.sideReturn,table);
+}
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView{if(scrollView==self.mangoTable)MangoUpdateSideReturn(self.sideReturn,scrollView);}
+- (void)mangoSideReturn{
+ [self.view endEditing:YES];if(self.mangoBid.length){[self mangoBack];return;}
+ if(self.navigationController.topViewController==self&&self.navigationController.viewControllers.count>1)[self.navigationController popViewControllerAnimated:YES];
+ else if(self.presentingViewController)[self dismissViewControllerAnimated:YES completion:nil];
 }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)text{
  self.mangoQuery=text?:@"";if(self.mangoQuery.length)self.mangoAppsExpanded=YES;[self mangoApplyFilter];[self.mangoTable reloadSections:[NSIndexSet indexSetWithIndex:2] withRowAnimation:UITableViewRowAnimationNone];
@@ -390,7 +409,7 @@ static BOOL MangoBlankIcon(UIImage *image){
    c.detailTextLabel.text=@[[NSString stringWithFormat:@"已启用 %lu/%lu 个 · %@",(unsigned long)selected,(unsigned long)total,all?@"点击关闭全部":@"点击启用全部"],@"获取更新 · 交流与反馈",@"查看微信二维码",@"输入 Bundle ID"][p.row];
    c.imageView.image=[UIImage systemImageNamed:@[all?@"minus.circle.fill":@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"plus.circle.fill"][p.row]];
   }
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.52",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.53",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==2&&p.row==0){NSUInteger enabled=[self mangoEnabledCount];c.textLabel.text=self.mangoAppsExpanded?@"收起应用列表":@"展开应用列表";c.detailTextLabel.text=[NSString stringWithFormat:@"共 %lu 个 · 已启用 %lu 个",(unsigned long)self.mangoApps.count,(unsigned long)enabled];c.imageView.image=[UIImage systemImageNamed:self.mangoAppsExpanded?@"chevron.up.circle.fill":@"chevron.down.circle.fill"];c.accessoryType=UITableViewCellAccessoryNone;}
   else if(p.section==2&&p.row>0&&p.row-1<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row-1];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
@@ -460,7 +479,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     UIImage *image = [UIImage imageWithCGImage:rendered];
     CGImageRelease(rendered);
 
-    UIViewController *page = [UIViewController new];
+    MangoCommunityReturnPage *page = [MangoCommunityReturnPage new];
     page.title = @"添加 Mango 微信";
     page.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     page.view.tintColor = MangoAccent();
@@ -500,15 +519,20 @@ static BOOL MangoBlankIcon(UIImage *image){
     stack.alignment = UIStackViewAlignmentCenter;
     stack.spacing = 18;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [page.view addSubview:stack];
+    UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;scroll.delegate=page;page.contentScroll=scroll;
+    [page.view addSubview:scroll];[scroll addSubview:stack];page.sideReturn=MangoCreateSideReturn(page,@selector(goBack));[page.view addSubview:page.sideReturn];
+    UILayoutGuide *safe=page.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:page.view.centerXAnchor],
-        [stack.topAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.topAnchor constant:24],
-        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:page.view.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:page.view.trailingAnchor constant:-20],
-        [note.widthAnchor constraintLessThanOrEqualToAnchor:page.view.widthAnchor constant:-40],
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],[scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],[scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-MangoReturnRailWidth],
+        [stack.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:24],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-20],
+        [note.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
         [whiteCard.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
-        [stack.widthAnchor constraintEqualToAnchor:page.view.widthAnchor multiplier:0.70]
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40]
     ]];
     if(self.navigationController)[self.navigationController pushViewController:page animated:YES];
     else{

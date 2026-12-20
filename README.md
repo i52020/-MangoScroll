@@ -1,4 +1,6 @@
-# MangoScroll 1.1beta12.52
+# MangoScroll 1.1beta12.53
+
+Beta12.53: replace fixed top return with a right-side non-overlapping return rail. The vertical position tracks actual scroll progress including deceleration; it is centered only on pages without vertical scroll range or with scrolling disabled. Applies to Mango panels, memo/care settings, timer, system preferences, community and image preview. Native system pickers and dialogs keep their normal navigation. Device validation pending.
 
 Beta12.52: combined app selection, compact memo rows with independent time, confirmed atomic batch deletion, fixed non-overlapping navigation, bottom-only deck expansion, searchable app settings and current-work ad corroboration. Resolved settings/photo page ID collision. Device testing pending.
 

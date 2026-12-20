@@ -179,25 +179,28 @@ static NSString *MangoMemoDiagnostics(void){
 @property(nonatomic,strong) UIImage *image;
 @property(nonatomic,strong) UIScrollView *scroll;
 @property(nonatomic,strong) UIImageView *picture;
+@property(nonatomic,strong) UIButton *sideReturn;
 @property(nonatomic) CGSize lastSize;
 @end
 @implementation MangoMemoImagePreview
 - (void)viewDidLoad{
  [super viewDidLoad];self.view.backgroundColor=[UIColor colorWithWhite:.045 alpha:1];
  self.scroll=[UIScrollView new];self.scroll.delegate=self;self.scroll.minimumZoomScale=1;self.scroll.maximumZoomScale=5;self.scroll.showsHorizontalScrollIndicator=NO;self.scroll.showsVerticalScrollIndicator=NO;self.scroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;[self.view addSubview:self.scroll];
+ self.sideReturn=MangoCreateSideReturn(self,@selector(close));[self.view addSubview:self.sideReturn];
  self.picture=[[UIImageView alloc]initWithImage:self.image];self.picture.contentMode=UIViewContentModeScaleAspectFit;[self.scroll addSubview:self.picture];
  UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(doubleTap:)];tap.numberOfTapsRequired=2;[self.scroll addGestureRecognizer:tap];
  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.translatesAutoresizingMaskIntoConstraints=NO;[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:1 green:.81 blue:.90 alpha:1];close.accessibilityLabel=@"关闭图片预览";[close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:close];
  [NSLayoutConstraint activateConstraints:@[[close.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],[close.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-12],[close.widthAnchor constraintEqualToConstant:48],[close.heightAnchor constraintEqualToConstant:48]]];
 }
 - (void)viewDidLayoutSubviews{
- [super viewDidLayoutSubviews];CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);self.scroll.frame=safe;
+ [super viewDidLayoutSubviews];CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);safe.size.width=MAX(1,safe.size.width-MangoReturnRailWidth);self.scroll.frame=safe;MangoUpdateSideReturn(self.sideReturn,self.scroll);
  if(CGSizeEqualToSize(self.lastSize,safe.size))return;self.lastSize=safe.size;[self.scroll setZoomScale:1 animated:NO];
  CGFloat scale=MIN(safe.size.width/MAX(1,self.image.size.width),safe.size.height/MAX(1,self.image.size.height));CGSize size=CGSizeMake(self.image.size.width*scale,self.image.size.height*scale);
  self.picture.frame=(CGRect){CGPointZero,size};self.scroll.contentSize=size;[self scrollViewDidZoom:self.scroll];
 }
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView{return self.picture;}
-- (void)scrollViewDidZoom:(UIScrollView *)scrollView{CGSize b=scrollView.bounds.size,c=scrollView.contentSize;CGFloat x=MAX(0,(b.width-c.width)/2),y=MAX(0,(b.height-c.height)/2);scrollView.contentInset=UIEdgeInsetsMake(y,x,y,x);}
+- (void)scrollViewDidZoom:(UIScrollView *)scrollView{CGSize b=scrollView.bounds.size,c=scrollView.contentSize;CGFloat x=MAX(0,(b.width-c.width)/2),y=MAX(0,(b.height-c.height)/2);scrollView.contentInset=UIEdgeInsetsMake(y,x,y,x);MangoUpdateSideReturn(self.sideReturn,scrollView);}
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView{MangoUpdateSideReturn(self.sideReturn,scrollView);}
 - (void)doubleTap:(UITapGestureRecognizer *)g{
  if(self.scroll.zoomScale>1.01){[self.scroll setZoomScale:1 animated:YES];return;}
  CGPoint p=[g locationInView:self.picture];CGFloat z=3;CGSize b=self.scroll.bounds.size;[self.scroll zoomToRect:CGRectMake(p.x-b.width/(2*z),p.y-b.height/(2*z),b.width/z,b.height/z) animated:YES];

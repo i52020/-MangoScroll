@@ -4,6 +4,16 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
+#import "MangoReturnRail.h"
+
+@interface MangoReturnScrollView : UIScrollView
+@property(nonatomic,weak) UIButton *sideReturn;
+@end
+@implementation MangoReturnScrollView
+- (void)layoutSubviews{[super layoutSubviews];MangoUpdateSideReturn(self.sideReturn,self);}
+- (void)setContentOffset:(CGPoint)offset{[super setContentOffset:offset];MangoUpdateSideReturn(self.sideReturn,self);}
+- (void)setContentOffset:(CGPoint)offset animated:(BOOL)animated{[super setContentOffset:offset animated:animated];MangoUpdateSideReturn(self.sideReturn,self);}
+@end
 #import <AVFoundation/AVFoundation.h>
 #import <dlfcn.h>
 #import <notify.h>
@@ -17,7 +27,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.52"
+#define MANGO_INSTALL_VERSION @"1.1beta12.53"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -3929,6 +3939,10 @@ static void MangoPulseEvent(UIEvent *event){
 @property(nonatomic,strong) NSLayoutConstraint *heightRule;
 @property(nonatomic,strong) NSLayoutConstraint *widthRule;
 @property(nonatomic) CGFloat fixedHeaderHeight;
+@property(nonatomic) CGFloat returnRailWidth;
+@property(nonatomic,strong) UIButton *sideReturnButton;
+@property(nonatomic,weak) MangoReturnScrollView *returnScroll;
+- (UIButton *)installSideReturn:(SEL)action;
 @property(nonatomic) BOOL closing;
 + (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style;
 - (void)addAction:(MangoGlassAction *)action;
@@ -3973,7 +3987,7 @@ static UIView *MangoCredits(void){
  [NSLayoutConstraint activateConstraints:rules];
  UIView *wash=[UIView new];wash.translatesAutoresizingMaskIntoConstraints=NO;wash.userInteractionEnabled=NO;
  wash.backgroundColor=[UIColor colorWithRed:.96 green:.74 blue:.88 alpha:.13];[self.card.contentView addSubview:wash];
- UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;scroll.showsVerticalScrollIndicator=NO;
+ MangoReturnScrollView *scroll=[MangoReturnScrollView new];self.returnScroll=scroll;scroll.translatesAutoresizingMaskIntoConstraints=NO;scroll.showsVerticalScrollIndicator=NO;
  scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;[self.card.contentView addSubview:scroll];
  self.stack=[UIStackView new];self.stack.axis=UILayoutConstraintAxisVertical;self.stack.spacing=9;self.stack.translatesAutoresizingMaskIntoConstraints=NO;[scroll addSubview:self.stack];
  [NSLayoutConstraint activateConstraints:@[
@@ -4025,6 +4039,18 @@ static UIView *MangoCredits(void){
   [self.stack addArrangedSubview:b];
  }
  [self.stack addArrangedSubview:MangoCredits()];
+ for(MangoGlassAction *action in self.actions)if(action.style==UIAlertActionStyleCancel){[self installSideReturn:@selector(returnFromSheet)];break;}
+}
+- (UIButton *)installSideReturn:(SEL)action{
+ if(self.sideReturnButton)return self.sideReturnButton;
+ MangoReturnScrollView *scroll=self.returnScroll;UIView *host=self.card.contentView;if(!scroll||!host)return nil;
+ for(NSLayoutConstraint *c in host.constraints)if(c.firstItem==scroll&&c.firstAttribute==NSLayoutAttributeTrailing&&c.secondItem==host){c.constant=-MangoReturnRailWidth;break;}
+ self.returnRailWidth=MangoReturnRailWidth;UIButton *button=MangoCreateSideReturn(self,action);[host addSubview:button];self.sideReturnButton=button;scroll.sideReturn=button;
+ [self.view setNeedsLayout];return button;
+}
+- (void)returnFromSheet{
+ NSUInteger index=[self.actions indexOfObjectPassingTest:^BOOL(MangoGlassAction *a,NSUInteger i,BOOL *stop){return a.style==UIAlertActionStyleCancel;}];
+ if(index!=NSNotFound){UIButton *b=[UIButton new];b.tag=(NSInteger)index;[self choose:b];}
 }
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
@@ -4035,9 +4061,10 @@ static UIView *MangoCredits(void){
   if(CGRectGetMinY(k)>CGRectGetMinY(safe)&&CGRectGetMinY(k)<CGRectGetMaxY(safe))available=MIN(available,CGRectGetMinY(k)-CGRectGetMinY(safe)-16);
  }
  if(fabs(self.widthRule.constant-width)>.5)self.widthRule.constant=width;
- CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+ CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
  CGFloat target=MAX(1,MIN(MAX(1,available),MIN(620,MAX(170,fit.height+38+self.fixedHeaderHeight))));
  if(fabs(self.heightRule.constant-target)>.5)self.heightRule.constant=target;
+ MangoUpdateSideReturn(self.sideReturnButton,self.returnScroll);
 }
 - (void)choose:(UIButton *)sender{
  if(self.closing||sender.tag<0||(NSUInteger)sender.tag>=self.actions.count)return;
@@ -4341,12 +4368,13 @@ static UIView *MangoCredits(void){
 - (void)showMemo{[self openCareMemoPage:5];}
 - (void)showTimer{
  self.timerDraft=MAX(2,MIN(4000,round(self.seconds)));
- self.editingTimer=YES;self.fixedBack.hidden=NO;self.fixedTitle.text=@"倒计时设置";[self.panelScroll setContentOffset:CGPointZero animated:NO];
+ self.editingTimer=YES;self.fixedTitle.text=@"倒计时设置";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=YES;
  self.timerPage.hidden=NO;[self refreshTimerValue];[self.view setNeedsLayout];
 }
+- (void)returnFromQuickPage{if(self.editingTimer)[self backFromTimer];else [self close];}
 - (void)backFromTimer{
- self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
+ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=NO;
  [self refreshWatchChoice];
  [self.view setNeedsLayout];
@@ -4371,14 +4399,14 @@ static UIView *MangoCredits(void){
  [tint.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],
  [tint.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],
  [tint.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor]]];
- UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;
- scroll.showsVerticalScrollIndicator=NO;scroll.alwaysBounceVertical=NO;
+ MangoReturnScrollView *scroll=[MangoReturnScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;
+ scroll.showsVerticalScrollIndicator=YES;scroll.alwaysBounceVertical=NO;
  [self.glassCard.contentView addSubview:scroll];self.panelScroll=scroll;
  UIView *nav=[UIView new];nav.translatesAutoresizingMaskIntoConstraints=NO;nav.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.98 alpha:1];[self.glassCard.contentView addSubview:nav];
- UIButton *navBack=[UIButton buttonWithType:UIButtonTypeSystem];[navBack setTitle:@"‹ 返回" forState:UIControlStateNormal];navBack.tintColor=[UIColor colorWithRed:.62 green:.25 blue:.43 alpha:1];navBack.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];navBack.translatesAutoresizingMaskIntoConstraints=NO;[navBack addTarget:self action:@selector(backFromTimer) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:navBack];self.fixedBack=navBack;navBack.hidden=YES;
+ UIButton *navBack=MangoCreateSideReturn(self,@selector(returnFromQuickPage));[self.glassCard.contentView addSubview:navBack];self.fixedBack=navBack;scroll.sideReturn=navBack;
  UIButton *navClose=[UIButton buttonWithType:UIButtonTypeSystem];[navClose setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];navClose.tintColor=navBack.tintColor;navClose.accessibilityLabel=@"关闭芒果面板";navClose.translatesAutoresizingMaskIntoConstraints=NO;[navClose addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:navClose];
  UILabel *navTitle=[self label:@"芒果自动滑动" size:14 bold:YES];navTitle.translatesAutoresizingMaskIntoConstraints=NO;navTitle.numberOfLines=1;[nav addSubview:navTitle];self.fixedTitle=navTitle;
- [NSLayoutConstraint activateConstraints:@[[nav.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],[nav.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],[nav.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],[nav.heightAnchor constraintEqualToConstant:46],[navBack.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:8],[navBack.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navBack.widthAnchor constraintEqualToConstant:56],[navBack.heightAnchor constraintEqualToConstant:44],[navClose.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-6],[navClose.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navClose.widthAnchor constraintEqualToConstant:44],[navClose.heightAnchor constraintEqualToConstant:44],[navTitle.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navTitle.leadingAnchor constraintEqualToAnchor:navBack.trailingAnchor],[navTitle.trailingAnchor constraintEqualToAnchor:navClose.leadingAnchor]]];
+ [NSLayoutConstraint activateConstraints:@[[nav.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],[nav.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],[nav.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],[nav.heightAnchor constraintEqualToConstant:46],[navClose.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-6],[navClose.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navClose.widthAnchor constraintEqualToConstant:44],[navClose.heightAnchor constraintEqualToConstant:44],[navTitle.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navTitle.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:50],[navTitle.trailingAnchor constraintEqualToAnchor:navClose.leadingAnchor]]];
  UILabel *icon=[self label:@"🥭" size:32 bold:NO];icon.layer.shadowColor=[UIColor colorWithRed:.55 green:.22 blue:.28 alpha:1].CGColor;icon.layer.shadowOpacity=.32;icon.layer.shadowRadius=4;icon.layer.shadowOffset=CGSizeMake(0,3);MangoFloatAnimation(icon.layer,YES);
  UILabel *title=[self label:@"芒果自动滑动" size:21 bold:YES];
  title.userInteractionEnabled=YES;
@@ -4436,7 +4464,7 @@ static UIView *MangoCredits(void){
  [scroll addSubview:stack];
  [NSLayoutConstraint activateConstraints:@[
  [scroll.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],
- [scroll.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],
+ [scroll.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor constant:-MangoReturnRailWidth],
  [scroll.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor constant:46],
  [scroll.bottomAnchor constraintEqualToAnchor:self.glassCard.contentView.bottomAnchor],
  [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:18],
@@ -4448,8 +4476,11 @@ static UIView *MangoCredits(void){
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
- CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN(self.editingTimer?(MangoDouyin()?590:540):(MangoDouyin()?486:526),safe.size.height-24));
+ CGRect keyboard=self.view.keyboardLayoutGuide.layoutFrame;
+ if(CGRectGetMinY(keyboard)>CGRectGetMinY(safe)&&CGRectGetMinY(keyboard)<CGRectGetMaxY(safe))safe.size.height=MAX(1,CGRectGetMinY(keyboard)-CGRectGetMinY(safe)-20);
+ CGFloat width=MAX(1,MIN(350,safe.size.width-24)),height=MAX(1,MIN(self.editingTimer?(MangoDouyin()?590:540):(MangoDouyin()?486:526),safe.size.height-24));
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
+ MangoUpdateSideReturn(self.fixedBack,self.panelScroll);
 }
 - (void)updateHint{
  if(MangoDouyin()){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · %@\n图文、动图、直播每 %.0f 秒翻页%@",MangoWatchEnabled()?@"视频看完再滑":@"视频定时翻页",self.seconds,mangoShareAutoMode?(MangoShareAutoAuthorized()?@"\n授权有效，分享辅助中可恢复":@"\n自动分享须在分享辅助中手动授权"):MangoShareReady()?@"\n分享设置已保存，请点击开始滑动并分享":@""];return;}
@@ -4853,7 +4884,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.52 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.53 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
