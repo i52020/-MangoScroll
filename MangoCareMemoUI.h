@@ -71,7 +71,7 @@
   UIButton *diagnostic=[self button:@"诊断信息 · 查看并复制  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[UIImage systemImageNamed:@"waveform.path.ecg"] forState:UIControlStateNormal];diagnostic.tintColor=[self ink];[self.stack addArrangedSubview:diagnostic];
   self.stack.spacing=10;
  }else if(self.page==10){
-  NSString *info=[NSString stringWithFormat:@"1.1beta12.41 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.42 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
   UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
   [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:9];}];
@@ -111,7 +111,7 @@
   if(old)[self addButton:@"删除此条文案" block:^{NSMutableArray *a=[MangoCareMessages() mutableCopy];if(i<(NSInteger)a.count)[a removeObjectAtIndex:i];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}];
  }else if(self.page==5){
   NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/10 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
-  [self switchRow:@"启用备忘提醒" on:[d boolForKey:@"MangoMemoOn"] block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];}];
+  [self switchRow:@"备忘录总开关" on:MangoMemoOn() block:^(BOOL on){[d setBool:on forKey:@"MangoMemoOn"];if(!on&&[mangoReminderBanner isKindOfClass:MangoMemoBanner.class])[(MangoMemoBanner *)mangoReminderBanner close];}];
   [self addButton:[NSString stringWithFormat:@"提醒时间 · %@  ›",MangoMemoGlobalDateText()] block:^{[ws go:7];}];
   if(items.count){
    BOOL all=selected==items.count;
@@ -136,6 +136,9 @@
   self.memoTitle=[self field:self.draft[@"title"] placeholder:@"标题（可选）"];
   [self.stack addArrangedSubview:[self caption:@"备忘文案"]];self.memoBody=[self editor:self.draft[@"body"] height:104];
   [self switchRow:@"启用此条" on:![self.draft[@"off"] boolValue] block:^(BOOL on){ws.draft[@"off"]=@(!on);}];
+  NSTimeInterval remind=[self.draft[@"remindAt"] doubleValue];NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"yyyy-MM-dd HH:mm";
+  [self addButton:remind>0?[NSString stringWithFormat:@"独立提醒 · %@  ›",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"自定义独立提醒时间  ›" block:^{[ws captureDraft];[ws go:11];}];
+  if(remind>0)[self addButton:@"取消独立提醒" block:^{[ws captureDraft];[ws.draft removeObjectForKey:@"remindAt"];[ws render];}];
   [self row:@[[self button:@"相册  ＋" selected:NO block:^{[ws pickPhotos];}],[self button:@"手机文件  ＋" selected:NO block:^{[ws pickFiles];}]]];
   NSArray *attachments=MangoMemoAttachments(self.draft);
   self.filePreviewInput=nil;
@@ -161,6 +164,11 @@
   NSDictionary *file=nil;for(NSDictionary *a in MangoMemoAttachments(self.draft))if(!MangoMemoThumbnail(a,32)){file=a;break;}
   if(file){UIImageView *iv=[[UIImageView alloc]initWithImage:MangoMemoFileCard(file,self.draft)];iv.contentMode=UIViewContentModeScaleAspectFit;[iv.heightAnchor constraintEqualToConstant:174].active=YES;[self.stack addArrangedSubview:iv];}
   [self addButton:@"返回编辑" block:^{[ws go:6];}];
+ }else if(self.page==11){
+  [self header:@"自定义提醒时间" sub:@"选择日期、小时与分钟，不设重复周期"];
+  UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"zh_CN"];picker.minuteInterval=1;
+  NSTimeInterval t=[self.draft[@"remindAt"] doubleValue];if(t>0)picker.date=[NSDate dateWithTimeIntervalSince1970:t];picker.minimumDate=NSDate.date;[picker.heightAnchor constraintEqualToConstant:168].active=YES;[self.stack addArrangedSubview:picker];self.memoDatePicker=picker;
+  [self row:@[[self button:@"取消" selected:NO block:^{[ws go:6];}],[self button:@"确定" selected:YES block:^{NSTimeInterval value=floor(ws.memoDatePicker.date.timeIntervalSince1970/60)*60;if(value<=NSDate.date.timeIntervalSince1970){[ws error:@"请选择未来时间。"];return;}ws.draft[@"remindAt"]=@(value);[ws go:6];}]]];
  }else if(self.page==7){
   [self header:@"提醒时间" sub:@"调整日期、小时与分钟"];
   UIDatePicker *picker=[UIDatePicker new];picker.datePickerMode=UIDatePickerModeDateAndTime;picker.preferredDatePickerStyle=UIDatePickerStyleWheels;picker.locale=[NSLocale localeWithLocaleIdentifier:@"zh_CN"];picker.minuteInterval=1;
