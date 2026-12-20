@@ -8,11 +8,11 @@ static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
 static CFTimeInterval mangoMemoNextCheck=0;
 static NSString *MangoMemoRoot(void){
- NSString *p=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MangoScroll/Memos"];
+ NSString *p=[MangoCareStoreRoot() stringByAppendingPathComponent:@"Memos"];
  return p;
 }
 static NSArray *MangoMemoItems(void){
- id a=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoMemoItems"];
+ id a=[[MangoCareStore shared] objectForKey:@"MangoMemoItems"];
  if(![a isKindOfClass:NSArray.class])return @[];
  NSMutableArray *out=[NSMutableArray array];
  for(id item in a)if([item isKindOfClass:NSDictionary.class]&&[item[@"id"] isKindOfClass:NSString.class]&&out.count<10)[out addObject:item];
@@ -123,21 +123,21 @@ static BOOL MangoMemoOpenFile(UIWindow *w,NSDictionary *a,UIView *anchor){
  activity.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *returnedItems,NSError *error){mangoMemoFileShareOpen=NO;};
  [vc presentViewController:activity animated:YES completion:nil];return YES;
 }
-static NSInteger MangoMemoSeconds(void){NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:@"MangoMemoSeconds"];return n>=1&&n<=60?n:5;}
+static NSInteger MangoMemoSeconds(void){NSInteger n=[[MangoCareStore shared] integerForKey:@"MangoMemoSeconds"];return n>=1&&n<=60?n:5;}
 static NSArray *MangoMemoEnabled(void){NSMutableArray *a=[NSMutableArray array];for(NSDictionary *m in MangoMemoItems())if(![m[@"off"] boolValue])[a addObject:m];return a;}
 static UILabel *MangoMemoLabel(NSString *text,CGFloat size,BOOL bold){
  UILabel *l=[UILabel new];l.text=text;l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.font=[UIFont systemFontOfSize:size weight:bold?UIFontWeightSemibold:UIFontWeightMedium];l.textColor=[UIColor colorWithRed:.40 green:.19 blue:.31 alpha:1];l.lineBreakMode=NSLineBreakByTruncatingTail;return l;
 }
-static NSTimeInterval MangoMemoGlobalDate(void){return [NSUserDefaults.standardUserDefaults doubleForKey:@"MangoMemoGlobalDate"];}
+static NSTimeInterval MangoMemoGlobalDate(void){return [[MangoCareStore shared] doubleForKey:@"MangoMemoGlobalDate"];}
 static NSString *MangoMemoGlobalDateText(void){NSTimeInterval t=MangoMemoGlobalDate();if(t<=0)return @"未设置提醒时间";NSDateFormatter *f=[NSDateFormatter new];f.dateFormat=@"yyyy-MM-dd HH:mm";return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];}
 static void MangoMemoSetSelected(NSString *ident,BOOL on,BOOL all){
  NSMutableArray *items=[MangoMemoItems() mutableCopy];for(NSUInteger i=0;i<items.count;i++){
   NSDictionary *m=items[i];if(!all&&![m[@"id"] isEqual:ident])continue;
   NSMutableDictionary *a=[m mutableCopy];a[@"off"]=@(!on);items[i]=a;
  }
- [NSUserDefaults.standardUserDefaults setObject:items forKey:@"MangoMemoItems"];
+ [[MangoCareStore shared] setObject:items forKey:@"MangoMemoItems"];
 }
-static BOOL MangoMemoGlobalDue(void){NSTimeInterval t=MangoMemoGlobalDate();return t>0&&t<=NSDate.date.timeIntervalSince1970&&t!=[NSUserDefaults.standardUserDefaults doubleForKey:@"MangoMemoGlobalDelivered"];}
+static BOOL MangoMemoGlobalDue(void){NSTimeInterval t=MangoMemoGlobalDate();return t>0&&t<=NSDate.date.timeIntervalSince1970&&t!=[[MangoCareStore shared] doubleForKey:@"MangoMemoGlobalDelivered"];}
 static NSString *MangoMemoDiagnostics(void){return [NSString stringWithFormat:@"\n备忘录：%lu/10 · 勾选 %lu\n统一提醒：%@ · %@",(unsigned long)MangoMemoItems().count,(unsigned long)MangoMemoEnabled().count,MangoMemoGlobalDateText(),MangoMemoGlobalDue()?@"待提醒":@"未到期或已提醒"];}
 @interface MangoMemoImagePreview : UIViewController <UIScrollViewDelegate>
 @property(nonatomic,strong) UIImage *image;
@@ -274,5 +274,5 @@ static void MangoMemoTick(UIWindow *w){
  CFTimeInterval now=CACurrentMediaTime();if(now<mangoMemoNextCheck)return;mangoMemoNextCheck=now+.5;
  NSArray *items=MangoMemoEnabled();if(!items.count){[mangoMemoTestQueue removeAllObjects];return;}
  if(mangoMemoTestQueue.count){if(MangoMemoShow(w,items))[mangoMemoTestQueue removeAllObjects];return;}
- if([NSUserDefaults.standardUserDefaults boolForKey:@"MangoMemoOn"]&&MangoMemoGlobalDue()&&MangoMemoShow(w,items))[NSUserDefaults.standardUserDefaults setDouble:MangoMemoGlobalDate() forKey:@"MangoMemoGlobalDelivered"];
+ if([[MangoCareStore shared] boolForKey:@"MangoMemoOn"]&&MangoMemoGlobalDue()&&MangoMemoShow(w,items))[[MangoCareStore shared] setDouble:MangoMemoGlobalDate() forKey:@"MangoMemoGlobalDelivered"];
 }

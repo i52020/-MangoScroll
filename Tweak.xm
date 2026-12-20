@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.36"
+#define MANGO_INSTALL_VERSION @"1.1beta12.37"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2675,12 +2675,66 @@ static void MangoTestSharePanel(UIWindow *w){
   [vc presentViewController:tip animated:YES completion:nil];
  }
 }
+// Shared local store, using the same jailbreak prefix as the settings mirror.
+static NSString *MangoCareStoreRoot(void){
+ NSString *mirror=MangoMirrorPath();
+ NSString *dir=mirror?[mirror stringByDeletingLastPathComponent]:@"/var/mobile/Library/Preferences";
+ return [dir stringByAppendingPathComponent:@"com.mango.scroll.carememo"];
+}
+@interface MangoCareStore : NSObject
++ (instancetype)shared;
+- (id)objectForKey:(NSString *)key;
+- (void)setObject:(id)value forKey:(NSString *)key;
+- (void)removeObjectForKey:(NSString *)key;
+- (BOOL)boolForKey:(NSString *)key;
+- (NSInteger)integerForKey:(NSString *)key;
+- (double)doubleForKey:(NSString *)key;
+- (NSString *)stringForKey:(NSString *)key;
+- (void)setBool:(BOOL)value forKey:(NSString *)key;
+- (void)setInteger:(NSInteger)value forKey:(NSString *)key;
+- (void)setDouble:(double)value forKey:(NSString *)key;
+@end
+@implementation MangoCareStore
++ (instancetype)shared{static MangoCareStore *s;static dispatch_once_t once;dispatch_once(&once,^{s=[MangoCareStore new];});return s;}
+- (id)access:(NSString *)key value:(id)value write:(BOOL)write{
+ NSString *root=MangoCareStoreRoot();NSFileManager *fm=NSFileManager.defaultManager;
+ [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+ int fd=open([[root stringByAppendingPathComponent:@"store.lock"] fileSystemRepresentation],O_CREAT|O_RDWR,0600);
+ if(fd<0)return [NSUserDefaults.standardUserDefaults objectForKey:key];
+ if(flock(fd,LOCK_EX)!=0){close(fd);return [NSUserDefaults.standardUserDefaults objectForKey:key];}
+ NSString *path=[root stringByAppendingPathComponent:@"settings.plist"];
+ NSMutableDictionary *p=[[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy]?:[NSMutableDictionary dictionary];
+ id result=p[key];BOOL changed=NO;
+ if(write){p[key]=value?:NSNull.null;changed=YES;}
+ else if(!result){id old=[NSUserDefaults.standardUserDefaults objectForKey:key];if(old){result=old;p[key]=old;changed=YES;
+ if([key isEqual:@"MangoMemoItems"]&&[old isKindOfClass:NSArray.class]){
+ NSString *legacy=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MangoScroll/Memos"];
+ NSString *dest=[root stringByAppendingPathComponent:@"Memos"];[fm createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:nil];
+ for(NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil])if([[NSUUID alloc]initWithUUIDString:name]){NSString *to=[dest stringByAppendingPathComponent:name];if(![fm fileExistsAtPath:to])[fm copyItemAtPath:[legacy stringByAppendingPathComponent:name] toPath:to error:nil];}
+ } }}
+ // A property-list tombstone prevents reset values from being reimported.
+ if(write&&!value)p[key]=@{@"MangoDeleted":@YES};
+ if(changed&&![p writeToFile:path atomically:YES])NSLog(@"MangoScroll shared care/memo write failed");
+ flock(fd,LOCK_UN);close(fd);
+ return [result isKindOfClass:NSDictionary.class]&&[result[@"MangoDeleted"] boolValue]?nil:result;
+}
+- (id)objectForKey:(NSString *)k{return [self access:k value:nil write:NO];}
+- (void)setObject:(id)v forKey:(NSString *)k{[self access:k value:v write:YES];}
+- (void)removeObjectForKey:(NSString *)k{[self setObject:nil forKey:k];}
+- (BOOL)boolForKey:(NSString *)k{return [[self objectForKey:k] boolValue];}
+- (NSInteger)integerForKey:(NSString *)k{return [[self objectForKey:k] integerValue];}
+- (double)doubleForKey:(NSString *)k{return [[self objectForKey:k] doubleValue];}
+- (NSString *)stringForKey:(NSString *)k{id v=[self objectForKey:k];return [v isKindOfClass:NSString.class]?v:nil;}
+- (void)setBool:(BOOL)v forKey:(NSString *)k{[self setObject:@(v) forKey:k];}
+- (void)setInteger:(NSInteger)v forKey:(NSString *)k{[self setObject:@(v) forKey:k];}
+- (void)setDouble:(double)v forKey:(NSString *)k{[self setObject:@(v) forKey:k];}
+@end
 #import "MangoMemoCore.h"
 static CFTimeInterval mangoCareElapsed=0,mangoCareLast=0;
 static BOOL mangoCareSent=NO;
-static NSInteger MangoCareMinutes(void){NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:@"MangoCareMinutes"];return n>=1&&n<=120?n:20;}
+static NSInteger MangoCareMinutes(void){NSInteger n=[[MangoCareStore shared] integerForKey:@"MangoCareMinutes"];return n>=1&&n<=120?n:20;}
 static NSArray<NSString *> *MangoCareMessages(void){
- id raw=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoCareMessages"];NSMutableArray *out=[NSMutableArray array];
+ id raw=[[MangoCareStore shared] objectForKey:@"MangoCareMessages"];NSMutableArray *out=[NSMutableArray array];
  if([raw isKindOfClass:NSArray.class])for(id t in raw)if([t isKindOfClass:NSString.class]&&[t length])[out addObject:t];return out;
 }
 @interface MangoCareBanner : UIVisualEffectView
@@ -2720,7 +2774,7 @@ static void MangoCareShow(UIWindow *w){
  if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
  if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen)return;
  static NSMutableArray *bag; if(!bag.count)bag=[@[@"宝宝，看了好久啦，记得休息一下眼睛哦～",@"喝口水吧，今天也要水灵灵的。",@"伸个懒腰，给自己放个小假。",@"手机可以慢慢看，身体要好好照顾。",@"今天也要记得好好爱自己呀。",@"揉揉肩膀，别让自己太累啦。",@"快乐很重要，休息也很重要。",@"给眼睛一点时间，看看远方吧。",@"小芒提醒你，记得补充水分哦。",@"放松一下眉头，今天也要开开心心。",@"视频不会跑掉，休息一下也没关系。",@"偷偷给努力生活的你送一朵小花。",@"今天的你，也值得被温柔对待。",@"别忘了眨眨眼睛哦，小可爱。",@"抬抬头，让脖子也休息一会儿。",@"慢一点也没关系，舒服最重要。",@"给自己留一点发呆的时间吧。",@"记得吃饭，记得喝水，记得开心。",@"手机里的世界很精彩，窗外也是。",@"换个舒服的姿势，别一直低着头啦。",@"愿你今天的小烦恼都悄悄溜走。",@"休息几分钟，再继续收集快乐吧。",@"小芒送你一颗甜甜的糖，开心一点呀。",@"照顾好自己，是每天都要做的小事。",@"别只顾着看屏幕，也看看身边的美好。",@"今天有没有给自己一个甜甜的微笑？",@"如果有点累，就把手机放下一会儿吧。",@"愿你的生活像芒果一样甜甜的。",@"给疲惫的眼睛放个迷你假期吧。",@"世界很热闹，也别忘了享受自己的安静时光。"] mutableCopy];
- NSUserDefaults *d=NSUserDefaults.standardUserDefaults;NSArray *custom=MangoCareMessages();NSInteger source=[d integerForKey:@"MangoCareSource"];
+ MangoCareStore *d=[MangoCareStore shared];NSArray *custom=MangoCareMessages();NSInteger source=[d integerForKey:@"MangoCareSource"];
  NSString *message=nil;
  if(custom.count&&(source==1||(source==2&&arc4random_uniform(2)==0)))message=custom[arc4random_uniform((uint32_t)custom.count)];
  else{NSUInteger idx=arc4random_uniform((uint32_t)bag.count);message=bag[idx];[bag removeObjectAtIndex:idx];}
@@ -2751,7 +2805,7 @@ static void MangoCareShow(UIWindow *w){
 static void MangoCareTick(CFTimeInterval now,UIWindow *w){
  CFTimeInterval dt=mangoCareLast?now-mangoCareLast:0;mangoCareLast=now;
  if(mangoHUDPaused||!w||dt<=0||dt>.25||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
- if(![NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareOff"]&&!(mangoCareSent&&[NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareRepeatOff"])){mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)&&!mangoReminderBanner.superview){MangoCareShow(w);mangoCareElapsed=0;mangoCareSent=YES;}}
+ if(![[MangoCareStore shared] boolForKey:@"MangoCareOff"]&&!(mangoCareSent&&[[MangoCareStore shared] boolForKey:@"MangoCareRepeatOff"])){mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)&&!mangoReminderBanner.superview){MangoCareShow(w);mangoCareElapsed=0;mangoCareSent=YES;}}
 
 }
 // Resolve a nested recommendation card's scroll view to its enclosing full-screen feed.
@@ -3548,6 +3602,9 @@ static BOOL MangoDesktopVisible(void){
 @property(nonatomic,strong) UIButton *watchChoice;
 @end
 @implementation MangoQuickPanel
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
+ if(self.parentViewController&&!self.presentedViewController){[self willMoveToParentViewController:nil];[self.view removeFromSuperview];[self removeFromParentViewController];if(completion)completion();return;}[super dismissViewControllerAnimated:animated completion:completion];
+}
 - (UILabel *)label:(NSString *)text size:(CGFloat)size bold:(BOOL)bold{
  UILabel *label=[UILabel new];label.text=text;label.numberOfLines=0;
  label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:size weight:bold?UIFontWeightSemibold:UIFontWeightRegular];
@@ -4251,20 +4308,20 @@ static BOOL MangoRectValid(CGRect r){
  if(MangoDesktopProcess()){
   UIWindow *w=MangoContentWindow();UIViewController *vc=w.rootViewController;
   if(!vc||vc.presentedViewController)return;
-  MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=5;p.targetWindow=w;[vc presentViewController:p animated:YES completion:nil];return;
+  MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=9;p.targetWindow=w;[vc presentViewController:p animated:NO completion:nil];return;
  }
  [self scheduleCollapse];
  UIWindow *window=self.button.window;UIViewController *vc=window.rootViewController;
  while(vc.presentedViewController)vc=vc.presentedViewController;
  if(!vc||[vc isKindOfClass:UIAlertController.class]||[vc isKindOfClass:MangoQuickPanel.class]||MangoQuickPanelView(MangoPageView(window)))return;
+ for(UIViewController *child in vc.childViewControllers)if([child isKindOfClass:MangoQuickPanel.class])return;
  NSDictionary *c=config();NSString *videoInfo=mangoVideoStatus;
  BOOL wasRunning=mangoDisplayLink!=nil;BOOL wasPaused=mangoHUDPaused;BOOL keyboardVisible=MangoKeyboardVisibleIn(window);NSString *hudBefore=mangoHUDStatus?:@"未知";
- stop();
  MangoQuickPanel *panel=[MangoQuickPanel new];panel.modalPresentationStyle=UIModalPresentationOverFullScreen;
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.36 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.37 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
@@ -4289,7 +4346,7 @@ static BOOL MangoRectValid(CGRect r){
   [weakSelf mangoStartFromWindow:weakWindow direction:1];
   if(MangoDouyin()&&mangoShareAutoRun&&(!mangoDisplayLink||mode!=4))MangoShareAutoPause(@"智能滑动未成功启动，分享暂停，授权保留");
  };
- [vc presentViewController:panel animated:YES completion:nil];
+ [vc addChildViewController:panel];panel.view.frame=vc.view.bounds;panel.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[vc.view addSubview:panel.view];[panel didMoveToParentViewController:vc];
 }
 
 @end
@@ -4395,7 +4452,8 @@ static void MangoManualSchedule(void){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoManualCheck(record);});
 }
 static void MangoBeginTouch(UITouch *t){
- if(MangoCareCloseTouch(t))return;
+ if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
+ for(UIView *v=t.view;v;v=v.superview)if([v isKindOfClass:MangoGlassButton.class])return;
  // User interaction always wins over any pending recent-share navigation.
  mangoShareRecentAutoToken=0;
  if(!t.window&&mangoDisplayLink)return; // the post-dispatch hook can resolve the real hit view

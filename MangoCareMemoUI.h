@@ -60,8 +60,10 @@
  [self presentViewController:a animated:YES completion:nil];
 }
 - (void)render{
- NSUserDefaults *d=NSUserDefaults.standardUserDefaults;__weak typeof(self) ws=self;
- if(self.page==0){
+ MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
+ if(self.page==9){
+  [self header:@"小芒同学" sub:@"本机共享 · 轻轻陪伴"];[self addButton:@"♡ 小芒关心你" block:^{[ws go:0];}];[self addButton:@"小芒备忘录" block:^{[ws go:5];}];[self addButton:@"关闭" block:^{[ws closePanel];}];
+ }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
   [self switchRow:@"启用暖心提醒" on:![d boolForKey:@"MangoCareOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}];
   [self.stack addArrangedSubview:[self caption:@"首次提醒时间"]];
@@ -173,10 +175,10 @@
  if(![self.draft[@"title"] length]&&![self.draft[@"body"] length]&&!MangoMemoAttachments(self.draft).count){[self error:@"请输入文字或添加附件。"];return;}
  NSMutableArray *a=[MangoMemoItems() mutableCopy];NSUInteger idx=[a indexOfObjectPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:self.draft[@"id"]];}];
  if(idx!=NSNotFound)a[idx]=[self.draft copy];else if(a.count<10)[a addObject:[self.draft copy]];else{[self error:@"最多保存10条备忘录。"];return;}
- [NSUserDefaults.standardUserDefaults setObject:a forKey:@"MangoMemoItems"];for(NSDictionary *item in self.originalAttachments)if(![MangoMemoAttachments(self.draft) containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
+ [[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];for(NSDictionary *item in self.originalAttachments)if(![MangoMemoAttachments(self.draft) containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
 }
 - (void)deleteMemo{
- if(self.imports)return;NSMutableArray *a=[MangoMemoItems() mutableCopy];NSString *ident=self.draft[@"id"];NSIndexSet *idx=[a indexesOfObjectsPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:ident];}];[a removeObjectsAtIndexes:idx];[NSUserDefaults.standardUserDefaults setObject:a forKey:@"MangoMemoItems"];
+ if(self.imports)return;NSMutableArray *a=[MangoMemoItems() mutableCopy];NSString *ident=self.draft[@"id"];NSIndexSet *idx=[a indexesOfObjectsPassingTest:^BOOL(NSDictionary *m,NSUInteger i,BOOL *stop){return [m[@"id"] isEqual:ident];}];[a removeObjectsAtIndexes:idx];[[MangoCareStore shared] setObject:a forKey:@"MangoMemoItems"];
  for(NSDictionary *item in self.originalAttachments)MangoMemoRemoveAttachment(item);for(NSDictionary *item in MangoMemoAttachments(self.draft))if(![self.originalAttachments containsObject:item])MangoMemoRemoveAttachment(item);self.draft=nil;[self go:5];
 }
 - (void)shareAttachment:(NSDictionary *)a{
