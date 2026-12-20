@@ -70,7 +70,9 @@
   BOOL custom=![@[@10,@15,@20,@30,@45] containsObject:@(MangoCareMinutes())];[buttons addObject:[self button:custom?[NSString stringWithFormat:@"✓ %ld分钟",(long)MangoCareMinutes()]:@"自定义" selected:custom block:^{[ws number:@"首次提醒时间" value:MangoCareMinutes() max:120 done:^(NSInteger n){[d setInteger:n forKey:@"MangoCareMinutes"];mangoCareElapsed=0;mangoCareSent=NO;[ws render];}];}]];
   [self row:[buttons subarrayWithRange:NSMakeRange(0,3)]];[self row:[buttons subarrayWithRange:NSMakeRange(3,3)]];
   [self switchRow:@"每10分钟重复提醒" on:![d boolForKey:@"MangoCareRepeatOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareRepeatOff"];}];
-  [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];[self addButton:@"返回" block:^{[ws closePanel];}];
+  [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];
+  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;[ws dismissViewControllerAnimated:YES completion:^{[parent dismissViewControllerAnimated:YES completion:^{mangoMemoSettingsOpen=NO;MangoCareShow(w);}];}];}];
+  [self addButton:@"返回" block:^{[ws closePanel];}];
  }else if(self.page==1){
   [self header:@"提醒内容" sub:nil];
   [self.stack addArrangedSubview:[self caption:@"提醒来源"]];

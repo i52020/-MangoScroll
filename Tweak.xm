@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.32"
+#define MANGO_INSTALL_VERSION @"1.1beta12.33"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -3243,6 +3243,11 @@ static void MangoHUDCommand(BOOL next){
   mangoGestureStatus=@"已恢复自动切换";
  }
 }
+static void MangoFloatAnimation(CALayer *layer,BOOL enabled){
+ if(!enabled||UIAccessibilityIsReduceMotionEnabled()){[layer removeAnimationForKey:@"mango.float"];return;}
+ if([layer animationForKey:@"mango.float"])return;
+ CAKeyframeAnimation *a=[CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];a.values=@[@0,@(-2),@0,@2,@0];a.duration=3.4;a.repeatCount=HUGE_VALF;a.calculationMode=kCAAnimationCubic;[layer addAnimation:a forKey:@"mango.float"];
+}
 @interface MangoGlassButton : UIButton
 @property(nonatomic,strong) UIVisualEffectView *mangoBlur;
 @property(nonatomic,strong) CAGradientLayer *mangoShine;
@@ -3262,7 +3267,7 @@ static void MangoHUDCommand(BOOL next){
   self.mangoBlur=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
   self.mangoBlur.userInteractionEnabled=NO;[self insertSubview:self.mangoBlur atIndex:0];
   self.mangoShine=[CAGradientLayer layer];self.mangoShine.colors=@[(__bridge id)[UIColor colorWithRed:1 green:.84 blue:.92 alpha:.64].CGColor,(__bridge id)[UIColor colorWithRed:.72 green:.64 blue:1 alpha:.34].CGColor,(__bridge id)[UIColor colorWithRed:1 green:.95 blue:.85 alpha:.20].CGColor];
-  self.mangoShine.startPoint=CGPointMake(0,0);self.mangoShine.endPoint=CGPointMake(1,1);
+  self.mangoShine.startPoint=CGPointMake(0,0);self.mangoShine.endPoint=CGPointMake(1,1);self.mangoShine.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.92].CGColor,(id)[UIColor colorWithRed:1 green:.67 blue:.81 alpha:.74].CGColor,(id)[UIColor colorWithRed:.72 green:.49 blue:.80 alpha:.65].CGColor];
   [self.mangoBlur.contentView.layer addSublayer:self.mangoShine];
   [self setTitle:@"🥭" forState:UIControlStateNormal];self.titleLabel.font=[UIFont systemFontOfSize:23 weight:UIFontWeightMedium];
   self.accessibilityLabel=@"芒果自动滑动";
@@ -3272,7 +3277,11 @@ static void MangoHUDCommand(BOOL next){
 - (void)layoutSubviews{
  [super layoutSubviews];self.mangoBlur.frame=self.bounds;self.mangoShine.frame=self.bounds;
  self.layer.cornerRadius=MIN(self.bounds.size.width,self.bounds.size.height)*.5;
+ BOOL expanded=self.bounds.size.width>30;self.titleLabel.layer.shadowColor=[UIColor colorWithRed:.45 green:.19 blue:.20 alpha:1].CGColor;self.titleLabel.layer.shadowOpacity=expanded?.35:0;self.titleLabel.layer.shadowOffset=CGSizeMake(0,2);self.titleLabel.layer.shadowRadius=2;
+ MangoFloatAnimation(self.titleLabel.layer,expanded&&self.window&&!self.hidden);
 }
+- (void)setHighlighted:(BOOL)highlighted{[super setHighlighted:highlighted];if(UIAccessibilityIsReduceMotionEnabled())return;[UIView animateWithDuration:.18 delay:0 usingSpringWithDamping:.75 initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState animations:^{self.titleLabel.transform=highlighted?CGAffineTransformMakeScale(.86,.86):CGAffineTransformIdentity;} completion:nil];}
+- (void)didMoveToWindow{[super didMoveToWindow];MangoFloatAnimation(self.titleLabel.layer,self.window&&self.bounds.size.width>30&&!self.hidden);}
 @end
 
 @interface MangoOverlayWindow : UIWindow
@@ -3764,7 +3773,7 @@ static BOOL MangoDesktopVisible(void){
  self.glassCard.clipsToBounds=YES;self.glassCard.layer.borderWidth=1;
  self.glassCard.layer.borderColor=[UIColor colorWithWhite:1 alpha:.6].CGColor;
  [self.view addSubview:self.glassCard];
- UIView *tint=[UIView new];tint.backgroundColor=[UIColor colorWithRed:.94 green:.72 blue:.88 alpha:.15];tint.userInteractionEnabled=NO;
+ UIView *tint=[UIView new];tint.backgroundColor=[UIColor colorWithRed:1 green:.79 blue:.88 alpha:.32];tint.userInteractionEnabled=NO;
  tint.translatesAutoresizingMaskIntoConstraints=NO;[self.glassCard.contentView addSubview:tint];
  [NSLayoutConstraint activateConstraints:@[
  [tint.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],
@@ -3774,7 +3783,7 @@ static BOOL MangoDesktopVisible(void){
  UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;
  scroll.showsVerticalScrollIndicator=NO;scroll.alwaysBounceVertical=NO;
  [self.glassCard.contentView addSubview:scroll];
- UILabel *icon=[self label:@"🥭" size:36 bold:NO];
+ UILabel *icon=[self label:@"🥭" size:42 bold:NO];icon.layer.shadowColor=[UIColor colorWithRed:.55 green:.22 blue:.28 alpha:1].CGColor;icon.layer.shadowOpacity=.32;icon.layer.shadowRadius=4;icon.layer.shadowOffset=CGSizeMake(0,3);MangoFloatAnimation(icon.layer,YES);
  UILabel *title=[self label:@"芒果自动滑动" size:21 bold:YES];
  title.userInteractionEnabled=YES;
  [title addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyInfo:)]];
@@ -3815,14 +3824,15 @@ static BOOL MangoDesktopVisible(void){
   [diagnostic addTarget:self action:@selector(showDiagnostics) forControlEvents:UIControlEventTouchUpInside];
   [rows addObject:diagnostic];
  }
- [rows addObject:[self timerButton:@"小芒关心你  ›" action:@selector(showCare)]];
- [rows addObject:[self timerButton:@"小芒备忘录  ›" action:@selector(showMemo)]];
- [rows addObject:[self timerButton:@"♡ 立即测试提醒" action:@selector(testCare)]];
+ UIButton *care=[self timerButton:@"小芒关心你  ›" action:@selector(showCare)],*memo=[self timerButton:@"小芒备忘录  ›" action:@selector(showMemo)];
+ [care setImage:[UIImage systemImageNamed:@"heart.fill"] forState:UIControlStateNormal];[memo setImage:[UIImage systemImageNamed:@"note.text"] forState:UIControlStateNormal];
+ care.tintColor=memo.tintColor=[UIColor colorWithRed:.72 green:.32 blue:.51 alpha:1];
+ UIStackView *reminders=[[UIStackView alloc]initWithArrangedSubviews:@[care,memo]];reminders.axis=UILayoutConstraintAxisHorizontal;reminders.distribution=UIStackViewDistributionFillEqually;reminders.spacing=8;[rows addObject:reminders];
  [rows addObject:close];
  self.mainRows=[rows copy];
  UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];
  if(MangoDouyin()||MangoNovelApp()){self.timerPage=[self makeTimerPage];self.timerPage.hidden=YES;[stack addArrangedSubview:self.timerPage];}
- stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;stack.spacing=10;
+ stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;
  [stack setCustomSpacing:3 afterView:icon];[stack setCustomSpacing:14 afterView:subtitle];
  [stack setCustomSpacing:14 afterView:self.hint];[stack setCustomSpacing:2 afterView:start];
  [scroll addSubview:stack];
@@ -4212,7 +4222,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.32 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.33 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];

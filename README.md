@@ -273,3 +273,6 @@ Shared one-time reminder date, compact stacked swipeable memo cards, close count
 
 ## 1.1beta12.32
 Moving full memo cards with pan and spring, right upper-middle placement, Chinese date picker, local Vision saliency square thumbnails with original image preview. Device testing pending.
+
+## 1.1beta12.33
+Right-stacked memo deck, closer edge, countdown reset on page change and preview return, care test inside care settings, compact reminder menu row, animated mango glyph with glass shading. Device testing pending.

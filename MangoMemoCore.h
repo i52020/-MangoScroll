@@ -200,23 +200,24 @@ static UIImage *MangoMemoSquare(UIImage *image){
 @property(nonatomic) CFTimeInterval last;
 @property(nonatomic) NSInteger index;
 @property(nonatomic) CGFloat width,height,gap;
-@property(nonatomic) BOOL moving;
+@property(nonatomic) BOOL moving,wasPreview;
 @end
 @implementation MangoMemoBanner
 - (void)close{[self.timer invalidate];self.timer=nil;[self removeFromSuperview];}
 - (void)didMoveToSuperview{[super didMoveToSuperview];if(!self.superview){[self.timer invalidate];self.timer=nil;}}
 - (void)tick:(NSTimer *)timer{
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
+ BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;if(self.wasPreview&&!preview)self.remaining=MangoMemoSeconds();self.wasPreview=preview;
  if(!self.moving&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive)self.remaining-=dt;
  for(UILabel *l in self.clocks)l.text=[NSString stringWithFormat:@"%lds",(long)MAX(0,ceil(self.remaining))];if(self.remaining<=0)[self close];
 }
 - (void)layoutDeck:(CGFloat)dx{
  NSInteger n=self.cards.count;CGFloat progress=MIN(1,fabs(dx)/MAX(1,self.width*.65));
  for(NSInteger j=n-1;j>=0;j--){NSInteger i=(self.index+j)%n;UIView *v=self.cards[i];CGFloat depth=MIN(j,3);v.hidden=j>3;v.userInteractionEnabled=j==0;[self bringSubviewToFront:v];
- CGFloat x=-depth*self.gap,y=depth*3,scale=1-depth*.045,angle=-depth*.045;
+ CGFloat x=depth*self.gap,y=depth*3,scale=1-depth*.045,angle=depth*.045;
  if(j==0){x+=dx;angle+=dx/self.width*.22;}
  else{x+=dx*.12;scale+=progress*.025;angle+=progress*.025;}
- v.center=CGPointMake(self.bounds.size.width-self.width/2+x,self.height/2+y);v.transform=CGAffineTransformScale(CGAffineTransformMakeRotation(angle),scale,scale);
+ v.center=CGPointMake(self.width/2+x,self.height/2+y);v.transform=CGAffineTransformScale(CGAffineTransformMakeRotation(angle),scale,scale);
  }
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g{CGPoint v=[(UIPanGestureRecognizer *)g velocityInView:self];return self.items.count>1&&fabs(v.x)>fabs(v.y);}
@@ -225,7 +226,7 @@ static UIImage *MangoMemoSquare(UIImage *image){
  if(g.state==UIGestureRecognizerStateBegan||g.state==UIGestureRecognizerStateChanged){self.moving=YES;[self layoutDeck:dx];return;}
  if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
  BOOL change=g.state==UIGestureRecognizerStateEnded&&(fabs(dx)>self.width*.23||fabs([g velocityInView:self].x)>550);
- if(change){NSInteger n=self.cards.count;self.index=(self.index+(dx<0?1:n-1))%n;}
+ if(change){NSInteger n=self.cards.count;self.index=(self.index+(dx<0?1:n-1))%n;self.remaining=MangoMemoSeconds();self.last=CACurrentMediaTime();}
  [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.4 options:UIViewAnimationOptionBeginFromCurrentState animations:^{[self layoutDeck:0];} completion:^(BOOL done){self.moving=NO;}];
  }
 }
@@ -235,7 +236,7 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat width=MIN(218,safe.size.width-85),height=MIN(220,safe.size.height-35);if(width<130||height<130)return NO;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
  MangoMemoBanner *banner=[MangoMemoBanner new];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;
- CGFloat right=MIN(54,safe.size.width*.13);banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height);
+ CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height);
  for(NSUInteger i=0;i<items.count;i++){
  NSDictionary *m=items[i];UIVisualEffectView *card=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];card.frame=CGRectMake(peek,0,width,height);card.layer.cornerRadius=22;card.clipsToBounds=YES;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;[banner addSubview:card];[banner.cards addObject:card];
  CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.99 alpha:.90].CGColor,(id)[UIColor colorWithRed:1 green:.80 blue:.88 alpha:.78].CGColor];[card.contentView.layer insertSublayer:g atIndex:0];
