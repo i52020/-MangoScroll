@@ -65,7 +65,7 @@
   [self header:@"芒果自动滑动" sub:@"暖心陪伴 · 随手记录"];
   UIButton *close=[self button:@"" selected:NO block:^{[ws closePanel];}];[close setImage:[UIImage systemImageNamed:@"xmark.circle"] forState:UIControlStateNormal];close.tintColor=[self ink];[self.stack insertArrangedSubview:close atIndex:0];
   NSArray *titles=@[@"小芒关心你",@"小芒备忘录"],*icons=@[@"heart",@"note.text"],*subs=@[@"定时提醒 · 温柔陪伴",@"随手记录 · 定时提醒"];
-  for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[self button:titles[i] selected:NO block:^{[ws go:page];}];[b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];b.tintColor=[self ink];b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;b.contentEdgeInsets=UIEdgeInsetsMake(0,14,0,14);[self.stack addArrangedSubview:b];[self.stack addArrangedSubview:[self caption:subs[i]]];}
+  for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[self button:titles[i] selected:NO block:^{[ws go:page];}];[b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];b.tintColor=[self ink];b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration];cfg.title=titles[i];cfg.image=[UIImage systemImageNamed:icons[i]];cfg.imagePadding=10;cfg.contentInsets=NSDirectionalEdgeInsetsMake(0,14,0,14);cfg.baseForegroundColor=[self ink];b.configuration=cfg;[self.stack addArrangedSubview:b];[self.stack addArrangedSubview:[self caption:subs[i]]];}
   self.stack.spacing=10;
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
