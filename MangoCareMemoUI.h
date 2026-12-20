@@ -57,7 +57,7 @@
  __weak UIAlertController *wa=a;
  [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act){NSString *s=wa.textFields.firstObject.text;NSInteger n=s.integerValue;if(s.length&&[s rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound&&n>=1&&n<=max){done(n);}}]];
- [self presentViewController:a animated:YES completion:nil];
+ MangoAttachTapPulse(a.view);[self presentViewController:a animated:YES completion:nil];
 }
 - (void)render{
  MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
@@ -68,7 +68,13 @@
   UIStackView *top=[[UIStackView alloc]initWithArrangedSubviews:@[tag,[UIView new],close]];top.alignment=UIStackViewAlignmentCenter;[self.stack insertArrangedSubview:top atIndex:0];
   NSArray *titles=@[@"小芒关心你",@"小芒备忘录"],*icons=@[@"heart.fill",@"note.text"],*subs=@[@"定时提醒 · 温柔陪伴",@"随手记录 · 定时提醒"];
   for(NSInteger i=0;i<2;i++){NSInteger page=i?5:0;UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=[UIButtonConfiguration plainButtonConfiguration];cfg.title=titles[i];cfg.subtitle=subs[i];cfg.image=[UIImage systemImageNamed:icons[i]];cfg.imagePadding=13;cfg.titlePadding=4;cfg.contentInsets=NSDirectionalEdgeInsetsMake(12,14,12,14);cfg.baseForegroundColor=[self ink];cfg.background.backgroundColor=[UIColor colorWithWhite:1 alpha:.55];cfg.background.cornerRadius=18;b.configuration=cfg;b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;[b.heightAnchor constraintGreaterThanOrEqualToConstant:64].active=YES;[b addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:b];}
+  UIButton *diagnostic=[self button:@"诊断信息 · 查看并复制  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[UIImage systemImageNamed:@"waveform.path.ecg"] forState:UIControlStateNormal];diagnostic.tintColor=[self ink];[self.stack addArrangedSubview:diagnostic];
   self.stack.spacing=10;
+ }else if(self.page==10){
+  NSString *info=[NSString stringWithFormat:@"1.1beta12.40 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  [self header:@"诊断信息" sub:@"仅显示运行状态，不包含备忘录正文"];
+  UILabel *details=[self caption:info];details.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];[self.stack addArrangedSubview:details];
+  [self addButton:@"复制诊断信息" block:^{UIPasteboard.generalPasteboard.string=info;[ws error:@"诊断信息已复制"]; }];[self addButton:@"返回" block:^{[ws go:9];}];
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:@"轻轻提醒，好好照顾自己"];
   [self switchRow:@"启用暖心提醒" on:![d boolForKey:@"MangoCareOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}];

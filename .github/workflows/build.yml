@@ -1,4 +1,4 @@
-name: 芒果自动滑动 1.1beta12.39 编译
+name: 芒果自动滑动 1.1beta12.40 编译
 
 on:
   push:
@@ -63,6 +63,10 @@ jobs:
           SCHEME: ${{ matrix.scheme }}
         run: |
           set -euo pipefail
+          if [ "$SCHEME" = rootless ]; then
+            sed -i '' 's|<string>/var/mobile/Library/Preferences/com.mango.scroll.carememo</string>|<string>/var/jb/var/mobile/Library/Preferences/com.mango.scroll.carememo</string>|' layout/Library/libSandy/com.mango.scroll.carememo.plist
+          fi
+          plutil -lint layout/Library/libSandy/com.mango.scroll.carememo.plist
           make clean package TARGET=iphone:clang:16.5:16.0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$SCHEME" -j"$(sysctl -n hw.ncpu)"
       - name: Verify DEB
         env:
@@ -80,14 +84,14 @@ jobs:
           test -x "$scripts/postrm"
           sh -n "$scripts/postinst"
           sh -n "$scripts/postrm"
-          grep -F '1.1beta12.39' "$scripts/postinst"
+          grep -F '1.1beta12.40' "$scripts/postinst"
           test "$(dpkg-deb -f "$deb" Package)" = com.mango.scroll
           test "$(dpkg-deb -f "$deb" Name)" = "芒果自动滑动"
           test "$(dpkg-deb -f "$deb" Description)" = "Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
-          test "$version" = "1.1beta12.39"
-          dpkg-deb -c "$deb"
+          test "$version" = "1.1beta12.40"
+          dpkg-deb -c "$deb"\n          dpkg-deb -c "$deb" | grep -F "Library/libSandy/com.mango.scroll.carememo.plist"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
           find "$RUNNER_TEMP/package" -name MangoScrollPrefs.bundle -print | grep .
@@ -101,6 +105,6 @@ jobs:
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoScroll-1.1beta12.39-${{ matrix.scheme }}
+          name: MangoScroll-1.1beta12.40-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
