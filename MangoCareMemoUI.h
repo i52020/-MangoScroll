@@ -243,7 +243,7 @@
  if(safe.size.width<=1||safe.size.height<=1)return;
  CGFloat width=MAX(1,MIN(350,safe.size.width-24));
  CGFloat available=MAX(1,MIN(620,safe.size.height-16));
- CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutFittingSizeLevel];
+ CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
  CGFloat fixed=MAX(0,fit.height-(self.memoListHeight?self.memoListHeight.constant:0))+38+self.fixedHeaderHeight;
  CGFloat room=MAX(0,available-fixed-2);
  CGFloat total=self.memoListCount*46+MAX(0,(NSInteger)self.memoListCount-1)*5;
