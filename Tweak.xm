@@ -16,7 +16,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.22"
+#define MANGO_INSTALL_VERSION @"1.1beta12.23"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -2651,6 +2651,29 @@ static void MangoTestSharePanel(UIWindow *w){
   [vc presentViewController:tip animated:YES completion:nil];
  }
 }
+static CFTimeInterval mangoCareElapsed=0,mangoCareLast=0;
+static BOOL mangoCareSent=NO;
+static NSInteger MangoCareMinutes(void){NSInteger n=[NSUserDefaults.standardUserDefaults integerForKey:@"MangoCareMinutes"];return [@[@10,@15,@20,@30,@45] containsObject:@(n)]?n:20;}
+static void MangoCareShow(UIWindow *w){
+ if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+ static __weak UIView *previous;[previous removeFromSuperview];
+ static NSMutableArray *bag; if(!bag.count)bag=[@[@"宝宝，看了好久啦，记得休息一下眼睛哦～",@"喝口水吧，今天也要水灵灵的。",@"伸个懒腰，给自己放个小假。",@"手机可以慢慢看，身体要好好照顾。",@"今天也要记得好好爱自己呀。",@"揉揉肩膀，别让自己太累啦。",@"快乐很重要，休息也很重要。",@"给眼睛一点时间，看看远方吧。",@"小芒提醒你，记得补充水分哦。",@"放松一下眉头，今天也要开开心心。",@"视频不会跑掉，休息一下也没关系。",@"偷偷给努力生活的你送一朵小花。",@"今天的你，也值得被温柔对待。",@"别忘了眨眨眼睛哦，小可爱。",@"抬抬头，让脖子也休息一会儿。",@"慢一点也没关系，舒服最重要。",@"给自己留一点发呆的时间吧。",@"记得吃饭，记得喝水，记得开心。",@"手机里的世界很精彩，窗外也是。",@"换个舒服的姿势，别一直低着头啦。",@"愿你今天的小烦恼都悄悄溜走。",@"休息几分钟，再继续收集快乐吧。",@"小芒送你一颗甜甜的糖，开心一点呀。",@"照顾好自己，是每天都要做的小事。",@"别只顾着看屏幕，也看看身边的美好。",@"今天有没有给自己一个甜甜的微笑？",@"如果有点累，就把手机放下一会儿吧。",@"愿你的生活像芒果一样甜甜的。",@"给疲惫的眼睛放个迷你假期吧。",@"世界很热闹，也别忘了享受自己的安静时光。"] mutableCopy];
+ NSUInteger idx=arc4random_uniform((uint32_t)bag.count);NSString *message=bag[idx];[bag removeObjectAtIndex:idx];
+ BOOL glass=[NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareGlass"];
+ CGFloat width=MIN(w.bounds.size.width-24,330),top=MAX(w.safeAreaInsets.top,12)+4;
+ UIVisualEffectView *banner=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:glass?UIBlurEffectStyleSystemMaterial: UIBlurEffectStyleSystemUltraThinMaterialDark]];
+ banner.frame=CGRectMake((w.bounds.size.width-width)/2,top,width,66);banner.layer.cornerRadius=26;banner.clipsToBounds=YES;banner.userInteractionEnabled=NO;
+ banner.contentView.backgroundColor=glass?[UIColor colorWithRed:1 green:.78 blue:.89 alpha:.38]:[UIColor colorWithWhite:0 alpha:.83];
+ UILabel *label=[[UILabel alloc]initWithFrame:CGRectInset(banner.bounds,12,6)];label.numberOfLines=3;label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];label.textColor=glass?UIColor.labelColor:UIColor.whiteColor;label.text=[NSString stringWithFormat:@"🥭 小芒关心你\n%@",message];[banner.contentView addSubview:label];
+ [w addSubview:banner];previous=banner;banner.alpha=0;banner.transform=CGAffineTransformMakeScale(.92,.92);
+ [UIView animateWithDuration:.25 animations:^{banner.alpha=1;banner.transform=CGAffineTransformIdentity;}];
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{[UIView animateWithDuration:.25 animations:^{banner.alpha=0;} completion:^(BOOL done){[banner removeFromSuperview];}];});
+}
+static void MangoCareTick(CFTimeInterval now,UIWindow *w){
+ CFTimeInterval dt=mangoCareLast?now-mangoCareLast:0;mangoCareLast=now;
+ if([NSUserDefaults.standardUserDefaults boolForKey:@"MangoCareOff"]||mangoHUDPaused||!w||dt<=0||dt>.25)return;
+ mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)){mangoCareElapsed=0;mangoCareSent=YES;MangoCareShow(w);}
+}
 @implementation MangoScrollDriver
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
@@ -2722,6 +2745,7 @@ static void MangoTestSharePanel(UIWindow *w){
  }
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
  UIScrollView *v=active;
+ MangoCareTick(s.timestamp,v.window);
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))){
   mangoGestureStatus=@"滚动区域离开或不可用";
   if(mangoRunningSession&&(!v.window||v.window.windowScene.activationState!=UISceneActivationStateForegroundActive))MangoDetachForeground();
@@ -3633,9 +3657,20 @@ static BOOL MangoDesktopVisible(void){
  UIButton *back=[UIButton buttonWithType:UIButtonTypeSystem];[back setTitle:@"返回" forState:UIControlStateNormal];[back setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateNormal];
  [back.heightAnchor constraintEqualToConstant:30].active=YES;[back addTarget:self action:@selector(backFromTimer) forControlEvents:UIControlEventTouchUpInside];
  UIStackView *page=[[UIStackView alloc]initWithArrangedSubviews:@[symbol,heading,description,self.timerValue,row1,row2,self.timerCustom,apply,back]];
+ if(MangoDouyin()){UIButton *watch=[self timerButton:@"看完就滑" action:@selector(startVideoOnly)];[page insertArrangedSubview:watch atIndex:3];}
  page.axis=UILayoutConstraintAxisVertical;page.spacing=8;
  [page setCustomSpacing:2 afterView:symbol];[page setCustomSpacing:12 afterView:description];[page setCustomSpacing:12 afterView:self.timerValue];
  return page;
+}
+- (void)showCare{
+ NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+ MangoGlassSheet *a=[MangoGlassSheet alertControllerWithTitle:@"小芒关心你" message:[NSString stringWithFormat:@"首次 %ld 分钟 · 后续每10分钟\n%@",(long)MangoCareMinutes(),[d boolForKey:@"MangoCareGlass"]?@"液态玻璃":@"灵动岛样式"] preferredStyle:UIAlertControllerStyleAlert];
+ for(NSNumber *n in @[@10,@15,@20,@30,@45])[a addAction:[MangoGlassAction actionWithTitle:[NSString stringWithFormat:@"%@ 分钟",n] style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setInteger:n.integerValue forKey:@"MangoCareMinutes"];mangoCareElapsed=0;mangoCareSent=NO;}]];
+ [a addAction:[MangoGlassAction actionWithTitle:@"灵动岛样式" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setBool:NO forKey:@"MangoCareGlass"];}]];
+ [a addAction:[MangoGlassAction actionWithTitle:@"液态玻璃样式" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setBool:YES forKey:@"MangoCareGlass"];}]];
+ [a addAction:[MangoGlassAction actionWithTitle:[d boolForKey:@"MangoCareOff"]?@"开启提醒":@"关闭提醒" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){[d setBool:![d boolForKey:@"MangoCareOff"] forKey:@"MangoCareOff"];mangoCareElapsed=0;mangoCareSent=NO;}]];
+ __weak typeof(self) weakSelf=self;[a addAction:[MangoGlassAction actionWithTitle:@"立即测试提醒" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){UIWindow *w=weakSelf.view.window;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoCareShow(w);});}]];
+ [a addAction:[MangoGlassAction actionWithTitle:@"返回" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
 }
 - (void)showTimer{
  self.timerDraft=MAX(2,MIN(4000,round(self.seconds)));
@@ -3696,11 +3731,7 @@ static BOOL MangoDesktopVisible(void){
  [close.heightAnchor constraintEqualToConstant:36].active=YES;
  [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
  NSMutableArray<UIView *> *rows=[NSMutableArray arrayWithArray:@[icon,title,subtitle,self.choices]];
- if(MangoDouyin()){
-  UIButton *watch=[self timerButton:@"看完就滑" action:@selector(startVideoOnly)];
-  watch.accessibilityLabel=@"看完就滑，视频播完，其他作品按倒计时翻页";
-  [rows addObject:watch];
- }
+ if(MangoDouyin())self.choices.hidden=YES;
  [rows addObjectsFromArray:@[self.hint,start]];
  if(MangoDouyin()||MangoNovelApp()){
   self.timerEntry=[self timerButton:@"" action:@selector(showTimer)];
@@ -3716,6 +3747,7 @@ static BOOL MangoDesktopVisible(void){
   [diagnostic addTarget:self action:@selector(showDiagnostics) forControlEvents:UIControlEventTouchUpInside];
   [rows addObject:diagnostic];
  }
+ [rows addObject:[self timerButton:@"小芒关心你  ›" action:@selector(showCare)]];
  [rows addObject:close];
  self.mainRows=[rows copy];
  UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];
@@ -3738,7 +3770,7 @@ static BOOL MangoDesktopVisible(void){
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
- CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN((MangoDouyin()||MangoNovelApp())?(self.editingTimer?470:(MangoDouyin()?514:462)):360,safe.size.height-24));
+ CGFloat width=MAX(1,MIN(340,safe.size.width-28)),height=MAX(1,MIN((MangoDouyin()||MangoNovelApp())?(self.editingTimer?520:(MangoDouyin()?460:510)):410,safe.size.height-24));
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
 }
 - (void)updateHint{
@@ -4096,7 +4128,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.22 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.23 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n作品识别：%@\n商品卡/热点卡：%@\n作品时钟：%@\n倒计时：%@",mangoModelProbe,mangoCouponProbe,mangoClockProbe,mangoHUDStatus];
