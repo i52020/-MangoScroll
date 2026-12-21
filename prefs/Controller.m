@@ -302,7 +302,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.69", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  2.0", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -414,7 +414,7 @@ static BOOL MangoBlankIcon(UIImage *image){
    c.detailTextLabel.text=@[[NSString stringWithFormat:@"已启用 %lu/%lu 个 · %@",(unsigned long)selected,(unsigned long)total,all?@"全局启用 · 含未列出应用":@"点击启用全部前台 App"],@"获取更新 · 交流与反馈",@"查看微信二维码",@"输入 Bundle ID"][p.row];
    c.imageView.image=[UIImage systemImageNamed:@[all?@"minus.circle.fill":@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"plus.circle.fill"][p.row]];
   }
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.69",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：2.0",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==2&&p.row==0){NSUInteger enabled=[self mangoEnabledCount];c.textLabel.text=self.mangoAppsExpanded?@"收起应用列表":@"展开应用列表";c.detailTextLabel.text=[NSString stringWithFormat:@"共 %lu 个 · 已启用 %lu 个",(unsigned long)self.mangoApps.count,(unsigned long)enabled];c.imageView.image=[UIImage systemImageNamed:self.mangoAppsExpanded?@"chevron.up.circle.fill":@"chevron.down.circle.fill"];c.accessoryType=UITableViewCellAccessoryNone;}
   else if(p.section==2&&p.row>0&&p.row-1<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row-1];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
@@ -424,7 +424,7 @@ static BOOL MangoBlankIcon(UIImage *image){
   return c;
  }
  if(p.section==0){c.textLabel.text=@"返回应用列表";c.imageView.image=[UIImage systemImageNamed:@"chevron.backward.circle.fill"];c.accessoryType=UITableViewCellAccessoryNone;return c;}
- NSMutableDictionary *d=[MangoSettings(self.mangoBid) mutableCopy];for(NSString *key in @[@"speed",@"interval"]){id v=MangoPrefsAppOption(self.mangoBid,key,nil);if(v)d[key]=v;}NSArray *titles=@[@"启用当前应用",@"滚动模式",@"滚动速度",@"翻页间隔",@"手势灵敏度"];
+ NSMutableDictionary *d=[MangoSettings(self.mangoBid) mutableCopy];for(NSString *key in @[@"speed",@"interval"]){id v=MangoPrefsAppOption(self.mangoBid,key,nil);if(v)d[key]=v;}NSArray *titles=@[@"启用当前应用",@"滚动模式",@"滚动速度",@"定时与倒计时",@"手势灵敏度"];
  NSArray *symbols=@[@"power",@"rectangle.stack",@"speedometer",@"timer",@"hand.draw"];
  c.textLabel.text=titles[p.row];c.imageView.image=[UIImage systemImageNamed:symbols[p.row]];
  if(p.row==0){UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();sw.on=[d[@"enabled"] boolValue];[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
@@ -578,11 +578,12 @@ static BOOL MangoBlankIcon(UIImage *image){
    [self presentViewController:a animated:YES completion:nil];return;
   }
   NSArray *names=@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"看完再滑"];
-  for(NSInteger j=0;j<5;j++)[a addAction:[UIAlertAction actionWithTitle:names[j] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){MangoSave(bid,@"mode",@(j));[weakSelf.mangoTable reloadData];}]];
+  for(NSInteger j=0;j<5;j++)if(j!=1)[a addAction:[UIAlertAction actionWithTitle:names[j] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){MangoSave(bid,@"mode",@(j));[weakSelf.mangoTable reloadData];}]];
   [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];return;
  }
  NSString *key=@[@"speed",@"interval",@"sensitivity"][p.row-2];double lo=p.row==2?10:p.row==3?2:.5,hi=p.row==2?400:p.row==3?4000:5;
- UIAlertController *a=[UIAlertController alertControllerWithTitle:@[@"滚动速度",@"翻页间隔",@"手势灵敏度"][p.row-2] message:[NSString stringWithFormat:@"允许范围：%g – %g",lo,hi] preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController *a=[UIAlertController alertControllerWithTitle:@[@"滚动速度",@"定时与倒计时",@"手势灵敏度"][p.row-2] message:[NSString stringWithFormat:@"允许范围：%g – %g",lo,hi] preferredStyle:UIAlertControllerStyleAlert];
+ if(p.row==3&&![bid isEqualToString:@"com.ss.iphone.ugc.Aweme"]){id timed=MangoPrefsAppOption(bid,@"timed",nil);BOOL on=timed?[timed boolValue]:[MangoSettings(bid)[@"mode"] integerValue]==1;[a addAction:[UIAlertAction actionWithTitle:on?@"关闭定时翻页":@"开启定时翻页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){if(!on)MangoPrefsAppOption(bid,@"baseMode",@([MangoSettings(bid)[@"mode"] integerValue]==4?4:0));MangoPrefsAppOption(bid,@"timed",@(!on));[weakSelf.mangoTable reloadData];}]];}
  [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.keyboardType=UIKeyboardTypeDecimalPad;f.text=[(MangoPrefsAppOption(bid,key,nil)?:MangoSettings(bid)[key]) description];}];
  __weak UIAlertController *weak=a;
  [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){NSString *input=weak.textFields.firstObject.text?:@"";NSScanner *scanner=[NSScanner scannerWithString:input];double v=0;if(![scanner scanDouble:&v]||!scanner.isAtEnd||!isfinite(v))return;MangoSave(bid,key,@(MAX(lo,MIN(hi,v))));[weakSelf.mangoTable reloadData];}]];

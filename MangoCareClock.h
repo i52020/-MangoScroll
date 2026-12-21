@@ -40,7 +40,7 @@ static NSDictionary *MangoCareClockSettings(void){
 static id MangoCareValue(NSDictionary *d,NSString *key){id v=d[key];return [v isKindOfClass:NSDictionary.class]&&[v[@"MangoDeleted"] boolValue]?nil:v;}
 static NSInteger MangoCareClockMinutes(NSDictionary *d){NSInteger n=[MangoCareValue(d,@"MangoCareMinutes") integerValue];return n>=1&&n<=120?n:20;}
 static void MangoCareClockAdvance(void){
- static CFTimeInterval lastPulse=0;CFTimeInterval now=CACurrentMediaTime();
+ static CFTimeInterval lastPulse=0;static NSString *writer;if(!writer)writer=NSUUID.UUID.UUIDString;CFTimeInterval now=CACurrentMediaTime();
  if(lastPulse>0&&now-lastPulse<.85)return;lastPulse=now;
  // Migrate old preference keys through the existing store once, without changing media or memo data.
  static BOOL migrated=NO;
@@ -54,7 +54,7 @@ static void MangoCareClockAdvance(void){
   NSInteger minutes=MangoCareClockMinutes(config);NSString *revision=MangoCareValue(config,@"MangoCareClockRevision")?:@"";
   BOOL reset=!old||[old[@"off"] boolValue]!=off||[old[@"minutes"] integerValue]!=minutes||![old[@"revision"] isEqual:revision];
   CFTimeInterval prev=[old[@"stamp"] doubleValue],home=[old[@"homeSince"] doubleValue];
-  NSString *prior=old[@"front"]?:@"unknown";BOOL sameBoot=prev>0&&now>=prev;double dt=sameBoot&&now-prev<=3?now-prev:0;
+  NSString *prior=old[@"front"]?:@"unknown";BOOL sameBoot=prev>0&&now>=prev;BOOL sameWriter=[old[@"writer"] isEqual:writer];double dt=sameBoot&&sameWriter&&now-prev<=3?now-prev:0;if(sameBoot&&!sameWriter&&home>0&&[prior isEqual:@"home"]&&[front isEqual:@"home"])home+=now-prev;
   double elapsed=reset?0:MAX(0,[old[@"elapsed"] doubleValue]);BOOL sent=!reset&&[old[@"sent"] boolValue],pending=!reset&&[old[@"pending"] boolValue];
   if(!sameBoot||reset||![prior isEqual:@"home"])home=0;
   if(!reset&&!off&&!(sent&&repeatOff)&&!pending&&dt>0){
@@ -66,7 +66,7 @@ static void MangoCareClockAdvance(void){
   if(off){elapsed=0;sent=NO;pending=NO;}else if(sent&&repeatOff){pending=NO;elapsed=0;}
   else if(elapsed>=limit){elapsed=limit;pending=YES;}
   NSString *phase=off?@"off":sent&&repeatOff?@"done":pending?@"due":MangoCareIsApp(front)||([front isEqual:@"home"]&&now-home<120)?@"running":[front isEqual:@"locked"]?@"locked":[front isEqual:@"home"]?@"homePaused":@"unknown";
-  [s addEntriesFromDictionary:@{@"stamp":@(now),@"front":front,@"homeSince":@(home),@"elapsed":@(elapsed),@"sent":@(sent),@"pending":@(pending),@"off":@(off),@"repeatOff":@(repeatOff),@"minutes":@(minutes),@"revision":revision,@"phase":phase,@"limit":@(limit)}];
+  [s addEntriesFromDictionary:@{@"writer":writer,@"stamp":@(now),@"front":front,@"homeSince":@(home),@"elapsed":@(elapsed),@"sent":@(sent),@"pending":@(pending),@"off":@(off),@"repeatOff":@(repeatOff),@"minutes":@(minutes),@"revision":revision,@"phase":phase,@"limit":@(limit)}];
   if(!MangoCareClockSave(s))MangoDiagEvent(@"关心提醒",@"共享计时保存失败");
  }@finally{flock(fd,LOCK_UN);close(fd);}
 }
@@ -75,14 +75,14 @@ static void MangoCareClockDeliver(void){
  if(![snapshot[@"pending"] boolValue]||[snapshot[@"off"] boolValue])return;
  CFTimeInterval now=CACurrentMediaTime();double stamp=[snapshot[@"stamp"] doubleValue];if(stamp<=0||now<stamp||now-stamp>4)return;
  BOOL desktop=MangoDesktopProcess();
- if(desktop){if(!MangoDesktopVisible()||![snapshot[@"front"] isEqual:@"home"])return;}
+ if(desktop){BOOL home=MangoDesktopVisible()&&[snapshot[@"front"] isEqual:@"home"];BOOL fallback=MangoCareIsApp(snapshot[@"front"])&&[mangoFallbackFront isEqual:snapshot[@"front"]]&&mangoFallbackWindow&&!mangoFallbackWindow.hidden;if(!home&&!fallback)return;}
  else if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||![snapshot[@"front"] isEqual:NSBundle.mainBundle.bundleIdentifier])return;
- UIWindow *w=MangoContentWindow();if(!w||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return;
+ UIWindow *w=desktop&&MangoCareIsApp(snapshot[@"front"])?mangoFallbackWindow:MangoContentWindow();if(!w||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return;
  int fd=MangoCareClockLock();if(fd<0)return;
  @try{
   NSMutableDictionary *s=[[NSDictionary dictionaryWithContentsOfFile:MangoCareClockPath()] mutableCopy];NSDictionary *cfg=MangoCareClockSettings();
   if(!s||!cfg||![s[@"pending"] boolValue]||[MangoCareValue(cfg,@"MangoCareOff") boolValue]||![s[@"front"] isEqual:snapshot[@"front"]]||[s[@"minutes"] integerValue]!=MangoCareClockMinutes(cfg)||![s[@"revision"] isEqual:(MangoCareValue(cfg,@"MangoCareClockRevision")?:@"")]||([s[@"sent"] boolValue]&&[MangoCareValue(cfg,@"MangoCareRepeatOff") boolValue]))return;
-  if(desktop?!MangoDesktopVisible():UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+  if(desktop){if(![MangoCareFront() isEqual:snapshot[@"front"]]||w.hidden)return;}else if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
   mangoCareScheduledShow=YES;@try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;}
   if([mangoReminderBanner isKindOfClass:MangoCareBanner.class]&&mangoReminderBanner.superview){
    [s addEntriesFromDictionary:@{@"elapsed":@0,@"sent":@YES,@"pending":@NO,@"limit":@600,@"lastDelivered":@(NSDate.date.timeIntervalSince1970),@"phase":[s[@"repeatOff"] boolValue]?@"done":@"running",@"stamp":@(CACurrentMediaTime())}];
@@ -113,9 +113,9 @@ static NSString *MangoCareDiagnostics(void){
 @implementation MangoOrdinaryCapsule
 - (void)refreshState{
  BOOL on=MangoOrdinaryEnabled();self.layer.cornerRadius=16;self.clipsToBounds=YES;
- self.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+ self.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];self.titleLabel.numberOfLines=2;self.titleLabel.textAlignment=NSTextAlignmentCenter;
  self.titleLabel.adjustsFontSizeToFitWidth=YES;self.titleLabel.minimumScaleFactor=.85;
- [self setTitle:on?@"看完/倒计时滑动 · 开启":@"看完/倒计时滑动 · 关闭" forState:UIControlStateNormal];
+ [self setTitle:on?@"看完 / 倒计时\n滑动已开启":@"看完 / 倒计时\n滑动已关闭" forState:UIControlStateNormal];
  [self setTitleColor:on?UIColor.whiteColor:[UIColor colorWithRed:.67 green:.24 blue:.44 alpha:1] forState:UIControlStateNormal];
  if(!self.mangoGradient){self.mangoGradient=[CAGradientLayer layer];self.mangoGradient.startPoint=CGPointMake(0,0);self.mangoGradient.endPoint=CGPointMake(1,1);[self.layer insertSublayer:self.mangoGradient atIndex:0];}
  self.mangoGradient.colors=on?@[(id)[UIColor colorWithRed:.96 green:.43 blue:.65 alpha:1].CGColor,(id)[UIColor colorWithRed:.84 green:.29 blue:.53 alpha:1].CGColor]:@[(id)[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.87 blue:.93 alpha:1].CGColor];
@@ -125,5 +125,5 @@ static NSString *MangoCareDiagnostics(void){
 @end
 static UIView *MangoOrdinaryCapsuleRow(MangoOrdinaryCapsule *button){
  UIView *row=[UIView new];button.translatesAutoresizingMaskIntoConstraints=NO;[row addSubview:button];
- [NSLayoutConstraint activateConstraints:@[[row.heightAnchor constraintEqualToConstant:32],[button.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],[button.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],[button.widthAnchor constraintEqualToConstant:180],[button.heightAnchor constraintEqualToConstant:32]]];return row;
+ [NSLayoutConstraint activateConstraints:@[[row.heightAnchor constraintEqualToConstant:38],[button.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],[button.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],[button.widthAnchor constraintLessThanOrEqualToAnchor:row.widthAnchor],[button.widthAnchor constraintEqualToConstant:112],[button.heightAnchor constraintEqualToConstant:36]]];return row;
 }
