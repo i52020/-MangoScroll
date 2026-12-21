@@ -476,7 +476,7 @@ static NSString *MangoMemoManagerSummary(void){
   [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
  
  }else if(self.page==10){
-  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.65 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.66 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   info=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
   [self header:@"运行诊断" sub:@"仅显示运行状态，不包含备忘录正文"];
   UIButton *copy=[UIButton buttonWithType:UIButtonTypeCustom];copy.backgroundColor=[UIColor colorWithRed:.98 green:.61 blue:.77 alpha:1];copy.layer.cornerRadius=13;copy.layer.cornerCurve=kCACornerCurveContinuous;[copy.heightAnchor constraintEqualToConstant:38].active=YES;copy.accessibilityLabel=@"复制完整诊断信息";
@@ -485,7 +485,7 @@ static NSString *MangoMemoManagerSummary(void){
   __weak UIButton *weakCopy=copy;__weak UIImageView *weakIcon=copyIcon;__weak UILabel *weakText=copyText;UIColor *base=copy.backgroundColor,*down=[UIColor colorWithRed:.94 green:.48 blue:.68 alpha:1];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.09 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=down;b.transform=CGAffineTransformMakeScale(.96,.96);} completion:nil];}] forControlEvents:UIControlEventTouchDown];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.15 animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;}];}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
-  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"1.1beta12.65 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];NSUInteger generation=++ws.copyGeneration;
+  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"1.1beta12.66 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];NSUInteger generation=++ws.copyGeneration;
   [UIView performWithoutAnimation:^{weakIcon.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];weakText.text=@"复制成功";b.accessibilityLabel=@"复制成功";[b layoutIfNeeded];}];[UIView animateWithDuration:.24 delay:0 usingSpringWithDamping:.67 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;} completion:nil];
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(ws.copyGeneration==generation&&weakCopy){[UIView performWithoutAnimation:^{weakIcon.image=[UIImage systemImageNamed:@"doc.on.doc"];weakText.text=@"复制完整诊断信息";weakCopy.accessibilityLabel=@"复制完整诊断信息";[weakCopy layoutIfNeeded];}];}});}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:copy];
   [self renderDiagnosticText:info];
@@ -564,8 +564,8 @@ static NSString *MangoMemoManagerSummary(void){
    UIButton *create=[self button:@"＋ 新建" selected:NO block:^{[ws beginMemo:nil];}];create.enabled=items.count<150;create.alpha=create.enabled?1:.45;
    select.enabled=items.count>0;select.alpha=select.enabled?1:.45;
    BOOL expanded=self.memoManager;
-   UIButton *toggle=[self button:expanded?@"收纳／关闭":@"⌄ 展开" selected:expanded block:^{if(ws.memoManager)[ws closePanel];else [ws openMemoManager];}];
-   toggle.enabled=expanded||items.count>0;toggle.alpha=toggle.enabled?1:.45;toggle.accessibilityLabel=expanded?@"轻点收纳，长按关闭全部备忘录设置":@"展开全部备忘录窗口";if(expanded){UILongPressGestureRecognizer *longPress=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(closeAllMemoSettings:)];[toggle addGestureRecognizer:longPress];}
+   UIButton *toggle=[self button:expanded?@"⌃ 收纳":@"⌄ 展开" selected:expanded block:^{if(ws.memoManager)[ws closePanel];else [ws openMemoManager];}];
+   toggle.enabled=expanded||items.count>0;toggle.alpha=toggle.enabled?1:.45;toggle.accessibilityLabel=expanded?@"收纳备忘录列表":@"展开全部备忘录窗口";toggle.accessibilityHint=expanded?@"返回紧凑列表，右上角关闭全部设置":@"打开完整备忘录列表";
    for(UIButton *b in @[select,del,create,toggle]){b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];b.titleLabel.minimumScaleFactor=.75;b.layer.cornerRadius=11;b.layer.borderWidth=.65;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.8].CGColor;}
    UIStackView *toolbar=[[UIStackView alloc]initWithArrangedSubviews:@[select,del,create,toggle]];toolbar.axis=UILayoutConstraintAxisHorizontal;toolbar.spacing=4;toolbar.distribution=UIStackViewDistributionFillEqually;[self.stack addArrangedSubview:toolbar];
   }else if(items.count<150){[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];}

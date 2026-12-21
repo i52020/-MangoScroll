@@ -28,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.65"
+#define MANGO_INSTALL_VERSION @"1.1beta12.66"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1622,12 +1622,44 @@ static BOOL MangoImageEditClass(id obj){
  for(NSString *s in @[@"phpickerviewcontroller",@"photopicker",@"photoedit",@"imageedit",@"photoeditor",@"imageeditor",@"photocrop",@"imagecrop",@"cropview",@"cropcontroller",@"pucrop",@"puadjustment",@"pueediting",@"puediting",@"piedit",@"peediting",@"markupview",@"markupcontroller",@"pumarkup",@"pxphotoedit"])if([n containsString:s])return YES;
  return NO;
 }
+// Native transient menus own their interaction and key-window lifecycle.
+// Do not traverse, reparent or relayout app content while one is presented.
+static CFTimeInterval mangoNativeMenuUntil=0;
+static BOOL mangoNativeMenuWasActive=NO;
+static BOOL MangoNativeMenuClass(id obj){
+ if(!obj)return NO;NSString *n=NSStringFromClass([obj class]).lowercaseString;
+ for(NSString *k in @[@"mmmenuwindow",@"mmmenupopup",@"mmmessagecontextmenu",@"uicalloutbar",@"uieditmenu",@"uicontextmenu",@"contextmenupresentation",@"contextmenuwindow",@"_uimenuwindow",@"uitextselection",@"textselectionview",@"textselectionhandle",@"textloupe",@"selectiongrabber",@"textmagnifier",@"mmtextselect",@"mmselecttext"])if([n containsString:k])return YES;
+ return NO;
+}
+static BOOL MangoNativeMenuActive(void){
+ BOOL visible=NO;
+ for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
+  if(![scene isKindOfClass:UIWindowScene.class]||scene.activationState==UISceneActivationStateBackground||scene.activationState==UISceneActivationStateUnattached)continue;
+  for(UIWindow *w in ((UIWindowScene *)scene).windows){
+   if(w.hidden||w.alpha<.01)continue;
+   if(MangoNativeMenuClass(w)||MangoNativeMenuClass(w.rootViewController)){visible=YES;break;}
+  }if(visible)break;
+ }
+ CFTimeInterval now=CACurrentMediaTime();if(visible)mangoNativeMenuUntil=now+.30;
+ BOOL menuProtected=visible||now<mangoNativeMenuUntil;
+ if(menuProtected!=mangoNativeMenuWasActive){mangoNativeMenuWasActive=menuProtected;MangoDiagEvent(@"原生交互保护",menuProtected?@"原生菜单活动 · 暂停芒果刷新":@"原生菜单退出 · 恢复悬浮，不自动启动滑动");}
+ return menuProtected;
+}
+static BOOL MangoNativeMenuTouch(UIEvent *event){
+ if(MangoNativeMenuActive())return YES;
+ if(event.type!=UIEventTypeTouches)return NO;
+ for(UITouch *t in event.allTouches){
+  if(MangoNativeMenuClass(t.window))return YES;
+  for(UIView *v=t.view;v;v=v.superview)if(MangoNativeMenuClass(v))return YES;
+ }
+ return NO;
+}
 static BOOL MangoWechatSelectionClass(id obj){
- if(!MangoWechatProcess()||!obj)return NO;NSString *n=NSStringFromClass([obj class]).lowercaseString;
+ if(!MangoWechatProcess()||!obj)return NO;if(MangoNativeMenuClass(obj))return YES;NSString *n=NSStringFromClass([obj class]).lowercaseString;
  for(NSString *k in @[@"textselection",@"textloupe",@"selectionhandle",@"selectiongrabber",@"textmagnifier",@"editmenu",@"uicalloutbar",@"uicontextmenu",@"contextmenupresentation",@"mmmenupopup",@"mmtextselect",@"mmselecttext",@"mmmessagecontextmenu"])if([n containsString:k])return YES;return NO;
 }
 static BOOL MangoWechatSelectionWindow(UIWindow *w){
- if(!MangoWechatProcess()||!w)return NO;for(UIWindow *win in w.windowScene.windows){if(win.hidden||win.alpha<.01)continue;NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:win];NSUInteger count=0;while(q.count&&count++<900){UIView *v=q.lastObject;[q removeLastObject];if(v.hidden||v.alpha<.01)continue;if(MangoWechatSelectionClass(v)&&v.window&&MangoVisibleOnPage(v))return YES;[q addObjectsFromArray:v.subviews];}}return NO;
+ if(!MangoWechatProcess()||!w)return NO;if(MangoNativeMenuActive())return YES;for(UIWindow *win in w.windowScene.windows){if(win.hidden||win.alpha<.01)continue;NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:win];NSUInteger count=0;while(q.count&&count++<900){UIView *v=q.lastObject;[q removeLastObject];if(v.hidden||v.alpha<.01)continue;if(MangoWechatSelectionClass(v)&&v.window&&MangoVisibleOnPage(v))return YES;[q addObjectsFromArray:v.subviews];}}return NO;
 }
 static BOOL MangoEditingSurface(UIView *v){
  if(MangoQuickPanelView(v))return YES;
@@ -1866,9 +1898,13 @@ static UIViewController *MangoFlutterOwner(UIView *host){
  }return nil;
 }
 static SEL MangoFlutterDispatchSelector(UIViewController *c){
- SEL sel=NSSelectorFromString(@"dispatchTouches:pointerPhaseOverride:event:");NSMethodSignature *sig=[c methodSignatureForSelector:sel];
- if(!sig||![c respondsToSelector:sel]||sig.numberOfArguments!=5||sig.methodReturnType[0]!='v'||[sig getArgumentTypeAtIndex:2][0]!='@'||[sig getArgumentTypeAtIndex:3][0]!='^'||[sig getArgumentTypeAtIndex:4][0]!='@')return NULL;
- return sel;
+ // WeChat 8.0.81 reports the older pointerDataChangeOverride selector.
+ // Both Flutter variants take an optional pointer override; NULL lets the
+ // embedder derive phase from the touch, never guess enum values or layout.
+ for(NSString *name in @[@"dispatchTouches:pointerDataChangeOverride:event:",@"dispatchTouches:pointerPhaseOverride:event:"]){
+  SEL sel=NSSelectorFromString(name);NSMethodSignature *sig=[c methodSignatureForSelector:sel];
+  if(sig&&[c respondsToSelector:sel]&&sig.numberOfArguments==5&&sig.methodReturnType[0]=='v'&&[sig getArgumentTypeAtIndex:2][0]=='@'&&[sig getArgumentTypeAtIndex:3][0]=='^'&&[sig getArgumentTypeAtIndex:4][0]=='@')return sel;
+ }return NULL;
 }
 static BOOL MangoFlutterDeliver(UIViewController *c,MangoFlutterTouchSample *sample,UITouchPhase phase){
  SEL sel=MangoFlutterDispatchSelector(c);if(!sel||!sample)return NO;sample.phase=phase;sample.timestamp=CACurrentMediaTime();
@@ -1918,7 +1954,7 @@ static BOOL MangoFlutterStep(UIView *host,CGFloat delta){
  if(!mangoFlutterSample){
   CGPoint p;if(!MangoHostFrontPoint(host,&p))return NO;
   MangoFlutterTouchSample *sample=[MangoFlutterTouchSample new];sample.host=host;sample.point=p;sample.previous=p;mangoFlutterSample=sample;mangoFlutterController=c;
-  if(!MangoFlutterDeliver(c,sample,UITouchPhaseBegan))return NO;
+  if(!MangoFlutterDeliver(c,sample,UITouchPhaseBegan)){mangoFlutterSample=nil;mangoFlutterController=nil;return NO;}
   // Cross the framework's drag threshold promptly; subsequent motion uses the configured speed.
   dy=dy<0?MIN(dy,-24):MAX(dy,24);
   MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"Flutter %@ 指针起始（实际页面位移待验证）",NSStringFromClass(c.class)]);
@@ -3605,14 +3641,14 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
 }
 @implementation MangoScrollDriver
 - (BOOL)startCustom:(UIView *)host direction:(CGFloat)sign{
- if(!host||!host.window||MangoEditingWindow(host.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
+ if(!host||!host.window||MangoNativeMenuActive()||MangoEditingWindow(host.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return NO;
- BOOL paged=!MangoCustomCanStep(host);stop();mangoCustomHost=host;mangoCustomPaged=paged;direction=sign;speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));mode=paged?1:0;startedAt=CACurrentMediaTime();mangoCustomLast=startedAt;mangoCustomNext=startedAt+.12;mangoCustomEngine=MangoCoreEngine(host);MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(host));if(mangoCustomEngine)MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(mangoCustomEngine));UIViewController *flutter=MangoFlutterOwner(host);if(MangoWechatProcess())MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"Flutter owner=%@ pointerDispatch=%d · %@",flutter?NSStringFromClass(flutter.class):@"无",MangoFlutterDispatchSelector(flutter)!=NULL,MangoCustomMethodReport(flutter)]);
+ BOOL paged=!MangoCustomCanStep(host);stop();mangoCustomHost=host;mangoCustomPaged=paged;direction=sign;speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));mode=paged?1:0;startedAt=CACurrentMediaTime();mangoCustomLast=startedAt;mangoCustomNext=startedAt+.12;mangoCustomEngine=MangoCoreEngine(host);MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(host));if(mangoCustomEngine)MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(mangoCustomEngine));UIViewController *flutter=MangoFlutterOwner(host);if(MangoWechatProcess()){SEL selected=MangoFlutterDispatchSelector(flutter);SEL old=NSSelectorFromString(@"dispatchTouches:pointerDataChangeOverride:event:");Method m=flutter?class_getInstanceMethod(flutter.class,old):NULL;MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"Flutter owner=%@ pointerDispatch=%d selector=%@ ABI=%s · %@",flutter?NSStringFromClass(flutter.class):@"无",selected!=NULL,selected?NSStringFromSelector(selected):@"无",m?method_getTypeEncoding(m):"none",MangoCustomMethodReport(flutter)]);}
  mangoDisplayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];[mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
  mangoGestureStatus=[NSString stringWithFormat:@"自定义容器 %@ · %@",NSStringFromClass(host.class),paged?@"辅助滚动首步待执行":@"连续接口签名匹配，实际位移待验证"];MangoDiagEvent(@"通用滚动",mangoGestureStatus);return YES;
 }
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
- if(MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
+ if(MangoNativeMenuActive()||MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(MangoKuaishou()&&!axisX&&v.window){UIScrollView *feed=MangoKSForegroundFeed(v.window);if(feed)v=feed;}
  if(MangoDouyin()&&!axisX&&sign>0&&v.window&&!MangoGridSurface(v)&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(!owner&&MangoDouyinFeedSurface(v))owner=MangoWatchFeedAtCenter(v.window);if(owner)v=owner;if([NSStringFromClass(v.class) isEqualToString:@"UIScrollView"]&&MangoDouyinMode(v)==4&&!MangoAWECenterCell(MangoAWECurrentCell(v),v)){mangoAWELastStart=@"已排除内部滚动容器，未确认视频信息流";return NO;}}
@@ -3681,6 +3717,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
 }
 - (void)tick:(CADisplayLink *)s{
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){MangoSuspendForeground();return;}
+ if(MangoNativeMenuActive()){stop();return;}
  if(mangoCustomHost){UIView *host=mangoCustomHost;UIWindow *w=host.window;if(!w||!MangoVisibleOnPage(host)||MangoEditingWindow(w)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){stop();mangoGestureStatus=@"自定义页面离开或原生菜单保护";return;}if(s.timestamp>=mangoFrontCheck){mangoFrontCheck=s.timestamp+.25;if(!MangoHostFrontPoint(host,NULL)){stop();mangoGestureStatus=@"自定义容器已被其他页面覆盖";return;}}MangoCareTick(s.timestamp,w);if(s.timestamp<mangoCustomNext)return;CGFloat dt=MIN(.1,MAX(.01,s.timestamp-mangoCustomLast));mangoCustomLast=s.timestamp;mangoCustomNext=s.timestamp+(mangoCustomPaged?interval:0);if(!MangoCustomStep(host,direction*(mangoCustomPaged?1:speed*dt),mangoCustomPaged)){mangoGestureStatus=@"自定义滚动接口不可用或已到边界";MangoDiagEvent(@"通用滚动",mangoGestureStatus);stop();}return;}
  if(mangoSharePendingToken){
   if(mangoSharePendingToken==mangoShareProbeGeneration&&MangoShareReady()&&CACurrentMediaTime()<mangoSharePendingUntil)return;
@@ -5059,7 +5096,7 @@ static BOOL MangoRectValid(CGRect r){
  if(![mangoDiagEdgeState isEqualToString:state]){mangoDiagEdgeState=state;MangoDiagEvent(@"芒果悬浮",state);}
 }
 - (void)place:(UIWindow *)w {
- if(!w||!self.button)return;
+ if(!w||!self.button||(!MangoDesktopProcess()&&MangoNativeMenuActive()))return;
  CGRect r=[self safeBounds:w];
  BOOL compact=!self.desktopExpanded;
  CGFloat width=compact?22:48,height=compact?48:48;
@@ -5084,6 +5121,7 @@ static BOOL MangoRectValid(CGRect r){
  NSUInteger token=++self.collapseToken;self.collapseDeadline=CACurrentMediaTime()+3;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   if(token!=self.collapseToken||!self.eligible)return;
+  if(!MangoDesktopProcess()&&MangoNativeMenuActive())return;
   if(self.edgeDragging||self.button.tracking){[self scheduleCollapse];return;}
   self.collapseDeadline=0;self.desktopExpanded=NO;
   UIWindow *w=self.button.window;
@@ -5101,7 +5139,7 @@ static BOOL MangoRectValid(CGRect r){
  MangoUnlockOverlay();
 }
 - (void)interaction{
- if(!self.eligible||self.applicationSuspended)return;
+ if(!self.eligible||self.applicationSuspended||(!MangoDesktopProcess()&&MangoNativeMenuActive()))return;
  if(!MangoDesktopProcess()&&MangoReadOwner()!=(uint64_t)getpid()){
   if(MangoClaimOwner()){self.desktopExpanded=YES;[self scheduleCollapse];}
   [self refresh];
@@ -5136,6 +5174,7 @@ static BOOL MangoRectValid(CGRect r){
   self.keyboardFrameKnown=MangoRectValid(frame);self.keyboardScreenFrame=frame;
  }
  UIWindow *w=self.button.window;
+ if(!MangoDesktopProcess()&&MangoNativeMenuActive())return;
  if(w)[self place:w];
  [self refresh];
 }
@@ -5153,6 +5192,11 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)refreshOnce {
  BOOL desktop=MangoDesktopProcess();
+ if(!desktop&&MangoNativeMenuActive()){
+  if(mangoDisplayLink)stop();
+  mangoForegroundSession=nil;mangoManualContinuation=nil;mangoGestureAllowed=NO;mangoTrackedTouch=nil;
+  return;
+ }
  UIWindow *content=MangoContentWindow();
  BOOL allowed=NO;
  if(desktop){
@@ -5307,7 +5351,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.65 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.66 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
@@ -5343,6 +5387,9 @@ static BOOL MangoRectValid(CGRect r){
 static MangoEdge *edge;
 static void MangoInstallPan(UIScrollView *view){
  if(!view||!view.window||!driver)return;
+ // WeChat uses the passive event observer only: never attach additional actions
+ // to its native recognizers, including menu/selection recognizers.
+ if(MangoWechatProcess()||MangoNativeMenuActive())return;
  UIPanGestureRecognizer *pan=view.panGestureRecognizer;
  if(MangoTelegramScroller(view)){
   if(!mangoPanOwners)mangoPanOwners=[NSMapTable weakToWeakObjectsMapTable];
@@ -5378,7 +5425,7 @@ static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *c
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated{
  %orig;
- if(MangoIsSettings()||MangoTelegramProcess()||MangoWechatProcess()){
+ if(MangoIsSettings()||MangoTelegramProcess()){
   UIView *view=self.viewIfLoaded;
   if(view.window){NSUInteger count=0;MangoInstallSettingsPans(view,0,&count);}
  }
@@ -5518,9 +5565,15 @@ static void MangoBeginTouch(UITouch *t){
  mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
 }
 typedef struct { BOOL ended; BOOL hudEnded; CGPoint delta; CGPoint velocity; NSUInteger generation; } MangoTouchResult;
+static void MangoYieldNativeMenu(void){
+ if(mangoDisplayLink)stop();
+ if(mangoGestureAllowed||mangoTrackedTouch||mangoManualContinuation)gestureGeneration++;
+ mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;mangoForegroundSession=nil;mangoStopTouch=NO;
+}
 static MangoTouchResult MangoObserve(UIEvent *event){
  MangoTouchResult result={0};
  if(event.type!=UIEventTypeTouches)return result;
+ if(MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return result;}
  if(MangoMemoTouchEvent(event)){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return result;}
  NSSet<UITouch *> *touches=event.allTouches;
  NSUInteger live=0;
@@ -5560,6 +5613,7 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  return result;
 }
 static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
+ if(MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}
  if(MangoMemoTouchEvent(event)){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(result.hudEnded){mangoHUDTouchPending=NO;mangoHUDTouch=nil;}
  if(event.type==UIEventTypeTouches&&event.allTouches.count==1){
@@ -5591,24 +5645,24 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
  return %orig;
 }
 - (void)sendEvent:(UIEvent *)event{
- BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};
- if(outer){
+ BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};BOOL nativeMenu=outer&&MangoNativeMenuTouch(event);
+ if(outer&&!nativeMenu){
   result=MangoObserve(event);
   if(MangoShareFeatureEnabled&&MangoDouyin()&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&event.allTouches.anyObject.phase==UITouchPhaseEnded)mangoShareDispatchTouchEvent=event;
  }
  @try{%orig;}@finally{if(outer)mangoShareDispatchTouchEvent=nil;mangoDispatchDepth--;}
- if(outer){MangoPulseEvent(event);MangoAfterEvent(event,result);}
+ if(outer){if(nativeMenu||MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}MangoPulseEvent(event);MangoAfterEvent(event,result);}
 }
 %end
 %hook UIWindow
 - (void)sendEvent:(UIEvent *)event{
- BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};
- if(outer){
+ BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};BOOL nativeMenu=outer&&MangoNativeMenuTouch(event);
+ if(outer&&!nativeMenu){
   result=MangoObserve(event);
   if(MangoShareFeatureEnabled&&MangoDouyin()&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&event.allTouches.anyObject.phase==UITouchPhaseEnded)mangoShareDispatchTouchEvent=event;
  }
  @try{%orig;}@finally{if(outer)mangoShareDispatchTouchEvent=nil;mangoDispatchDepth--;}
- if(outer){MangoPulseEvent(event);MangoAfterEvent(event,result);}
+ if(outer){if(nativeMenu||MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}MangoPulseEvent(event);MangoAfterEvent(event,result);}
 }
 %end
 // Optional, Douyin-only SDK hook. If the class is not loaded, leave all other code unchanged.
@@ -5698,6 +5752,7 @@ static void MangoInstallTT(void){
   for(NSNotificationName name in @[UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
     UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;
+    if(!MangoDesktopProcess()&&MangoNativeMenuClass(w)){mangoNativeMenuUntil=CACurrentMediaTime()+.30;MangoYieldNativeMenu();}
     MangoDiagEvent(@"状态栏观察",[NSString stringWithFormat:@"%@ · %@",[n.name isEqualToString:UIWindowDidBecomeKeyNotification]?@"成为主窗口":@"退出主窗口",MangoDiagWindow(w)]);
    }];
   }

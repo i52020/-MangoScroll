@@ -2,23 +2,23 @@
 """Validate and embed the existing offline JPEGs. Never download during builds."""
 import base64, pathlib, sys, hashlib, urllib.parse, tempfile, subprocess
 dest = pathlib.Path("layout/Library/Application Support/MangoScroll/Backgrounds")
-count = 33
+count = 38
 # Public-domain source pages checked before selection; keep all original IDs immutable.
 new_photos = [
-    ("Stanton Mountain reflected in Lake McDonald.jpg", "GlacierNPS"),
-    ("Iceberg Lake Glacier National Park USA.jpg", "National Park Service"),
-    ("Spring Sunset over Glacier National Park (48490364537).jpg", "GlacierNPS"),
-    ("Late Winter Light on Chief Mountain (54002745435).jpg", "GlacierNPS"),
-    ("El Capitan In Yosemite National Park.jpg", "US federal government"),
+    ("Swiftcurrent Lake and Mount Wilbur.jpg", "National Park Service"),
+    ("Upper Two Medicine Lake and Lone Walker Mountain.jpg", "National Park Service"),
+    ("Lower Quartz Lake.jpg", "Dan Restivo, NPS"),
+    ("Glacier Avalanche Lake.jpg", "Smack"),
+    ("Yosemite Falls, 10-2014.jpg", "Alex Demas, USGS"),
 ]
 if "--add-photos" in sys.argv:
-    for i in range(1,29):
+    for i in range(1,34):
         if not (dest / f"memo-{i:02}.jpg").is_file():
             raise RuntimeError("Missing original asset: " + str(i))
     credits = dest / "CREDITS.txt"
     credit_text = credits.read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as td:
-        for i, (name, author) in enumerate(new_photos,29):
+        for i, (name, author) in enumerate(new_photos,34):
             out = dest / f"memo-{i:02}.jpg"
             file_name = name.replace(" ", "_")
             quoted = urllib.parse.quote(file_name)
@@ -33,7 +33,7 @@ if "--add-photos" in sys.argv:
     credits.write_text(credit_text,encoding="utf-8")
 expected = [dest / f"memo-{i+1:02}.jpg" for i in range(count)]
 if set(dest.glob("memo-*.jpg")) != set(expected):
-    raise RuntimeError("Expected exactly 33 numbered offline photographs")
+    raise RuntimeError("Expected exactly 38 numbered offline photographs")
 if not (dest / "CREDITS.txt").is_file():
     raise RuntimeError("Missing photo attribution file")
 header = ["// Generated from verified local JPEG assets.", "static NSString *MangoMemoPhotoBase64(NSUInteger index){", " switch(index){"]
