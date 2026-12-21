@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.62
+# MangoScroll 1.1beta12.63
 
 Beta12.56: original eight offline photographs retained; expansion deferred, stable card position counters, four-row independent memo list and fixed expand/collapse control, return rail from center to bottom, and foreground direct type-0 video-ad model fallback when a player is visible. Device validation pending.
 
@@ -323,7 +323,12 @@ Beta12.58: compact memo list uses a dedicated scroll viewport with explicit cont
 
 Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecycle lock, nonanimated manager presentation and dismissal, recovery for unattached presentations, and bounded process-local runtime diagnostics (100 events, millisecond timestamps, no memo contents). Includes manager lifecycle, scroll geometry and gestures, overlay and keyboard observations, reminder timer transitions and public window/status-bar observations. Device validation pending; process restart clears event history. Original eight images retained.
 
-### 1.1beta12.62
+### 1.1beta12.63
 - Reuse the exact 18 existing photo assets; both architectures consume one verified offline resource set.
 - Care media categories, immediate no-media return, simplified text library entry, single-icon copy feedback and dynamic floating-edge label.
 - WeChat native article/timeline pan fallback and Telegram hidden scroller discovery/diagnostics; device validation pending.
+
+### 1.1beta12.63
+- WeChat selection protection and vertical gesture handling; experimental CoreList/Flutter runtime-checked scroll adapter with accessibility paging fallback; device verification required.
+- Distinct care card layouts and visual preview; clearer media settings, larger fixed memo actions, video aspect handling.
+- Add five CC0 female portrait assets (19–23), preserve 1–18, shared offline prepare job.

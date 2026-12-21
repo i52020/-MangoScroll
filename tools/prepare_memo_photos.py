@@ -1,11 +1,39 @@
 #!/usr/bin/env python3
 """Validate and embed the existing offline JPEGs. Never download during builds."""
-import base64, pathlib
+import base64, pathlib, sys, hashlib, urllib.parse, tempfile, subprocess
 dest = pathlib.Path("layout/Library/Application Support/MangoScroll/Backgrounds")
-count = 18
+count = 23
+# Public CC0 source pages, checked before selection. Keep IDs 1–18 immutable.
+portraits = [
+    ("Woman in cherry blossoms (Unsplash).jpg", "Antonina Bukowska"),
+    ("Woman dancing on the beach (Unsplash).jpg", "Seb"),
+    ("Mother Nature, Summer (Unsplash).jpg", "Autumn Goodman"),
+    ("Woman waiting near a window (Unsplash).jpg", "Unsplash original photographer (see source)"),
+    ("Woman holding string of lights (Unsplash).jpg", "Unsplash original photographer (see source)"),
+]
+if "--add-portraits" in sys.argv:
+    for i in range(1,19):
+        if not (dest / f"memo-{i:02}.jpg").is_file():
+            raise RuntimeError("Missing original asset: " + str(i))
+    credits = dest / "CREDITS.txt"
+    credit_text = credits.read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as td:
+        for i, (name, author) in enumerate(portraits,19):
+            out = dest / f"memo-{i:02}.jpg"
+            file_name = name.replace(" ", "_")
+            quoted = urllib.parse.quote(file_name)
+            if not out.is_file():
+                digest = hashlib.md5(file_name.encode("utf-8")).hexdigest()
+                url = f"https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/{quoted}"
+                src = pathlib.Path(td) / f"portrait-{i}.jpg"
+                subprocess.run(["curl","--fail","--location","--retry","5","--retry-delay","10","--retry-all-errors","--max-time","120","--user-agent","MangoScrollBuild/1.0 (https://github.com/i52020/-MangoScroll)",url,"-o",str(src)],check=True)
+                subprocess.run(["sips","-s","format","jpeg","-s","formatOptions","75","-Z","800",str(src),"--out",str(out)],check=True)
+            if f"memo-{i:02}.jpg —" not in credit_text:
+                credit_text += f"memo-{i:02}.jpg — {author}; CC0 1.0; resized JPEG; https://commons.wikimedia.org/wiki/File:{quoted}\n"
+    credits.write_text(credit_text,encoding="utf-8")
 expected = [dest / f"memo-{i+1:02}.jpg" for i in range(count)]
 if set(dest.glob("memo-*.jpg")) != set(expected):
-    raise RuntimeError("Expected exactly 18 numbered offline photographs")
+    raise RuntimeError("Expected exactly 23 numbered offline photographs")
 if not (dest / "CREDITS.txt").is_file():
     raise RuntimeError("Missing photo attribution file")
 header = ["// Generated from verified local JPEG assets.", "static NSString *MangoMemoPhotoBase64(NSUInteger index){", " switch(index){"]

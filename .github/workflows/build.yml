@@ -1,4 +1,4 @@
-name: 芒果自动滑动 1.1beta12.62 编译
+name: 芒果自动滑动 1.1beta12.63 编译
 
 on:
   push:
@@ -10,49 +10,15 @@ permissions:
 
 jobs:
   prepare:
-    name: Reuse and persist verified offline photographs
-    runs-on: ubuntu-latest
+    name: Prepare and persist 23 offline photographs
+    runs-on: macos-15
     permissions:
       contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v4
-      - name: Check local photo assets
-        id: photos
-        shell: bash
-        run: |
-          set -euo pipefail
-          dest='layout/Library/Application Support/MangoScroll/Backgrounds'
-          if [ -d "$dest" ] && [ "$(find "$dest" -name 'memo-*.jpg' | wc -l | tr -d ' ')" = 18 ] && [ -f "$dest/CREDITS.txt" ]; then
-            echo 'seed=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'seed=true' >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/download-artifact@v4
-        if: steps.photos.outputs.seed == 'true'
-        with:
-          name: MangoScroll-1.1beta12.61-rootless
-          run-id: 50711139363
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/memo-seed
-      - name: Recover the original 18 JPEGs
-        if: steps.photos.outputs.seed == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          debs=("$RUNNER_TEMP"/memo-seed/*.deb)
-          test "${#debs[@]}" = 1
-          echo "de9f2e3af6708689c9e886a4d8e0ca49e9cdb74f8ed9473643fb005736b77458  ${debs[0]}" | sha256sum -c -
-          dpkg-deb -x "${debs[0]}" "$RUNNER_TEMP/memo-seed-extract"
-          src="$RUNNER_TEMP/memo-seed-extract/var/jb/Library/Application Support/MangoScroll/Backgrounds"
-          dest='layout/Library/Application Support/MangoScroll/Backgrounds'
-          mkdir -p "$dest"
-          cp "$src"/memo-*.jpg "$src/CREDITS.txt" "$dest/"
-      - name: Validate local resources
-        run: python3 tools/prepare_memo_photos.py
-      - name: Persist recovered assets in the repository
-        if: steps.photos.outputs.seed == 'true' && github.ref == 'refs/heads/main'
+      - name: Add only missing portrait assets
+        run: python3 tools/prepare_memo_photos.py --add-portraits
+      - name: Persist new portraits in repository
         shell: bash
         run: |
           set -euo pipefail
@@ -61,7 +27,7 @@ jobs:
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -m 'Persist 18 verified offline memo photos from beta12.61'
+            git commit -m 'Persist five CC0 portrait assets for beta12.63'
             git push origin HEAD:refs/heads/main
           fi
       - uses: actions/upload-artifact@v4
@@ -124,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/prepare_memo_photos.py
-          test "$(find 'layout/Library/Application Support/MangoScroll/Backgrounds' -name 'memo-*.jpg' | wc -l | tr -d ' ')" = 18
+          test "$(find 'layout/Library/Application Support/MangoScroll/Backgrounds' -name 'memo-*.jpg' | wc -l | tr -d ' ')" = 23
       - name: Validate project plists
         run: |
           plutil -lint MangoScroll.plist prefs/Resources/Info.plist prefs/Resources/Community.plist layout/Library/PreferenceLoader/Preferences/MangoScrollPrefs.plist
@@ -154,17 +120,17 @@ jobs:
           test -x "$scripts/postrm"
           sh -n "$scripts/postinst"
           sh -n "$scripts/postrm"
-          grep -F '1.1beta12.62' "$scripts/postinst"
+          grep -F '1.1beta12.63' "$scripts/postinst"
           test "$(dpkg-deb -f "$deb" Package)" = com.mango.scroll
           test "$(dpkg-deb -f "$deb" Name)" = "芒果自动滑动"
           test "$(dpkg-deb -f "$deb" Description)" = "Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
-          test "$version" = "1.1beta12.62"
+          test "$version" = "1.1beta12.63"
           dpkg-deb -c "$deb"
           dpkg-deb -c "$deb" | grep -F "Library/libSandy/com.mango.scroll.carememo.plist"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
-          test "$(find "$RUNNER_TEMP/package" -path '*/MangoScroll/Backgrounds/memo-*.jpg' | wc -l | tr -d ' ')" = 18
+          test "$(find "$RUNNER_TEMP/package" -path '*/MangoScroll/Backgrounds/memo-*.jpg' | wc -l | tr -d ' ')" = 23
           test -n "$(find "$RUNNER_TEMP/package" -path '*/MangoScroll/Backgrounds/CREDITS.txt' -print -quit)"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
           find "$RUNNER_TEMP/package" -name MangoScrollPrefs.bundle -print | grep .
@@ -178,6 +144,6 @@ jobs:
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoScroll-1.1beta12.62-${{ matrix.scheme }}
+          name: MangoScroll-1.1beta12.63-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
