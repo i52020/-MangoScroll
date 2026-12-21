@@ -1,6 +1,6 @@
-# MangoScroll 2.0.3
+# MangoScroll 2.0.4
 
-### 2.0.3
+### 2.0.4
 
 - Shared mode visibility, card focus and elastic gestures, close on diagnostic copy, foreground container and media ownership checks, improved Kuaishou photo detection, isolated care overlay and shared reminder handoff.
 
@@ -362,3 +362,9 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - First custom scroll step after 120ms, inspect actual CoreList engine runtime signatures and Flutter accessibility scroll nodes; report outcomes. Continuous scrolling is not confirmed on device.
 - Return to care settings on successful media selection. Memo list media thumbnails, three shared memo themes (classic, journal, gallery) for regular and expanded reminders; preserve data and interactions.
 - Five additional CC0 portraits (24–28); keep all earlier numbered assets.
+
+
+## 2.0.4
+- Free, staggered care cards on a touch-through canvas; persisted card positions during handoff.
+- Compact pinned reminder controls and integrated test actions; preserve original reminder functions.
+- Kuaishou foreground feed/list priority and native horizontal navigation protection.
