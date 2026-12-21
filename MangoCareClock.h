@@ -106,24 +106,58 @@ static NSString *MangoCareDiagnostics(void){
  NSDictionary *s=MangoCareClockState();double home=[s[@"homeSince"] doubleValue];
  return [NSString stringWithFormat:@"\n关心提醒：%@\n全局状态=%@ · 前台=%@ · 累计 %.0fs / %.0fs · 桌面 %.0fs · 上次提醒 %.0f · 共享状态=%@",MangoCareStatusText(),s[@"phase"]?:@"无",s[@"front"]?:@"无",[s[@"elapsed"] doubleValue],[s[@"limit"] doubleValue],home>0?MAX(0,[s[@"stamp"] doubleValue]-home):0,[s[@"lastDelivered"] doubleValue],s?@"已读取":@"未读取"];
 }
-@interface MangoOrdinaryCapsule : UIButton
-@property(nonatomic,strong) CAGradientLayer *mangoGradient;
+@interface MangoSlideMenuController : UIViewController
+@property(nonatomic,strong) NSArray<MangoGlassToggle *> *toggles;
+@end
+@implementation MangoSlideMenuController
+- (void)viewDidLoad{
+ [super viewDidLoad];self.view.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.98 alpha:1];
+ NSArray *names=@[@"连续滑动",@"看完再滑",@"图文倒计时",@"动图倒计时",@"定时滑动",@"小说自动翻页"];
+ NSArray *keys=@[@"continuous",@"watch",@"photo",@"gif",@"timed",@"novel"];
+ UIStackView *stack=[UIStackView new];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=2;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
+ UILabel *title=[UILabel new];title.text=@"滑动功能";title.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];title.textColor=[UIColor colorWithRed:.57 green:.22 blue:.40 alpha:1];[stack addArrangedSubview:title];
+ NSMutableArray *controls=[NSMutableArray array];for(NSUInteger i=0;i<names.count;i++){
+ UILabel *label=[UILabel new];label.text=names[i];label.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];label.textColor=[UIColor colorWithRed:.44 green:.24 blue:.36 alpha:1];
+ MangoGlassToggle *sw=[MangoGlassToggle new];sw.on=MangoSlideFeatureEnabled(keys[i]);sw.enabled=MangoPluginEnabled()&&MangoOrdinaryEnabled();sw.accessibilityLabel=names[i];[sw setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];NSString *key=keys[i];
+ [sw addAction:[UIAction actionWithHandler:^(UIAction *a){UISwitch *sender=(UISwitch *)a.sender;MangoSetSlideFeature(key,sender.on);sender.on=MangoSlideFeatureEnabled(key);}] forControlEvents:UIControlEventValueChanged];
+ UIStackView *row=[[UIStackView alloc]initWithArrangedSubviews:@[label,sw]];row.alignment=UIStackViewAlignmentCenter;row.spacing=4;[row.heightAnchor constraintEqualToConstant:35].active=YES;[stack addArrangedSubview:row];[controls addObject:sw];
+ }
+ self.toggles=controls;[NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],[stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12],[stack.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:10],[stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.bottomAnchor constant:-8]]];[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshSlideChoices) name:@"MangoScroll.SlideStateChanged" object:nil];
+}
+- (void)refreshSlideChoices{NSArray *keys=@[@"continuous",@"watch",@"photo",@"gif",@"timed",@"novel"];for(NSUInteger i=0;i<self.toggles.count;i++){MangoGlassToggle *s=self.toggles[i];s.on=MangoSlideFeatureEnabled(keys[i]);s.enabled=MangoPluginEnabled()&&MangoOrdinaryEnabled();}}
+- (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
+@end
+@interface MangoOrdinaryCapsule : UIButton <UIPopoverPresentationControllerDelegate>
+@property(nonatomic,strong) MangoGlassToggle *slideSwitch;
+@property(nonatomic,strong) UIButton *disclosure;
+@property(nonatomic,strong) UILabel *caption;
+@property(nonatomic,weak) UIViewController *slideMenu;
 - (void)refreshState;
 @end
 @implementation MangoOrdinaryCapsule
-- (void)refreshState{
- BOOL on=MangoOrdinaryEnabled();self.layer.cornerRadius=16;self.clipsToBounds=YES;
- self.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];self.titleLabel.numberOfLines=2;self.titleLabel.textAlignment=NSTextAlignmentCenter;
- self.titleLabel.adjustsFontSizeToFitWidth=YES;self.titleLabel.minimumScaleFactor=.85;
- [self setTitle:on?@"看完 / 倒计时\n滑动已开启":@"看完 / 倒计时\n滑动已关闭" forState:UIControlStateNormal];
- [self setTitleColor:on?UIColor.whiteColor:[UIColor colorWithRed:.67 green:.24 blue:.44 alpha:1] forState:UIControlStateNormal];
- if(!self.mangoGradient){self.mangoGradient=[CAGradientLayer layer];self.mangoGradient.startPoint=CGPointMake(0,0);self.mangoGradient.endPoint=CGPointMake(1,1);[self.layer insertSublayer:self.mangoGradient atIndex:0];}
- self.mangoGradient.colors=on?@[(id)[UIColor colorWithRed:.96 green:.43 blue:.65 alpha:1].CGColor,(id)[UIColor colorWithRed:.84 green:.29 blue:.53 alpha:1].CGColor]:@[(id)[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.87 blue:.93 alpha:1].CGColor];
- self.layer.borderWidth=on?0:1;self.layer.borderColor=[UIColor colorWithRed:.85 green:.48 blue:.65 alpha:1].CGColor;self.accessibilityValue=on?@"开启":@"关闭";[self setNeedsLayout];
+- (instancetype)initWithFrame:(CGRect)frame{
+ if((self=[super initWithFrame:frame])){
+ self.layer.cornerRadius=15;self.layer.cornerCurve=kCACornerCurveContinuous;self.layer.borderWidth=.7;self.layer.borderColor=[UIColor colorWithRed:.88 green:.60 blue:.73 alpha:.65].CGColor;self.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.97 alpha:.9];
+ self.caption=[UILabel new];self.caption.text=@"滑动总控";self.caption.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];self.caption.textColor=[UIColor colorWithRed:.59 green:.25 blue:.42 alpha:1];self.caption.adjustsFontSizeToFitWidth=YES;self.caption.minimumScaleFactor=.8;[self addSubview:self.caption];
+ self.slideSwitch=[MangoGlassToggle new];self.slideSwitch.accessibilityLabel=@"滑动总控";[self.slideSwitch addTarget:self action:@selector(slideChanged:) forControlEvents:UIControlEventValueChanged];[self addSubview:self.slideSwitch];
+ self.disclosure=[UIButton buttonWithType:UIButtonTypeSystem];self.disclosure.tintColor=self.caption.textColor;MangoDisclosureButton(self.disclosure,NO,NO);[self.disclosure addTarget:self action:@selector(showSlideChoices) forControlEvents:UIControlEventTouchUpInside];[self addSubview:self.disclosure];
+ [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshState) name:@"MangoScroll.SlideStateChanged" object:nil];[self refreshState];
+ }return self;
 }
-- (void)layoutSubviews{[super layoutSubviews];self.mangoGradient.frame=self.bounds;}
+- (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
+- (void)refreshState{self.slideSwitch.on=MangoOrdinaryEnabled();self.slideSwitch.enabled=MangoPluginEnabled();self.caption.alpha=MangoPluginEnabled()?1:.45;self.disclosure.enabled=MangoPluginEnabled();self.disclosure.alpha=self.disclosure.enabled?1:.45;}
+- (void)slideChanged:(UISwitch *)sender{MangoSetOrdinaryEnabled(sender.on);[self refreshState];}
+- (void)layoutSubviews{[super layoutSubviews];CGFloat w=self.bounds.size.width,h=self.bounds.size.height;self.caption.frame=CGRectMake(6,0,MAX(32,w-76),h);self.slideSwitch.center=CGPointMake(w-51,h*.5);self.disclosure.frame=CGRectMake(w-29,0,29,h);}
+- (void)showSlideChoices{
+ if(self.slideMenu.presentingViewController){[self.slideMenu dismissViewControllerAnimated:YES completion:nil];MangoDisclosureButton(self.disclosure,NO,NO);return;}
+ UIResponder *r=self;while(r&&![r isKindOfClass:UIViewController.class])r=r.nextResponder;UIViewController *parent=(UIViewController *)r;if(!parent||parent.presentedViewController)return;
+ MangoSlideMenuController *menu=[MangoSlideMenuController new];menu.modalPresentationStyle=UIModalPresentationPopover;menu.preferredContentSize=CGSizeMake(218,254);menu.popoverPresentationController.sourceView=self;menu.popoverPresentationController.sourceRect=self.bounds;menu.popoverPresentationController.permittedArrowDirections=UIPopoverArrowDirectionUp|UIPopoverArrowDirectionDown;menu.popoverPresentationController.delegate=self;menu.popoverPresentationController.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.98 alpha:1];self.slideMenu=menu;MangoDisclosureButton(self.disclosure,YES,NO);[parent presentViewController:menu animated:YES completion:nil];
+}
+- (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller{return UIModalPresentationNone;}
+- (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller traitCollection:(UITraitCollection *)traits{return UIModalPresentationNone;}
+- (void)popoverPresentationControllerDidDismissPopover:(UIPopoverPresentationController *)popoverPresentationController{MangoDisclosureButton(self.disclosure,NO,NO);}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController{MangoDisclosureButton(self.disclosure,NO,NO);}
 @end
 static UIView *MangoOrdinaryCapsuleRow(MangoOrdinaryCapsule *button){
- UIView *row=[UIView new];button.translatesAutoresizingMaskIntoConstraints=NO;[row addSubview:button];
- [NSLayoutConstraint activateConstraints:@[[row.heightAnchor constraintEqualToConstant:38],[button.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],[button.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],[button.widthAnchor constraintLessThanOrEqualToAnchor:row.widthAnchor],[button.widthAnchor constraintEqualToConstant:112],[button.heightAnchor constraintEqualToConstant:36]]];return row;
+ UIView *row=[UIView new];button.translatesAutoresizingMaskIntoConstraints=NO;[row addSubview:button];[NSLayoutConstraint activateConstraints:@[[row.heightAnchor constraintEqualToConstant:38],[button.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],[button.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],[button.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],[button.heightAnchor constraintEqualToConstant:36]]];return row;
 }
