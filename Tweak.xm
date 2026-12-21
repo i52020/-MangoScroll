@@ -28,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.61"
+#define MANGO_INSTALL_VERSION @"1.1beta12.62"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1574,16 +1574,21 @@ static BOOL MangoTelegramProcess(void){
  NSString *bid=NSBundle.mainBundle.bundleIdentifier.lowercaseString;
  return [bid containsString:@"telegram"]||[bid containsString:@"telegraph"]||[bid containsString:@"swiftgram"];
 }
+static BOOL MangoWechatProcess(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.tencent.xin"];}
 static NSString *mangoTGProbe=@"尚未扫描";
 static BOOL MangoTelegramScroller(UIScrollView *v){
- if(!v||MangoDouyin())return NO;
- NSString *name=NSStringFromClass(v.class);
- NSString *n=name.lowercaseString;return [n containsString:@"listviewscroller"]||[n containsString:@"listviewscrollview"]||[n containsString:@"chatlistscroll"]||[n containsString:@"chat history scroll"]||[n containsString:@"chathistoryscroll"];
+ if(!v||!MangoTelegramProcess())return NO;NSString *n=NSStringFromClass(v.class).lowercaseString;
+ if([n containsString:@"scrolltotop"]||[v isKindOfClass:UITextView.class]||[n containsString:@"inputtext"])return NO;
+ if([n containsString:@"listviewscroller"]||[n containsString:@"listviewscrollview"]||[n containsString:@"chatlistscroll"]||[n containsString:@"chathistoryscroll"])return YES;
+ UIView *host=v.panGestureRecognizer.view;if(!host||host==v||host.window!=v.window)return NO;
+ NSString *h=NSStringFromClass(host.class).lowercaseString,*delegate=NSStringFromClass([(id)v.delegate class]).lowercaseString;
+ return [h containsString:@"listview"]||[h containsString:@"chathistory"]||[delegate containsString:@"listview"]||[delegate containsString:@"chathistory"];
 }
 static UIView *MangoScrollHost(UIScrollView *v){
  if(MangoTelegramScroller(v)){
   UIView *host=v.panGestureRecognizer.view;
   if(host&&host!=v&&host.window==v.window)return host;
+  for(UIView *p=v.superview;p;p=p.superview)if(p.window==v.window&&!p.hidden&&p.alpha>=.01&&p.bounds.size.width>=60&&p.bounds.size.height>=60)return p;
   return v.superview;
  }
  return v;
@@ -1593,9 +1598,7 @@ static UIScrollView *MangoPanOwner(UIPanGestureRecognizer *g){
  if(v&&v.panGestureRecognizer==g)return v;
  if([g.view isKindOfClass:UIScrollView.class]&&((UIScrollView *)g.view).panGestureRecognizer==g)return (UIScrollView *)g.view;
  // A Telegram scroller is a direct child of its visible gesture host.
- if(!MangoDouyin())for(UIView *child in g.view.subviews){
-  if([child isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)child)&&((UIScrollView *)child).panGestureRecognizer==g)return (UIScrollView *)child;
- }
+ if(MangoTelegramProcess()&&g.view){NSMutableArray<UIView *> *q=[NSMutableArray arrayWithArray:g.view.subviews];NSUInteger scanned=0;while(q.count&&scanned++<1800){UIView *child=q.lastObject;[q removeLastObject];if([child isKindOfClass:UIScrollView.class]&&MangoTelegramScroller((UIScrollView *)child)&&((UIScrollView *)child).panGestureRecognizer==g)return (UIScrollView *)child;[q addObjectsFromArray:child.subviews];}}
  return nil;
 }
 static BOOL MangoQuickPanelView(UIView *v){
@@ -1732,9 +1735,10 @@ static void MangoTGScan(UIView *root, NSUInteger depth, NSUInteger *count, NSMut
  if(!root||depth>45||(*count)++>4500||(![root isKindOfClass:UIWindow.class]&&!root.window))return;
  if([root isKindOfClass:UIScrollView.class]){
   UIScrollView *v=(UIScrollView *)root;UIView *host=MangoScrollHost(v);BOOL ok=usable(v,NO);
-  if(rows.count<35)[rows addObject:[NSString stringWithFormat:@"%@ host=%@ depth=%lu hidden=%d enabled=%d range=%.1f offset=%.1f valid=%d",NSStringFromClass(v.class),NSStringFromClass(host.class),(unsigned long)depth,v.hidden,v.scrollEnabled,v.contentSize.height-v.bounds.size.height,v.contentOffset.y,ok]];
+  if(rows.count<50)[rows addObject:[NSString stringWithFormat:@"%@ host=%@ delegate=%@ pan=%@ depth=%lu hidden=%d enabled=%d range=%.1f offset=%.1f valid=%d",NSStringFromClass(v.class),NSStringFromClass(host.class),NSStringFromClass([(id)v.delegate class]),NSStringFromClass(v.panGestureRecognizer.view.class),(unsigned long)depth,v.hidden,v.scrollEnabled,v.contentSize.height-v.bounds.size.height,v.contentOffset.y,ok]];
   if(ok){CGRect r=CGRectIntersection([host convertRect:host.bounds toView:v.window],v.window.bounds);CGFloat area=r.size.width*r.size.height*(MangoTelegramScroller(v)?8:1);if(isfinite(area)&&area>*score){*score=area;*best=v;}}
  }
+ if(MangoTelegramProcess()&&rows.count<50){NSString *n=NSStringFromClass(root.class).lowercaseString;BOOL named=[n containsString:@"listview"]||[n containsString:@"chathistory"]||[n containsString:@"corelist"]||[n containsString:@"physicsscroll"]||[n containsString:@"scrollgesture"];if(named&&!root.hidden)[rows addObject:[NSString stringWithFormat:@"TG宿主 %@ frame=%@ recognizers=%lu",NSStringFromClass(root.class),NSStringFromCGRect(root.frame),(unsigned long)root.gestureRecognizers.count]];if(named)for(UIGestureRecognizer *g in root.gestureRecognizers){if(rows.count>=50)break;if([g isKindOfClass:UIPanGestureRecognizer.class]){UIScrollView *owner=MangoPanOwner((UIPanGestureRecognizer *)g);if(owner&&usable(owner,NO)){UIView *h=MangoScrollHost(owner);CGRect r=CGRectIntersection([h convertRect:h.bounds toView:owner.window],owner.window.bounds);CGFloat area=r.size.width*r.size.height*8;if(isfinite(area)&&area>*score){*score=area;*best=owner;}}else [rows addObject:[NSString stringWithFormat:@"TG手势 %@ delegate=%@ owner=%@",NSStringFromClass(g.class),NSStringFromClass([(id)g.delegate class]),owner?NSStringFromClass(owner.class):@"无"]];}}}
  for(UIView *child in root.subviews)MangoTGScan(child,depth+1,count,rows,best,score);
 }
 static UIScrollView *MangoTGFind(UIWindow *w){
@@ -1743,7 +1747,7 @@ static UIScrollView *MangoTGFind(UIWindow *w){
  UIView *page=MangoPageView(w);
  if(wx&&page&&page!=w&&!MangoQuickPanelView(page))MangoTGScan(page,0,&count,rows,&best,&score);
  if(!best)MangoTGScan(w,0,&count,rows,&best,&score);
- if(wx&&!best){for(UIWindow *other in w.windowScene.windows){if(other==w||other.hidden||other.alpha<.01||other.windowLevel!=UIWindowLevelNormal)continue;UIView *front=MangoPageView(other);if(!front||MangoQuickPanelView(front))continue;MangoTGScan(front,0,&count,rows,&best,&score);}}
+ if((wx||MangoTelegramProcess())&&!best){for(UIWindow *other in w.windowScene.windows){if(other==w||other.hidden||other.alpha<.01||other.windowLevel!=UIWindowLevelNormal)continue;UIView *front=MangoPageView(other);if(!front||MangoQuickPanelView(front))continue;MangoTGScan(front,0,&count,rows,&best,&score);}}
  mangoTGProbe=[NSString stringWithFormat:@"页面 %@ · 扫描 %lu 个视图 · 选中 %@\n%@",NSStringFromClass(page.class),(unsigned long)count,best?NSStringFromClass(best.class):@"无",[rows componentsJoinedByString:@"\n"]];
  return best;
 }
@@ -3378,6 +3382,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  if(MangoPrivatePlayback(v)){mangoDMVisitedDetail=YES;stop();mangoAWELastStart=@"私信分享视频独立播放页，暂停自动滑动";mangoGestureStatus=mangoAWELastStart;return NO;}
  stop();active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)||MangoWechatMoments(v)|| (m==4&&MangoChatSurface(v)))m=0;
+ if(MangoWechatProcess()&&!axisX){for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;if([n containsString:@"webview"]||[n containsString:@"webscroll"]||[n containsString:@"timeline"]||[n containsString:@"moments"]||[n containsString:@"sns"]){m=0;break;}if([r isKindOfClass:UIWindow.class])break;}}
  if(MangoDouyin()){
   mode=MangoDouyinMode(v);if(mode==4&&!MangoWatchEnabled())mode=1;
   mangoAWESurface=NSStringFromClass(v.class);
@@ -3539,9 +3544,10 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  else stalledSince=0;
 }
 - (void)requestStart:(UIScrollView *)v translation:(CGPoint)d velocity:(CGPoint)vel generation:(NSUInteger)generation{
- if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed||mangoStopTouch)return;
+ BOOL inspect=MangoWechatProcess()||MangoTelegramProcess();
+ if(generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed||mangoStopTouch){if(inspect&&generation!=mangoStartedGeneration)MangoDiagEvent(@"通用滚动",@"启动被拦截：手势代次/停止状态");return;}
  UIWindow *window=mangoTouchWindow;UIView *page=mangoTouchPage;
- if(!window||!page||page.window!=window||!MangoVisibleOnPage(page)||MangoQuickPanelView(page))return;
+ if(!window||!page||page.window!=window||!MangoVisibleOnPage(page)||MangoQuickPanelView(page)){if(!inspect||!window)return;page=MangoPageView(window);if(!page||MangoQuickPanelView(page)||MangoEditingWindow(window)){MangoDiagEvent(@"通用滚动",@"启动被拦截：页面不可用或媒体保护");return;}mangoTouchPage=page;}
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>5||(m==5&&!MangoNovelApp()))return;
  CGFloat sensitivity=MAX(0.5,MIN(5,[c[@"sensitivity"] doubleValue]));
@@ -3552,10 +3558,10 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  if(!isfinite(distance)||!isfinite(other)||!isfinite(velocity))return;
  if(ultra){
   if(fabs(distance)<(sensitivity>=4.5?1.5:2.0)||fabs(distance)<fabs(other))return;
- }else if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)return;
+ }else if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity){if(inspect)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"手势阈值未通过 d=%.1f v=%.1f",distance,velocity]);return;}
  UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
  if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
- if(!candidate&&!axisX&&MangoTelegramProcess())candidate=MangoTGFind(window);
+ if(!candidate&&!axisX&&(MangoTelegramProcess()||MangoWechatProcess()))candidate=MangoTGFind(window);
  if(!axisX){UIScrollView *list=MangoForegroundList(window)?:MangoKSForegroundFeed(window);if(list)candidate=list;}
  if(MangoDouyin()&&MangoShareReady()&&!axisX){
   UIScrollView *feed=MangoShareFeedAtHit(window,[window hitTest:mangoTouchOrigin withEvent:nil]);
@@ -3607,11 +3613,13 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
   }
   return;
  }
- if(MangoIsSettings()){
-  // Settings' native table recognizer is authoritative; controls in rows may prevent raw touch tracking.
+ BOOL wxNative=NO;if(MangoWechatProcess()&&v){for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;if([n containsString:@"webview"]||[n containsString:@"webscroll"]||[n containsString:@"timeline"]||[n containsString:@"moments"]||[n containsString:@"sns"]||[n containsString:@"album"]){wxNative=YES;break;}if([r isKindOfClass:UIWindow.class])break;}if(MangoWechatMoments(v))wxNative=YES;}
+ if(MangoIsSettings()||wxNative){
+  // Native list and web recognizers recover a cancelled raw touch, but never a protected editor.
   if(g.state==UIGestureRecognizerStateBegan){
    if(active)stop();
-   if(!v.window||MangoQuickPanelView(MangoPageView(v.window))||!usable(v,NO))return;
+   if(!v.window||MangoQuickPanelView(MangoPageView(v.window))||!usable(v,NO)||MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return;
+   if(wxNative){mangoTGProbe=[NSString stringWithFormat:@"微信原生滚动手势：%@ · offset %.1f · range %.1f",NSStringFromClass(v.class),v.contentOffset.y,v.contentSize.height-v.bounds.size.height];MangoDiagEvent(@"通用滚动",@"微信原生容器已识别");}
    mangoSettingsPan=v;mangoSettingsPanGeneration=gestureGeneration;
   }else if(g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
    if(mangoSettingsPan==v)mangoSettingsPan=nil;
@@ -3625,7 +3633,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
     if(mangoStopTouch||generation!=gestureGeneration||generation==mangoStartedGeneration||!usable(sv,NO)||MangoQuickPanelView(MangoPageView(sv.window)))return;
     if([self startIn:sv axisX:NO direction:d.y<0?1:-1 velocity:vel.y]){
      mangoStartedGeneration=generation;lastTouchedScroll=sv;
-     mangoGestureStatus=[NSString stringWithFormat:@"设置原生列表已启动：%@",NSStringFromClass(sv.class)];
+     mangoGestureStatus=[NSString stringWithFormat:@"%@原生列表已启动：%@",MangoWechatProcess()?@"微信":@"设置",NSStringFromClass(sv.class)];
     }
    });
   }
@@ -5046,7 +5054,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.61 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.62 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
@@ -5117,7 +5125,7 @@ static void MangoInstallSettingsPans(UIView *view,NSUInteger depth,NSUInteger *c
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated{
  %orig;
- if(MangoIsSettings()||MangoTelegramProcess()){
+ if(MangoIsSettings()||MangoTelegramProcess()||MangoWechatProcess()){
   UIView *view=self.viewIfLoaded;
   if(view.window){NSUInteger count=0;MangoInstallSettingsPans(view,0,&count);}
  }

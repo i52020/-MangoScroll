@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.61
+# MangoScroll 1.1beta12.62
 
 Beta12.56: original eight offline photographs retained; expansion deferred, stable card position counters, four-row independent memo list and fixed expand/collapse control, return rail from center to bottom, and foreground direct type-0 video-ad model fallback when a player is visible. Device validation pending.
 
@@ -322,3 +322,8 @@ Beta12.57: memo list toolbar contains select/deselect, delete, new and expand/co
 Beta12.58: compact memo list uses a dedicated scroll viewport with explicit content extent, outside the settings scroll view in normal layouts; expand presents a separate memo manager with shared storage, fixed controls and independent scrolling. Close/collapse returns to the refreshed compact settings panel. Extremely short layouts retain outer scrolling for accessibility. Eight existing photographs retained; device validation pending.
 
 Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecycle lock, nonanimated manager presentation and dismissal, recovery for unattached presentations, and bounded process-local runtime diagnostics (100 events, millisecond timestamps, no memo contents). Includes manager lifecycle, scroll geometry and gestures, overlay and keyboard observations, reminder timer transitions and public window/status-bar observations. Device validation pending; process restart clears event history. Original eight images retained.
+
+### 1.1beta12.62
+- Reuse the exact 18 existing photo assets; both architectures consume one verified offline resource set.
+- Care media categories, immediate no-media return, simplified text library entry, single-icon copy feedback and dynamic floating-edge label.
+- WeChat native article/timeline pan fallback and Telegram hidden scroller discovery/diagnostics; device validation pending.
