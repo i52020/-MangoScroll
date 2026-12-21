@@ -1,4 +1,8 @@
-# MangoScroll 2.0.2
+# MangoScroll 2.0.3
+
+### 2.0.3
+
+- Shared mode visibility, card focus and elastic gestures, close on diagnostic copy, foreground container and media ownership checks, improved Kuaishou photo detection, isolated care overlay and shared reminder handoff.
 
 ### 2.0.2
 

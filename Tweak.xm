@@ -29,7 +29,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"2.0.2"
+#define MANGO_INSTALL_VERSION @"2.0.3"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1228,6 +1228,46 @@ static UIView *MangoTTView(id obj){
  id v=((id(*)(id,SEL))objc_msgSend)(obj,sel);
  return [v isKindOfClass:UIView.class]?v:nil;
 }
+// Comment media has its own center cell and never borrows the feed player's clock.
+static BOOL MangoDYMediaSurface(UIScrollView *scroll){
+ if(!MangoDouyin()||!scroll.window)return NO;
+ UIView *cell=MangoAWECurrentCell(scroll);
+ if([NSStringFromClass(cell.class).lowercaseString containsString:@"commentmediafeed"])return YES;
+ for(UIResponder *p=scroll;p;p=p.nextResponder){if([NSStringFromClass(p.class).lowercaseString containsString:@"commentmediafeed"])return YES;if([p isKindOfClass:UIWindow.class])break;}return NO;
+}
+static BOOL MangoMediaPositiveImage(UIView *cell,BOOL *animated){
+ if(!cell||!cell.window)return NO;BOOL photo=NO,video=NO;*animated=NO;
+ NSMutableArray *q=[NSMutableArray arrayWithObject:cell];NSUInteger count=0;
+ while(q.count&&count++<350){UIView *v=q.lastObject;[q removeLastObject];if(!MangoVisibleOnPage(v))continue;
+ NSString *n=NSStringFromClass(v.class).lowercaseString;
+ CGRect a=CGRectIntersection([v convertRect:v.bounds toView:cell],cell.bounds);
+ BOOL large=!CGRectIsNull(a)&&!CGRectIsEmpty(a)&&a.size.width>=cell.bounds.size.width*.60&&a.size.height>=cell.bounds.size.height*.35;
+ if(large&&([n containsString:@"videoplayer"]||[n containsString:@"playerview"]||[n containsString:@"videorender"])){for(CALayer *l in v.layer.sublayers)if([l isKindOfClass:AVPlayerLayer.class]&&((AVPlayerLayer *)l).player.rate>0)video=YES;}
+ if(large&&[v isKindOfClass:UIImageView.class]){UIImageView *im=(UIImageView *)v;BOOL cover=[n containsString:@"cover"]||[n containsString:@"poster"]||[n containsString:@"thumbnail"]||[n containsString:@"placeholder"];
+ for(UIView *p=v.superview;p&&p!=cell;p=p.superview){NSString *pn=NSStringFromClass(p.class).lowercaseString;if([pn containsString:@"player"]||[pn containsString:@"videocover"]||[pn containsString:@"poster"])cover=YES;}
+ if(!cover&&im.image&&im.image.size.width>=120&&im.image.size.height>=120){photo=YES;if(im.animationImages.count>1||im.image.images.count>1)*animated=YES;}}
+ if(large&&([n containsString:@"imagealbum"]||[n containsString:@"phototext"]||[n containsString:@"photopager"]||[n containsString:@"picturebrowse"]||[n containsString:@"imagecarousel"]||[n containsString:@"photoslide"]))photo=YES;
+ [q addObjectsFromArray:v.subviews];}
+ return photo&&!video;
+}
+static BOOL MangoDYMediaReady(UIScrollView *v,CFTimeInterval now,BOOL *recognized){
+ *recognized=NO;if(!MangoDYMediaSurface(v))return NO;
+ UIView *cell=MangoAWECurrentCell(v);if(!cell)return NO;
+ for(id e in mangoTTEngines.allObjects){@try{UIView *pv=MangoTTView(e);if(pv&&pv.window==v.window&&[pv isDescendantOfView:cell]&&MangoVisibleOnPage(pv)&&MangoTTState(e)==1)return NO;}@catch(NSException *e){}}
+ id model=MangoAWECellModel(cell)?:MangoAWEObject(cell,@"model");BOOL gif=NO,photo=NO,flag=NO,explicitVideo=NO;
+ @try{for(NSString *key in @[@"isGif",@"isAnimatedImage",@"isAnimatedPhoto"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){gif=YES;break;}}
+ for(NSString *key in @[@"isImage",@"isPhoto",@"isImageOnly",@"isPicture"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){photo=YES;break;}}
+ for(NSString *key in @[@"isVideo",@"isVideoMedia"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){explicitVideo=YES;break;}}
+ }@catch(NSException *e){}
+ BOOL visualGif=NO;BOOL visual=MangoMediaPositiveImage(cell,&visualGif);
+ if(explicitVideo||(!photo&&!gif&&!visual))return NO;
+ gif=gif||visualGif;*recognized=YES;
+ static __weak UIView *prior;static CGFloat offset=NAN;static CFTimeInterval since=0;static BOOL lastGif=NO;
+ CGFloat pos=horizontal?v.contentOffset.x:v.contentOffset.y;
+ if(prior!=cell||!isfinite(offset)||fabs(pos-offset)>MAX(16,(horizontal?v.bounds.size.width:v.bounds.size.height)*.4)||gif!=lastGif||since<startedAt){prior=cell;offset=pos;since=now;lastGif=gif;}
+ if(!MangoOrdinaryAllowed()||!MangoSlideFeatureEnabled(gif?@"gif":@"photo")){since=now;MangoHUDHide();return NO;}
+ double remain=MAX(0,interval-(now-since));mangoVideoStatus=[NSString stringWithFormat:@"评论媒体 · %@ · %.1fs",gif?@"动图":@"图片",remain];mangoAWEContent=gif?@"评论区动图":@"评论区图片";if(remain>0)MangoHUDReport(gif?4:2,remain);return remain<=0;
+}
 static BOOL MangoTTReady(UIScrollView *scroll,BOOL *recognized){
  *recognized=NO;
  if(!MangoDouyin())return NO;
@@ -1249,7 +1289,8 @@ static BOOL MangoTTReady(UIScrollView *scroll,BOOL *recognized){
    if(state==1)playingCount++;
    UIView *view=MangoTTView(engine);
    BOOL sameWindow=view&&view.window==w;
-   BOOL visible=sameWindow&&MangoVisibleOnPage(view);
+   UIView *center=MangoAWECurrentCell(scroll);BOOL media=MangoDYMediaSurface(scroll);BOOL linked=view&&((center&&[view isDescendantOfView:center])||(!media&&[view isDescendantOfView:scroll]));
+   BOOL visible=sameWindow&&linked&&MangoVisibleOnPage(view);
    CGRect r=visible?CGRectIntersection([view convertRect:view.bounds toView:w],w.bounds):CGRectNull;
    BOOL large=visible&&!CGRectIsNull(r)&&!CGRectIsEmpty(r)&&r.size.width*r.size.height>=w.bounds.size.width*w.bounds.size.height*.08;
    BOOL detached=!view||!view.window;
@@ -1271,7 +1312,7 @@ static BOOL MangoTTReady(UIScrollView *scroll,BOOL *recognized){
     double edge=MIN(.50,d*.20);
     BOOL reached=p>=d&&sample.progress<d;
     BOOL looped=sample.progress>=d-edge&&p<=edge&&sample.progress-p>d*.45&&state==1;
-    if((reached||looped)&&(large||detached||(sameWindow&&visible)))finishedCandidate=engine;
+    if((reached||looped)&&(large||(sameWindow&&visible)||(!media&&detached&&MangoAWECenterCell(center,scroll)&&MangoAWEObject(MangoAWECellModel(center),@"video"))))finishedCandidate=engine;
    }
    sample.progress=p;sample.duration=d;sample.timestamp=now;
    if(state==1&&moving){
@@ -1287,7 +1328,7 @@ static BOOL MangoTTReady(UIScrollView *scroll,BOOL *recognized){
  else if(visibleActive.count>1){*recognized=YES;mangoVideoStatus=@"TT：多个可见播放实例，等待";return NO;}
  // Detached/small internal rendering view: require exactly one playing engine,
  // actual forward time motion, and no competing unknown-state moving engine.
- else if(playingCount==1&&unknownMovingCount==0&&detachedActive.count==1){
+ else if(!MangoDYMediaSurface(scroll)&&MangoAWECenterCell(MangoAWECurrentCell(scroll),scroll)&&MangoAWEObject(MangoAWECellModel(MangoAWECurrentCell(scroll)),@"video")&&playingCount==1&&unknownMovingCount==0&&detachedActive.count==1){
   chosen=detachedActive.firstObject;fallback=YES;
  }
  if(finishedCandidate&&(!chosen||chosen==finishedCandidate)&&
@@ -1381,7 +1422,7 @@ static UIView *MangoKSCurrentCell(UIScrollView *v){
 }
 static BOOL MangoKSReady(UIScrollView *v,CFTimeInterval now,BOOL *recognized,BOOL adOnly){
  *recognized=NO;if(!MangoKSFeed(v)||!v.window)return NO;
- UIView *cell=MangoKSCurrentCell(v);if(!adOnly&&cell&&cell==mangoKSCell&&mangoKSInstant&&!mangoKSKind&&mangoKSClockMotion==0&&mangoKSFirstSeen>0&&now-mangoKSFirstSeen>8&&fabs(v.contentOffset.y-mangoKSOffset)<MAX(25,v.bounds.size.height*.4)){*recognized=YES;MangoHUDHide();return NO;}if(!cell){mangoKSProbe=@"KSGRBrowseTableView · 未找到中心单元";return NO;}
+ UIView *cell=MangoKSCurrentCell(v);if(!cell){mangoKSProbe=@"KSGRBrowseTableView · 未找到中心单元";return NO;}
  CGFloat offset=v.contentOffset.y;if(cell!=mangoKSCell||!isfinite(mangoKSOffset)||fabs(offset-mangoKSOffset)>MAX(25,v.bounds.size.height*.4)){
  mangoKSCell=cell;mangoKSOffset=offset;mangoKSClockObject=nil;mangoKSPrevious=-1;mangoKSDuration=0;mangoKSClockMotion=0;mangoKSTimedStart=0;mangoKSKind=0;mangoKSFirstSeen=now;mangoKSInstant=NO;}
  NSMutableArray *objects=[NSMutableArray arrayWithObject:cell];NSMutableSet<NSString *> *classes=[NSMutableSet set];NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:cell];NSUInteger scanned=0;NSInteger kind=mangoKSKind==4?4:0;BOOL instant=mangoKSInstant;
@@ -1391,7 +1432,7 @@ static BOOL MangoKSReady(UIScrollView *v,CFTimeInterval now,BOOL *recognized,BOO
  BOOL large=!CGRectIsNull(area)&&area.size.width>=v.window.bounds.size.width*.55&&area.size.height>=v.window.bounds.size.height*.35;
  if([n containsString:@"moment"]||[n containsString:@"instantphoto"]||[n containsString:@"storyphoto"])instant=YES;
  if(!kind&&large&&([n containsString:@"livepreview"]||[n containsString:@"liverecommend"]||[n containsString:@"livefeedcell"]||[n containsString:@"liveplayer"]||[n containsString:@"livecard"]||[n containsString:@"liveroom"]))kind=3;
- if(!kind&&large&&([n containsString:@"photolist"]||[n containsString:@"photoalbum"]||[n containsString:@"imagealbum"]||[n containsString:@"phototext"]||[n containsString:@"atlas"]||[n containsString:@"photoslide"]||[n containsString:@"imagecarousel"]||[n containsString:@"photofeed"]||[n containsString:@"picturealbum"]))kind=2;
+ if(!kind&&large&&([n containsString:@"photoatlas"]||[n containsString:@"imagepager"]||[n containsString:@"pictureviewer"]||[n containsString:@"photogallery"]||[n containsString:@"photobrowse"]||[n containsString:@"longimage"]||[n containsString:@"photolist"]||[n containsString:@"photoalbum"]||[n containsString:@"imagealbum"]||[n containsString:@"phototext"]||[n containsString:@"atlas"]||[n containsString:@"photoslide"]||[n containsString:@"imagecarousel"]||[n containsString:@"photofeed"]||[n containsString:@"picturealbum"]))kind=2;
  if([n containsString:@"player"]||[n containsString:@"playback"]||[n containsString:@"videoview"]||[n containsString:@"movie"]){[objects addObject:view];[classes addObject:name];}
  if([view isKindOfClass:UILabel.class]){NSString *t=[((UILabel *)view).text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if([@[@"广告",@"广告推广",@"商业广告",@"赞助广告"] containsObject:t?:@""])kind=4;else if(!kind&&[@[@"点击进入直播间",@"点击观看直播",@"进入直播间",@"上滑进入直播间"] containsObject:t?:@""])kind=3;else if([t isEqualToString:@"瞬间"])instant=YES;}
  [views addObjectsFromArray:view.subviews];}
@@ -1403,20 +1444,22 @@ static BOOL MangoKSReady(UIScrollView *v,CFTimeInterval now,BOOL *recognized,BOO
  for(NSString *key in @[@"player",@"mediaPlayer",@"videoPlayer",@"playerCore",@"playerWrapper",@"playerAdapter",@"playbackController",@"currentPlayer",@"playerController"]){id p=MangoAWEObject(obj,key);if(p&&p!=obj&&![objects containsObject:p]){[objects addObject:p];[classes addObject:NSStringFromClass([p class])];}}}}@catch(NSException *e){}
  @try{
  NSMutableArray *models=[NSMutableArray array];for(id host in @[cell,MangoAWEObject(cell,@"viewController")?:cell]){
- for(NSString *key in @[@"model",@"photo",@"feedModel",@"photoModel",@"currentPhoto",@"itemModel"]){id model=MangoAWEObject(host,key);if(model&&![models containsObject:model])[models addObject:model];}}
+ for(NSString *key in @[@"model",@"photo",@"feedModel",@"photoModel",@"currentPhoto",@"itemModel",@"photoInfo",@"feed",@"mediaModel",@"contentModel",@"currentItem"]){id model=MangoAWEObject(host,key);if(model&&![models containsObject:model])[models addObject:model];}}
  for(id model in models){BOOL flag=NO;
  for(NSString *key in @[@"isAd",@"isAds",@"isAdvertisement",@"isCommercialAd",@"isAdvertising",@"isPaidAd"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){kind=4;break;}}
  for(NSString *key in @[@"isMoment",@"isInstant",@"isStory"]){if(MangoAWECheckedBool(model,key,&flag)&&flag)instant=YES;}
  if(kind==4)break;
  if(!kind)for(NSString *key in @[@"isGif",@"isAnimatedImage"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){kind=5;break;}}
- if(!kind)for(NSString *key in @[@"isImageText",@"isPhotoAtlas",@"isImageAlbum",@"isPhotoAlbum",@"isPhotoText",@"isImageOnly"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){kind=2;break;}}
+ if(!kind)for(NSString *key in @[@"isImageText",@"isPhotoAtlas",@"isImageAlbum",@"isPhotoAlbum",@"isPhotoText",@"isImageOnly",@"isPicture",@"isImage",@"isImageFeed",@"isMultiImage",@"isPhotoWork"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){kind=2;break;}}
+ if(!kind){for(NSString *key in @[@"imageList",@"photoList",@"imageItems",@"albumImages",@"atlasList",@"pictureList"]){id value=MangoAWEObject(model,key);if([value isKindOfClass:NSArray.class]&&[value count]>0){kind=2;break;}}}
  if(!kind)for(NSString *key in @[@"isLiveStream",@"isLiveRoom",@"isLiveFeed"]){if(MangoAWECheckedBool(model,key,&flag)&&flag){kind=3;break;}}
  }}@catch(NSException *e){}
  mangoKSInstant=instant;
  if(kind==4){if(mangoKSKind!=4||!mangoKSTimedStart){mangoKSTimedStart=now;mangoKSKind=4;}*recognized=YES;double remain=MAX(0,(MangoAdInstant()?0:3)-(now-mangoKSTimedStart));mangoKSProbe=[NSString stringWithFormat:@"快手广告已确认 · %@",MangoAdInstant()?@"秒滑":@"3秒倒计时"];mangoVideoStatus=mangoKSProbe;if(remain>0)MangoHUDReport(5,remain);return remain<=0;}
  if(adOnly){*recognized=NO;return NO;}
  id chosen=nil;double progress=0,duration=0;if(!kind){for(id obj in objects){@try{double p=0,d=0;if(!MangoKSReadClock(obj,&p,&d))continue;if(!chosen||obj==mangoKSClockObject){chosen=obj;progress=p;duration=d;if(obj==mangoKSClockObject)break;}}@catch(NSException *e){}}}
- if(kind){if(!MangoOrdinaryAllowed()||!MangoSlideFeatureEnabled(kind==3?@"timed":kind==5?@"gif":@"photo")){*recognized=YES;mangoKSTimedStart=now;MangoHUDHide();return NO;}if(mangoKSKind!=kind||!mangoKSTimedStart){mangoKSKind=kind;mangoKSTimedStart=now;}*recognized=YES;double remain=MAX(0,interval-(now-mangoKSTimedStart));mangoKSProbe=[NSString stringWithFormat:@"%@ · %@",NSStringFromClass(cell.class),kind==3?@"确认直播推荐":kind==5?@"确认动图":@"确认图文"];mangoVideoStatus=[NSString stringWithFormat:@"快手%@ · %.1fs",kind==3?@"直播推荐":kind==5?@"动图":@"图文",remain];if(remain>0)MangoHUDReport(kind==5?3:kind,remain);return remain<=0;}
+ if(!kind&&!chosen){BOOL gif=NO;if(MangoMediaPositiveImage(cell,&gif))kind=gif?5:2;}
+ if(kind){if(!MangoOrdinaryAllowed()||!MangoSlideFeatureEnabled(kind==3?@"timed":kind==5?@"gif":@"photo")){*recognized=YES;mangoKSTimedStart=now;MangoHUDHide();return NO;}if(mangoKSKind!=kind||!mangoKSTimedStart){mangoKSKind=kind;mangoKSTimedStart=now;}*recognized=YES;double remain=MAX(0,interval-(now-mangoKSTimedStart));mangoKSProbe=[NSString stringWithFormat:@"%@ · %@",NSStringFromClass(cell.class),kind==3?@"确认直播推荐":kind==5?@"确认动图":@"确认图文"];mangoVideoStatus=[NSString stringWithFormat:@"快手%@ · %.1fs",kind==3?@"直播推荐":kind==5?@"动图":@"图文",remain];if(remain>0)MangoHUDReport(kind==5?4:kind,remain);return remain<=0;}
  mangoKSKind=0;mangoKSTimedStart=0;if(chosen){BOOL same=chosen==mangoKSClockObject&&fabs(duration-mangoKSDuration)<.25;double prev=same?mangoKSPrevious:-1;if(!same)mangoKSClockMotion=0;
  if(prev>=0&&progress>prev+.002&&progress-prev<3)mangoKSClockMotion=now;
  BOOL moving=mangoKSClockMotion>0&&now-mangoKSClockMotion<1.5;
@@ -1431,12 +1474,13 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  lastProgressCheck=now;
  MangoHUDClearSample();
  BOOL ksRecognized=NO;BOOL ksReady=MangoKSReady(v,now,&ksRecognized,NO);if(ksRecognized)return ksReady;
+ BOOL media=MangoDYMediaSurface(v);BOOL mediaRecognized=NO;BOOL mediaReady=MangoDYMediaReady(v,now,&mediaRecognized);if(mediaRecognized)return mediaReady;
  // Non-video feed types must be classified before player checks: retained
  // TT audio/video engines on photo or live posts must not block the timer.
- BOOL photoRecognized=NO;BOOL photoReady=MangoAWEStaticPhoto(v,now,&photoRecognized);
+ BOOL photoRecognized=NO;BOOL photoReady=!media&&MangoAWEStaticPhoto(v,now,&photoRecognized);
  if(photoRecognized)return photoReady;
  if(!MangoSlideFeatureEnabled(@"watch")){MangoHUDHide();return NO;}
- BOOL aweRecognized=NO;BOOL aweReady=MangoAWEReady(v,now,&aweRecognized);
+ BOOL aweRecognized=NO;BOOL aweReady=!media&&MangoAWEReady(v,now,&aweRecognized);
  if(aweRecognized)return aweReady;
  BOOL ttRecognized=NO;BOOL ttReady=MangoTTReady(v,&ttRecognized);
  if(ttReady)return YES;
@@ -1446,7 +1490,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  NSMutableSet<AVPlayer *> *players=[NSMutableSet set];
  NSUInteger count=0;
  // Search the actual window: many feed apps render video outside the navigation leaf.
- MangoFindVideoLayers(w.layer,w.layer,w.bounds,players,0,&count);
+ UIView *owner=media?MangoAWECurrentCell(v):v;if(owner)MangoFindVideoLayers(owner.layer,w.layer,w.bounds,players,0,&count);
  for(AVPlayer *candidate in players)MangoRememberPlayer(candidate);
  AVPlayer *p=nil;
  if(players.count==1)p=players.anyObject;
@@ -1457,7 +1501,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
   if(playing.count==1)p=playing.firstObject;
   else if(playing.count==0&&observedPlayer&&[players containsObject:observedPlayer]&&videoEnded)p=observedPlayer;
  }
- if(!p&&players.count==0){
+ if(!media&&!MangoDouyin()&&!MangoKuaishou()&&!p&&players.count==0){
   // Some applications render an AVPlayer through a custom view instead of AVPlayerLayer.
   // Only accept an unambiguous active video player; never use an audio-only or preloading item.
   NSMutableArray<AVPlayer *> *running=[NSMutableArray array];
@@ -1470,7 +1514,7 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  if(!p){
  CGFloat offset=v.contentOffset.y;if(!isfinite(mangoNoClockOffset)||fabs(offset-mangoNoClockOffset)>MAX(24,v.bounds.size.height*.30)){mangoNoClockOffset=offset;mangoNoClockSince=now;mangoRecoveryScanAt=0;}
  if(!mangoNoClockSince)mangoNoClockSince=now;
- if(now-mangoNoClockSince>=2&&now-mangoRecoveryScanAt>=1){mangoRecoveryScanAt=now;mangoStaticLastScan=0;mangoTTObserved=nil;mangoTTArmed=NO;BOOL recognized=NO;BOOL ready=MangoAWEStaticPhoto(v,now,&recognized);if(recognized)return ready;}
+ if(now-mangoNoClockSince>=2&&now-mangoRecoveryScanAt>=1){mangoRecoveryScanAt=now;mangoStaticLastScan=0;mangoTTObserved=nil;mangoTTArmed=NO;BOOL recognized=NO;BOOL ready=!media&&MangoAWEStaticPhoto(v,now,&recognized);if(recognized)return ready;}
  mangoVideoStatus=[NSString stringWithFormat:@"重新识别当前作品 %.1fs · 原生 %lu · AV %lu · TT %lu",now-mangoNoClockSince,(unsigned long)mangoAWECallbacks,(unsigned long)players.count,(unsigned long)mangoTTEngines.count];
  return NO;}
  mangoNoClockSince=0;mangoRecoveryScanAt=0;mangoNoClockOffset=NAN;
@@ -2131,7 +2175,21 @@ static BOOL MangoCommentSurface(UIScrollView *v){
  if([n containsString:@"commentlist"]||[n containsString:@"commentpanel"]||[n containsString:@"commentview"]||[n containsString:@"commentcontroller"]||[n containsString:@"commenttable"]||[n containsString:@"commentcollection"])return YES;
  if([r isKindOfClass:UIViewController.class]){UIViewController *vc=(UIViewController *)r;if([@[@"评论",@"全部评论",@"作品评论"] containsObject:vc.navigationItem.title?:vc.title?:@""])return YES;}if([r isKindOfClass:UIWindow.class])break;}return NO;
 }
-static BOOL MangoKSListSurface(UIScrollView *v){return MangoKuaishou()&&v&&!MangoKSFeed(v)&&([NSStringFromClass(v.class) containsString:@"KSCardCollectionView"]||MangoCommentSurface(v));}
+static BOOL MangoKSListSurface(UIScrollView *v){
+ if(!MangoKuaishou()||!v||MangoKSFeed(v))return NO;
+ NSString *name=NSStringFromClass(v.class);if([name containsString:@"KSCardCollectionView"]||[name containsString:@"KSRefreshableTableView"]||[name containsString:@"KSStatefulTableView"]||MangoCommentSurface(v)||MangoChatSurface(v))return YES;
+ for(UIResponder *p=v;p;p=p.nextResponder){NSString *n=NSStringFromClass(p.class).lowercaseString;
+ if([n containsString:@"profile"]||[n containsString:@"messagelist"]||[n containsString:@"conversation"]||[n containsString:@"privatemessage"]||[n containsString:@"chatlist"]||[n containsString:@"favoriteslist"])return YES;
+ if([p isKindOfClass:UIViewController.class]){UIViewController *c=(UIViewController *)p;if([@[@"私信",@"消息",@"聊天",@"个人主页",@"收藏",@"动态",@"作品"] containsObject:c.navigationItem.title?:c.title?:@""])return YES;}
+ if([p isKindOfClass:UIWindow.class])break;}return NO;
+}
+static UIScrollView *MangoVisibleVideoOrList(UIWindow *w,BOOL feed){
+ if(!w)return nil;for(NSNumber *y in @[@.5,@.35,@.65,@.8,@.25])for(NSNumber *x in @[@.5,@.3,@.7]){
+ CGPoint point=CGPointMake(CGRectGetMinX(w.bounds)+w.bounds.size.width*x.doubleValue,CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue);
+ for(UIView *p=[w hitTest:point withEvent:nil];p&&p!=w;p=p.superview){if(![p isKindOfClass:UIScrollView.class])continue;UIScrollView *v=(UIScrollView *)p;
+ if(feed?MangoKSFeed(v):MangoKSListSurface(v))return v;}}
+ return nil;
+}
 static UIScrollView *MangoFrontComment(UIWindow *w){
  if(!w||(!MangoDouyin()&&!MangoKuaishou()))return nil;
  for(NSNumber *y in @[@.8,@.65,@.5,@.35])for(NSNumber *x in @[@.5,@.25,@.75]){
@@ -2141,13 +2199,7 @@ static UIScrollView *MangoFrontComment(UIWindow *w){
 }
 static UIScrollView *MangoKSForegroundFeed(UIWindow *w){
  if(!MangoKuaishou()||!w||MangoQuickPanelView(MangoPageView(w))||MangoFrontComment(w))return nil;
- for(NSNumber *y in @[@.5,@.35,@.65]){CGPoint point=CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue);
- for(UIView *p=[w hitTest:point withEvent:nil];p&&p!=w;p=p.superview)if([p isKindOfClass:UIScrollView.class]&&MangoKSFeed((UIScrollView *)p)&&usable((UIScrollView *)p,NO))return (UIScrollView *)p;}
- UIView *page=MangoPageView(w);if(!page)return nil;NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:page];NSUInteger count=0;
- UIScrollView *best=nil;CGFloat area=0;
- while(q.count&&count++<1000){UIView *p=q.lastObject;[q removeLastObject];if(!MangoVisibleOnPage(p))continue;
- if([p isKindOfClass:UIScrollView.class]&&MangoKSFeed((UIScrollView *)p)&&usable((UIScrollView *)p,NO)){CGRect rect=CGRectIntersection([p convertRect:p.bounds toView:w],w.bounds);CGFloat a=rect.size.width*rect.size.height;if(a>area){best=(UIScrollView *)p;area=a;}}
- [q addObjectsFromArray:p.subviews];}return best;
+ if(MangoVisibleVideoOrList(w,NO))return nil;UIScrollView *v=MangoVisibleVideoOrList(w,YES);return usable(v,NO)?v:nil;
 }
 static BOOL MangoGridSurface(UIScrollView *v){
  if(!v.window)return NO;
@@ -2171,7 +2223,7 @@ static BOOL MangoWechatMoments(UIScrollView *v){
 }
 static UIScrollView *MangoForegroundList(UIWindow *w){
  if(!w||MangoQuickPanelView(MangoPageView(w)))return nil;
- BOOL dy=MangoDouyin(),ks=MangoKuaishou(),wx=[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.tencent.xin"];if(!dy&&!wx&&!ks)return nil;UIScrollView *comment=MangoFrontComment(w);if(comment)return comment;
+ BOOL dy=MangoDouyin(),ks=MangoKuaishou(),wx=[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.tencent.xin"];if(!dy&&!wx&&!ks)return nil;UIScrollView *comment=MangoFrontComment(w);if(comment)return comment;if(ks){UIScrollView *front=MangoVisibleVideoOrList(w,NO);if(front)return front;}
  for(NSNumber *x in @[@.25,@.75,@.50])for(NSNumber *y in @[@.40,@.60]){
  CGPoint point=CGPointMake(CGRectGetMinX(w.bounds)+w.bounds.size.width*x.doubleValue,CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue);
  for(UIView *p=[w hitTest:point withEvent:nil];p&&p!=w;p=p.superview)if([p isKindOfClass:UIScrollView.class]){
@@ -2195,7 +2247,7 @@ static BOOL MangoMessageController(UIViewController *vc){
  NSString *t=vc.navigationItem.title?:vc.title;return MangoDouyinMessageName(n)||[@[@"消息",@"私信",@"聊天",@"聊天记录"] containsObject:t?:@""];
 }
 static BOOL MangoPrivatePlayback(UIScrollView *v){
- if(!MangoDouyin()||!MangoDetailSurface(v))return NO;
+ if(!MangoDouyin()||MangoDYMediaSurface(v)||!MangoDetailSurface(v))return NO;
  for(UIResponder *r=v;r;r=r.nextResponder){
  if([r isKindOfClass:UIViewController.class]){UIViewController *vc=(UIViewController *)r;
  if([objc_getAssociatedObject(vc,&mangoDMOriginKey) boolValue])return YES;
@@ -2226,8 +2278,9 @@ static BOOL MangoDYPlainList(UIScrollView *v){
  if([n containsString:@"likelist"]||[n containsString:@"favoritelist"]||[n containsString:@"collectlist"]||[n containsString:@"digglist"])return YES;
  if([r isKindOfClass:UIViewController.class]){UIViewController *vc=(UIViewController *)r;if([@[@"获赞",@"点赞",@"收藏",@"我的收藏"] containsObject:vc.navigationItem.title?:vc.title?:@""])return YES;}if([r isKindOfClass:UIWindow.class])break;}return NO;
 }
-static BOOL MangoBlockedComment(UIScrollView *v){NSInteger c=MangoDYCommentContext(v);return c==1||c==3;}
+static BOOL MangoBlockedComment(UIScrollView *v){if(MangoDYMediaSurface(v))return NO;NSInteger c=MangoDYCommentContext(v);return c==1||c==3;}
 static NSInteger MangoDouyinMode(UIScrollView *v){
+ if(MangoDYMediaSurface(v))return 4;
  if(MangoCommentSurface(v))return MangoDYCommentContext(v)==2&&MangoSlideFeatureEnabled(@"timed")?1:0;
  if(MangoGridSurface(v)||MangoDYPlainList(v))return 0;
  if(MangoDetailSurface(v))return 4;
@@ -2256,7 +2309,8 @@ static NSInteger MangoDouyinMode(UIScrollView *v){
 }
 static BOOL MangoHUDContextOK(void){
  UIScrollView *v=active;UIWindow *w=v.window;
- if(!mangoDisplayLink||(mode!=4&&mode!=5&&!(mode==1&&(MangoDouyin()||MangoKuaishou())))||horizontal){mangoHUDStatus=@"非倒计时翻页状态";return NO;}
+ if((MangoKuaishou()&&!MangoKSFeed(v))||(!MangoDYMediaSurface(v)&&!MangoHostFrontPoint(MangoScrollHost(v),NULL))){mangoHUDStatus=@"非前台媒体容器";return NO;}
+ if(!mangoDisplayLink||(mode!=4&&mode!=5&&!(mode==1&&(MangoDouyin()||MangoKuaishou())))||(horizontal&&!MangoDYMediaSurface(v))){mangoHUDStatus=@"非倒计时翻页状态";return NO;}
  if(!w||w.hidden||w.alpha<.01||!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)||!MangoVisibleOnPage(v)){mangoHUDStatus=@"当前页面不可见";return NO;}
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)){mangoHUDStatus=@"应用或场景不在前台";return NO;}
  // The countdown is a child of the active app's content window, unlike
@@ -2265,7 +2319,7 @@ static BOOL MangoHUDContextOK(void){
  if(!MangoDouyin()&&!MangoKuaishou()&&!(MangoNovelApp()&&mode==5)&&MangoReadOwner()!=(uint64_t)getpid()){mangoHUDStatus=@"悬浮层归属其他应用";return NO;}
  if(MangoQuickPanelView(MangoPageView(w))){mangoHUDStatus=@"快捷面板打开";return NO;}
  if(MangoKeyboardVisibleIn(w)){mangoHUDStatus=@"键盘避让（当前窗口）";return NO;}
- if(MangoDouyin()&&(MangoPrivatePlayback(v)||(!MangoCommentSurface(v)&&!MangoDetailSurface(v)&&MangoDouyinMessageSurface(v)))){mangoHUDStatus=@"消息页面";return NO;}
+ if(MangoDouyin()&&!MangoDYMediaSurface(v)&&(MangoPrivatePlayback(v)||(!MangoCommentSurface(v)&&!MangoDetailSurface(v)&&MangoDouyinMessageSurface(v)))){mangoHUDStatus=@"消息页面";return NO;}
  return YES;
 }
 static BOOL MangoHUDFresh(void){
@@ -3539,6 +3593,10 @@ static void MangoSetAppOption(NSString *bid,NSString *key,NSNumber *value){
 }
 #import "MangoMemoCore.h"
 static BOOL mangoCareScheduledShow=NO;
+static NSDictionary *mangoCareResumePayload;
+static NSString *mangoCareNewSessionID,*mangoCareClosedID;
+static __weak UIWindow *mangoCareSourceWindow;
+static UIWindow *mangoCareHostWindow;
 static const char *MangoSlideNotification="com.mango.scroll.slide.settings.v2";
 static BOOL mangoSlideAdOnly=NO;
 static BOOL MangoPluginEnabled(void){id v=MangoSharedSnapshot(Domain)[@"Enabled"];return !v||[v boolValue];}
@@ -3584,6 +3642,7 @@ static NSArray *MangoCareBuiltins(void){
 }
 static NSInteger MangoCareStyle(void){return MAX(0,MIN(4,[[MangoCareStore shared] integerForKey:@"MangoCareStyle"]));}
 static CGRect MangoCareSafe(UIWindow *w){
+ if(w==mangoCareHostWindow&&mangoCareSourceWindow)w=mangoCareSourceWindow;
  CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
  if(MangoKeyboardVisibleIn(w)&&mangoKeyboardEndKnown){CGRect k=CGRectIntersection(r,[w convertRect:mangoKeyboardEndFrame fromCoordinateSpace:w.screen.coordinateSpace]);if(!CGRectIsNull(k)&&!CGRectIsEmpty(k))r.size.height=MAX(0,CGRectGetMinY(k)-CGRectGetMinY(r)-20);}
  return r;
@@ -3597,6 +3656,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 @interface MangoCareTile : UIView
 @property(nonatomic,strong) UIView *art,*mediaView,*veil;
 @property(nonatomic,strong) UIImageView *expandedPhoto;
+@property(nonatomic) NSInteger expandedPick;
 @property(nonatomic,strong) UILabel *heading,*body,*clock;
 @property(nonatomic,strong) UIButton *close;
 @property(nonatomic,strong) CAShapeLayer *ring;
@@ -3637,8 +3697,14 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 @property(nonatomic,strong) NSMutableArray<UILabel *> *clocks;
 @property(nonatomic,strong) UIButton *expandButton,*allButton;
 @property(nonatomic,strong) UIScrollView *expandedScroll;
-@property(nonatomic) CGRect lastSafe;
+@property(nonatomic) CGRect lastSafe,pendingSafe;
+@property(nonatomic) CFTimeInterval safeChangedAt;
+@property(nonatomic) NSInteger focusedIndex,basePhoto,careStyle;
+@property(nonatomic,copy) NSString *sessionID,*careHeading;
+@property(nonatomic,strong) NSDictionary *careMedia;
 - (void)layoutCareDeck;
+- (void)restorePreviewPicks:(NSArray *)picks;
+- (NSDictionary *)carePayload;
 @end
 @implementation MangoCareBanner
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event{
@@ -3651,48 +3717,82 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 - (void)layoutCareDeck{
  if(!self.window||!self.deckEnabled||!self.cards.count)return;
  CGRect safe=MangoCareSafe(self.window);self.lastSafe=safe;CGFloat cw=self.cardSize.width,ch=self.cardSize.height;NSInteger n=self.cards.count;self.current=MIN(self.current,n-1);
- BOOL expanded=self.expanded&&n>1;self.expanded=expanded;CGFloat footer=n>1?38:0,peek=expanded?0:8*MIN(2,n-1),width=cw+peek*2,height=ch+peek+footer,gridW=0,gridH=0,gap=9;NSInteger columns=2,rows=2,perPage=4;
- if(expanded){BOOL wide=safe.size.width>safe.size.height*1.35&&safe.size.width>=510;columns=wide?4:2;rows=wide?1:2;width=MIN(wide?610:350,MAX(100,safe.size.width-20));gridW=(width-gap*(columns-1))/columns;gridH=MIN(152,MAX(85,(safe.size.height-20-footer-gap*(rows-1))/rows));height=rows*gridH+gap*(rows-1)+footer;}
- CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,width),(safe.size.height-16)/MAX(1,height)));if(factor<=0){self.hidden=YES;return;}self.hidden=NO;
+ BOOL expanded=self.expanded&&n>1;self.expanded=expanded;BOOL focus=expanded&&self.focusedIndex>=0&&self.focusedIndex<n;CGFloat footer=n>1?38:0,peek=expanded?0:8*MIN(2,n-1),width=cw+peek*2,height=ch+peek+footer,gridW=0,gridH=0,gap=9;NSInteger columns=2,rows=2,perPage=4;
+ if(expanded&&!focus){BOOL wide=safe.size.width>safe.size.height*1.35&&safe.size.width>=510;columns=wide?4:2;rows=wide?1:2;width=MIN(wide?610:350,MAX(100,safe.size.width-20));gridW=(width-gap*(columns-1))/columns;gridH=MIN(152,MAX(85,(safe.size.height-20-footer-gap*(rows-1))/rows));height=rows*gridH+gap*(rows-1)+footer;}
+ if(focus){width=cw;height=ch+footer;}
+ CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,width),(safe.size.height-16)/MAX(1,height)));if(factor<=.12)return;self.hidden=NO;
  self.transform=CGAffineTransformIdentity;self.bounds=CGRectMake(0,0,width,height);self.center=expanded?CGPointMake(CGRectGetMidX(safe),CGRectGetMidY(safe)):MangoCareCenter(safe,self.bounds.size,factor);self.transform=CGAffineTransformMakeScale(factor,factor);
- if(expanded){
+ if(focus){
+ self.expandedScroll.hidden=YES;for(MangoCareTile *tile in self.cards)tile.hidden=YES;
+ MangoCareTile *tile=(MangoCareTile *)self.cards[self.focusedIndex];if(tile.superview!=self.contentView)[self.contentView addSubview:tile];[tile applyCompact:NO size:self.cardSize];tile.hidden=NO;tile.userInteractionEnabled=YES;tile.expandedPhoto.hidden=NO;tile.mediaView.hidden=tile.expandedPhoto.image!=nil;tile.veil.hidden=NO;tile.center=CGPointMake(width/2,ch/2);[self.contentView bringSubviewToFront:tile];
+ }else if(expanded){
  if(!self.expandedScroll){self.expandedScroll=[UIScrollView new];self.expandedScroll.pagingEnabled=YES;self.expandedScroll.showsHorizontalScrollIndicator=NO;self.expandedScroll.showsVerticalScrollIndicator=NO;self.expandedScroll.directionalLockEnabled=YES;[self.contentView addSubview:self.expandedScroll];}
- self.expandedScroll.hidden=NO;self.expandedScroll.frame=CGRectMake(0,0,width,height-footer);NSInteger pages=(n+perPage-1)/perPage;self.expandedScroll.contentSize=CGSizeMake(width*pages,height-footer);self.expandedScroll.contentOffset=CGPointMake(MIN(self.expandedScroll.contentOffset.x,width*(pages-1)),0);
+ self.expandedScroll.hidden=NO;self.expandedScroll.scrollEnabled=n>4;self.expandedScroll.frame=CGRectMake(0,0,width,height-footer);NSInteger pages=(n+perPage-1)/perPage;self.expandedScroll.contentSize=CGSizeMake(width*pages,height-footer);self.expandedScroll.contentOffset=CGPointMake(MIN(self.expandedScroll.contentOffset.x,width*(pages-1)),0);
  for(NSInteger j=0;j<n;j++){MangoCareTile *v=(MangoCareTile *)self.cards[(self.current+j)%n];if(v.superview!=self.expandedScroll)[self.expandedScroll addSubview:v];v.hidden=NO;v.userInteractionEnabled=YES;[v applyCompact:YES size:CGSizeMake(gridW,gridH)];NSInteger index=j%perPage,page=j/perPage;v.frame=CGRectMake(page*width+(index%columns)*(gridW+gap),(index/columns)*(gridH+gap),gridW,gridH);}
  }else{
  self.expandedScroll.hidden=YES;for(NSInteger j=n-1;j>=0;j--){MangoCareTile *v=(MangoCareTile *)self.cards[(self.current+j)%n];if(v.superview!=self.contentView)[self.contentView addSubview:v];[v applyCompact:NO size:self.cardSize];v.hidden=j>2;v.userInteractionEnabled=j==0;v.center=CGPointMake(width/2,ch/2+8*MIN(j,2));v.transform=CGAffineTransformMakeScale(1-.035*MIN(j,2),1-.035*MIN(j,2));[self.contentView bringSubviewToFront:v];}
  }
- self.expandButton.hidden=self.allButton.hidden=n<=1;self.expandButton.frame=CGRectMake(width/2-102,height-footer+4,98,30);self.allButton.frame=CGRectMake(width/2+4,height-footer+4,98,30);MangoDisclosureButton(self.expandButton,expanded,YES);[self.contentView bringSubviewToFront:self.expandButton];[self.contentView bringSubviewToFront:self.allButton];
+ self.expandButton.hidden=self.allButton.hidden=n<=1;self.expandButton.frame=CGRectMake(width/2-102,height-footer+4,98,30);self.allButton.frame=CGRectMake(width/2+4,height-footer+4,98,30);MangoDisclosureButton(self.expandButton,expanded,YES);if(focus)[self.expandButton setTitle:@"‹ 返回卡片" forState:UIControlStateNormal];[self.contentView bringSubviewToFront:self.expandButton];[self.contentView bringSubviewToFront:self.allButton];
+}
+- (void)restorePreviewPicks:(NSArray *)picks{
+ NSMutableArray *pool=[NSMutableArray array];for(NSUInteger j=0;j<MangoMemoPhotoCount;j++)[pool addObject:@(j)];
+ for(NSUInteger j=0;j<self.cards.count;j++){MangoCareTile *tile=(MangoCareTile *)self.cards[j];if(!pool.count)for(NSUInteger k=0;k<MangoMemoPhotoCount;k++)[pool addObject:@(k)];if(!pool.count)break;
+ NSInteger pick=j<picks.count?[picks[j] integerValue]:-1;if(pick<0||pick>=(NSInteger)MangoMemoPhotoCount){NSUInteger i=arc4random_uniform((uint32_t)pool.count);pick=[pool[i] integerValue];}[pool removeObject:@(pick)];tile.expandedPick=pick;
+ if(!tile.expandedPhoto){tile.expandedPhoto=[[UIImageView alloc]initWithFrame:tile.bounds];tile.expandedPhoto.contentMode=UIViewContentModeScaleAspectFill;tile.expandedPhoto.clipsToBounds=YES;tile.expandedPhoto.userInteractionEnabled=NO;[tile insertSubview:tile.expandedPhoto belowSubview:tile.art];if(!tile.veil){tile.veil=[[UIView alloc]initWithFrame:tile.bounds];tile.veil.backgroundColor=tile.style==3?[UIColor colorWithRed:.12 green:.08 blue:.26 alpha:.65]:[UIColor colorWithWhite:1 alpha:.50];tile.veil.userInteractionEnabled=NO;[tile insertSubview:tile.veil aboveSubview:tile.expandedPhoto];}else [tile insertSubview:tile.expandedPhoto belowSubview:tile.veil];}
+ tile.expandedPhoto.image=MangoMemoBuiltinPhoto((NSUInteger)pick);}
+}
+- (NSDictionary *)carePayload{
+ NSMutableArray *messages=[NSMutableArray array],*picks=[NSMutableArray array];for(MangoCareTile *tile in self.cards){[messages addObject:tile.body.text?:@""];[picks addObject:@(tile.expandedPick)];}
+ NSMutableDictionary *d=[@{@"id":self.sessionID?:@"",@"messages":messages,@"picks":picks,@"heading":self.careHeading?:@"小芒关心你",@"style":@(self.careStyle),@"photo":@(self.basePhoto),@"expanded":@(self.expanded),@"focus":@(self.focusedIndex),@"current":@(self.current),@"remaining":@(MAX(0,MIN(5,self.deadline-CACurrentMediaTime()))),@"hold":@(self.expanded||self.moving),@"stamp":@(CACurrentMediaTime())} mutableCopy];if(self.careMedia)d[@"media"]=self.careMedia;return d;
+}
+- (void)careTileTap:(UITapGestureRecognizer *)g{
+ if(g.state!=UIGestureRecognizerStateRecognized||!self.expanded||self.closing)return;
+ NSUInteger idx=[self.cards indexOfObjectIdenticalTo:g.view];if(idx==NSNotFound)return;
+ self.focusedIndex=self.focusedIndex==(NSInteger)idx?-1:(NSInteger)idx;self.deadline=CACurrentMediaTime()+5;
+ BOOL reduce=UIAccessibilityIsReduceMotionEnabled();if(reduce)[self layoutCareDeck];else{[self layoutCareDeck];UIView *tile=g.view;tile.transform=CGAffineTransformMakeScale(.94,.94);[UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.76 initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{tile.transform=CGAffineTransformIdentity;} completion:nil];}
+ MangoDiagEvent(@"关心提醒",self.focusedIndex>=0?@"单卡放大":@"返回四宫格");
+}
+- (void)careTilePan:(UIPanGestureRecognizer *)g{
+ if(!self.expanded||self.closing)return;UIView *tile=g.view;BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
+ if(g.state==UIGestureRecognizerStateBegan){self.moving=YES;if(!reduce)[[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleSoft] impactOccurred];}
+ if(g.state==UIGestureRecognizerStateBegan||g.state==UIGestureRecognizerStateChanged){CGPoint p=[g translationInView:self];CGFloat x=MAX(-18,MIN(18,p.x*.30)),y=MAX(-18,MIN(18,p.y*.30));if(!reduce){tile.transform=CGAffineTransformRotate(CGAffineTransformMakeTranslation(x,y),x/18*.045);for(UIView *other in self.cards)if(other!=tile&&!other.hidden)other.transform=CGAffineTransformMakeTranslation(-x*.17,-y*.17);}self.deadline=CACurrentMediaTime()+5;return;}
+ self.moving=NO;self.deadline=CACurrentMediaTime()+5;void (^restore)(void)=^{for(UIView *other in self.cards)other.transform=CGAffineTransformIdentity;};if(reduce)restore();else [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.70 initialSpringVelocity:.35 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:restore completion:nil];
 }
 - (void)toggleCareDeck{
- if(self.cards.count<2)return;self.expanded=!self.expanded;
- if(self.expanded){NSMutableArray *pool=[NSMutableArray array];for(NSUInteger j=0;j<MangoMemoPhotoCount;j++)[pool addObject:@(j)];
- for(MangoCareTile *tile in self.cards){if(!pool.count)for(NSUInteger j=0;j<MangoMemoPhotoCount;j++)[pool addObject:@(j)];if(!pool.count)break;NSUInteger i=arc4random_uniform((uint32_t)pool.count),pick=[pool[i] unsignedIntegerValue];[pool removeObjectAtIndex:i];
- if(!tile.expandedPhoto){tile.expandedPhoto=[[UIImageView alloc]initWithFrame:tile.bounds];tile.expandedPhoto.contentMode=UIViewContentModeScaleAspectFill;tile.expandedPhoto.clipsToBounds=YES;tile.expandedPhoto.userInteractionEnabled=NO;[tile insertSubview:tile.expandedPhoto belowSubview:tile.art];if(!tile.veil){tile.veil=[[UIView alloc]initWithFrame:tile.bounds];tile.veil.backgroundColor=tile.style==3?[UIColor colorWithRed:.12 green:.08 blue:.26 alpha:.65]:[UIColor colorWithWhite:1 alpha:.50];tile.veil.userInteractionEnabled=NO;[tile insertSubview:tile.veil aboveSubview:tile.expandedPhoto];}else [tile insertSubview:tile.expandedPhoto belowSubview:tile.veil];}
- tile.expandedPhoto.image=MangoMemoBuiltinPhoto(pick);}}
+ if(self.cards.count<2)return;
+ if(self.focusedIndex>=0){self.focusedIndex=-1;[self layoutCareDeck];return;}
+ self.expanded=!self.expanded;
+ if(self.expanded)[self restorePreviewPicks:nil];
  self.deadline=CACurrentMediaTime()+5;[self layoutCareDeck];if(!UIAccessibilityIsReduceMotionEnabled()){for(NSUInteger i=0;i<self.cards.count;i++){UIView *v=self.cards[i];if(v.hidden)continue;v.alpha=.35;[UIView animateWithDuration:.22 delay:MIN(i,3)*.035 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{v.alpha=1;} completion:nil];}}
 }
 - (void)closeCareCard:(UIButton *)sender{
  if(!self.deckEnabled){[self close];return;}
  UIView *card=sender.superview;NSUInteger idx=[self.cards indexOfObjectIdenticalTo:card];if(idx==NSNotFound)return;
  if(self.cards.count<=1){[self close];return;}
+ self.focusedIndex=-1;
  [card removeFromSuperview];[self.cards removeObjectAtIndex:idx];[self.clocks removeObjectAtIndex:idx];if(self.current>=self.cards.count)self.current=0;self.deadline=CACurrentMediaTime()+5;[self layoutCareDeck];
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g{
- if(!self.deckEnabled||self.expanded||self.cards.count<2)return NO;CGPoint v=[(UIPanGestureRecognizer *)g velocityInView:self];return fabs(v.x)>fabs(v.y);
+ if(g.view!=self)return self.expanded&&!self.closing;
+ if(!self.deckEnabled||self.expanded||self.cards.count<2||![g isKindOfClass:UIPanGestureRecognizer.class])return NO;CGPoint v=[(UIPanGestureRecognizer *)g velocityInView:self];return fabs(v.x)>fabs(v.y);
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch{for(UIView *v=touch.view;v&&v!=self;v=v.superview)if([v isKindOfClass:UIControl.class])return NO;return YES;}
 - (void)carePan:(UIPanGestureRecognizer *)g{
  if(g.state==UIGestureRecognizerStateBegan||g.state==UIGestureRecognizerStateChanged){self.moving=YES;self.deadline=CACurrentMediaTime()+5;return;}
  if(g.state==UIGestureRecognizerStateEnded){CGFloat dx=[g translationInView:self].x;if(fabs(dx)>25||fabs([g velocityInView:self].x)>350){NSInteger n=self.cards.count;self.current=(self.current+(dx<0?1:n-1))%n;[UIView animateWithDuration:.18 animations:^{[self layoutCareDeck];}];}}
  self.moving=NO;self.deadline=CACurrentMediaTime()+5;
 }
 - (void)close{
- if(self.closing)return;self.closing=YES;[self.timer invalidate];self.timer=nil;[mangoLocalVideo stopVideo];MangoDiagEvent(@"关心提醒",@"关闭");
+ if(self.closing)return;self.closing=YES;if(self.sessionID.length)mangoCareClosedID=self.sessionID;[self.timer invalidate];self.timer=nil;[mangoLocalVideo stopVideo];MangoDiagEvent(@"关心提醒",@"关闭");
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
- [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{self.alpha=0;if(!reduce)self.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[self removeFromSuperview];}];
+ [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{self.alpha=0;if(!reduce)self.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[self removeFromSuperview];if(mangoReminderBanner==self)mangoReminderBanner=nil;if(mangoCareHostWindow&&![mangoReminderBanner isKindOfClass:MangoCareBanner.class]){mangoCareHostWindow.hidden=YES;mangoCareHostWindow=nil;mangoCareSourceWindow=nil;}}];
 }
 - (void)tick:(NSTimer *)timer{
- if(self.superview){CGRect safe=MangoCareSafe(self.window);if(self.deckEnabled){if(!CGRectEqualToRect(safe,self.lastSafe))[self layoutCareDeck];}else{CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,self.bounds.size.width),(safe.size.height-16)/MAX(1,self.bounds.size.height)));if(factor>0){self.hidden=NO;self.center=MangoCareCenter(safe,self.bounds.size,factor);if(!self.closing)self.transform=CGAffineTransformMakeScale(factor,factor);}else self.hidden=YES;}}
+ if(self.closing)return;
+ if(self.superview&&self.window&&!self.moving){CGRect safe=MangoCareSafe(self.window);CFTimeInterval now=CACurrentMediaTime();
+ if(!CGRectEqualToRect(safe,self.pendingSafe)){self.pendingSafe=safe;self.safeChangedAt=now;}
+ if(safe.size.width>=100&&safe.size.height>=100&&!CGRectEqualToRect(safe,self.lastSafe)&&now-self.safeChangedAt>=.20){
+ if(self.deckEnabled){[UIView performWithoutAnimation:^{[self layoutCareDeck];}];}else{CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,self.bounds.size.width),(safe.size.height-16)/MAX(1,self.bounds.size.height)));if(factor>0){self.lastSafe=safe;self.center=MangoCareCenter(safe,self.bounds.size,factor);self.transform=CGAffineTransformMakeScale(factor,factor);}}}}
  if(self.expanded||self.moving||mangoMemoPreviewOpen||mangoMemoFileShareOpen)self.deadline=CACurrentMediaTime()+5;
  NSInteger remaining=(NSInteger)MAX(0,ceil(self.deadline-CACurrentMediaTime()));
  self.clock.text=[NSString stringWithFormat:@"%lds",(long)remaining];for(UILabel *clock in self.clocks)clock.text=self.clock.text;for(MangoCareTile *tile in self.cards){[CATransaction begin];[CATransaction setDisableActions:YES];tile.ring.strokeEnd=MAX(0,MIN(1,(self.deadline-CACurrentMediaTime())/5));[CATransaction commit];}
@@ -3702,6 +3802,16 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  [super didMoveToSuperview];if(!self.superview){[self.timer invalidate];self.timer=nil;}
 }
 @end
+@interface MangoCareOverlayWindow : UIWindow
+@end
+@implementation MangoCareOverlayWindow
+- (BOOL)canBecomeKeyWindow{return NO;}
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{UIView *v=mangoReminderBanner;if(v.window!=self||v.hidden)return nil;return [v hitTest:[self convertPoint:p toView:v] withEvent:event];}
+@end
+static void MangoCareDetachLocal(void){
+ if(![mangoReminderBanner isKindOfClass:MangoCareBanner.class])return;MangoCareBanner *b=(MangoCareBanner *)mangoReminderBanner;[b.timer invalidate];b.timer=nil;[b removeFromSuperview];mangoReminderBanner=nil;
+ if(mangoCareHostWindow){mangoCareHostWindow.hidden=YES;mangoCareHostWindow=nil;mangoCareSourceWindow=nil;}[mangoLocalVideo stopVideo];MangoDiagEvent(@"关心提醒",@"本地视图交接 · 保留全局会话");
+}
 static BOOL MangoCareCloseTouch(UITouch *touch){
  UIView *banner=mangoReminderBanner;
  if(![banner isKindOfClass:MangoCareBanner.class]||!touch.window||banner.window!=touch.window)return NO;
@@ -3756,20 +3866,22 @@ static void MangoCareShow(UIWindow *w){
   while(messages.count<4&&choices.count){NSString *next=choices[arc4random_uniform((uint32_t)choices.count)];[messages addObject:next];[choices removeObject:next];}
    while(messages.count<4){[messages addObject:pool.count?pool[arc4random_uniform((uint32_t)pool.count)]:message];}
  }
- NSString *heading=[d stringForKey:@"MangoCareTitle"];if(!heading.length)heading=@"小芒关心你";
- NSInteger style=MangoCareStyle();CGRect safe=MangoCareSafe(w);CGFloat width=MIN(safe.size.width-32,style==2?320:style==1?220:270),limit=safe.size.height-24;if(width<100||limit<100)return;
+ NSDictionary *resume=mangoCareResumePayload;if([resume[@"messages"] isKindOfClass:NSArray.class]&&[resume[@"messages"] count]){messages=[resume[@"messages"] mutableCopy];message=messages.firstObject;}
+ NSString *heading=resume[@"heading"]?:[d stringForKey:@"MangoCareTitle"];if(!heading.length)heading=@"小芒关心你";
+ NSInteger style=resume?MAX(0,MIN(4,[resume[@"style"] integerValue])):MangoCareStyle();CGRect safe=MangoCareSafe(w);CGFloat width=MIN(safe.size.width-32,style==2?320:style==1?220:270),limit=safe.size.height-24;if(width<100||limit<100)return;
  UILabel *title=[UILabel new];title.text=heading;title.numberOfLines=0;title.textAlignment=NSTextAlignmentCenter;title.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];title.textColor=[UIColor colorWithRed:.45 green:.18 blue:.32 alpha:1];
  UILabel *label=[UILabel new];label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];label.textColor=[UIColor colorWithRed:.38 green:.22 blue:.32 alpha:1];label.text=message;
  CGFloat textWidth=width-(style==2?116:36);CGFloat th=ceil([title sizeThatFits:CGSizeMake(textWidth,CGFLOAT_MAX)].height),mh=0;for(NSString *msg in messages){label.text=msg;mh=MAX(mh,ceil([label sizeThatFits:CGSizeMake(textWidth,CGFLOAT_MAX)].height));}label.text=message;
  th=MIN(th,MAX(20,limit*.30));CGFloat top=style==2?42:style==1?105:78;CGFloat height=MIN(limit,MAX(style==1?214:style==2?126:160,top+th+mh+14));CGFloat available=MAX(18,height-top-th-8);
  MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:nil];banner.contentView.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];
  banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.center=MangoCareCenter(safe,banner.bounds.size,1);banner.layer.cornerRadius=style==2?35:style==1?30:28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
- NSDictionary *media=[d objectForKey:@"MangoCareMedia"];NSInteger photo=MangoCareResolvedPhoto(YES);
+ NSDictionary *media=resume?resume[@"media"]:[d objectForKey:@"MangoCareMedia"];NSInteger photo=resume?[resume[@"photo"] integerValue]:MangoCareResolvedPhoto(YES);
+ banner.sessionID=resume[@"id"]?:mangoCareNewSessionID;banner.careMedia=media;banner.basePhoto=photo;banner.careHeading=heading;banner.careStyle=style;banner.focusedIndex=-1;banner.lastSafe=safe;
  banner.deckEnabled=messages.count>1;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.cardSize=CGSizeMake(width,height);
  if(banner.deckEnabled){banner.contentView.backgroundColor=UIColor.clearColor;banner.layer.cornerRadius=0;banner.layer.borderWidth=0;banner.clipsToBounds=NO;}
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  for(NSUInteger j=0;j<messages.count;j++){
- MangoCareTile *card=[[MangoCareTile alloc]initWithFrame:CGRectMake(0,0,width,height)];card.style=style;card.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];card.layer.cornerRadius=style==2?35:style==1?30:28;card.layer.cornerCurve=kCACornerCurveContinuous;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;card.clipsToBounds=YES;[banner.contentView addSubview:card];[banner.cards addObject:card];
+ MangoCareTile *card=[[MangoCareTile alloc]initWithFrame:CGRectMake(0,0,width,height)];card.style=style;card.expandedPick=-1;card.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];card.layer.cornerRadius=style==2?35:style==1?30:28;card.layer.cornerCurve=kCACornerCurveContinuous;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;card.clipsToBounds=YES;[banner.contentView addSubview:card];[banner.cards addObject:card];
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=card.bounds;gradient.colors=style==1?@[(id)[UIColor colorWithRed:1 green:.99 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.98 green:.78 blue:.93 alpha:.75].CGColor]:style==2?@[(id)UIColor.whiteColor.CGColor,(id)[UIColor colorWithRed:1 green:.85 blue:.92 alpha:.65].CGColor]:@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[card.layer insertSublayer:gradient atIndex:0];if(style>=3){[gradient removeFromSuperlayer];MangoCareLuxuryLayer(card,style,!reduce);}
  if([media isKindOfClass:NSDictionary.class]||photo>0){
   UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.userInteractionEnabled=NO;[card addSubview:bg];card.mediaView=bg;
@@ -3787,6 +3899,7 @@ static void MangoCareShow(UIWindow *w){
  UIButton *closeButton=[UIButton buttonWithType:UIButtonTypeSystem];closeButton.frame=CGRectMake(width-44,2,42,42);
  [closeButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
  closeButton.tintColor=accent;closeButton.accessibilityLabel=@"关闭小芒关心你";[closeButton addTarget:banner action:@selector(closeCareCard:) forControlEvents:UIControlEventTouchUpInside];[card addSubview:closeButton];card.close=closeButton;[card applyCompact:NO size:CGSizeMake(width,height)];if(j==0)banner.closeButton=closeButton;
+ if(banner.deckEnabled){UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc]initWithTarget:banner action:@selector(careTileTap:)];tap.delegate=banner;[card addGestureRecognizer:tap];UIPanGestureRecognizer *drag=[[UIPanGestureRecognizer alloc]initWithTarget:banner action:@selector(careTilePan:)];drag.delegate=banner;drag.maximumNumberOfTouches=1;[card addGestureRecognizer:drag];[tap requireGestureRecognizerToFail:drag];}
  if(!reduce){CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pulse.values=@[@1,@1.07,@1.12,@1.07,@1];pulse.duration=2.0;pulse.repeatCount=HUGE_VALF;pulse.calculationMode=kCAAnimationLinear;pulse.timingFunctions=@[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];[heart.layer addAnimation:pulse forKey:@"mangoCarePulse"];}
  }
  if(banner.deckEnabled){
@@ -3795,8 +3908,9 @@ static void MangoCareShow(UIWindow *w){
   [banner.expandButton addTarget:banner action:@selector(toggleCareDeck) forControlEvents:UIControlEventTouchUpInside];[banner.allButton setTitle:@"× 全部关闭" forState:UIControlStateNormal];[banner.allButton addTarget:banner action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
   UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:banner action:@selector(carePan:)];pan.delegate=banner;[banner addGestureRecognizer:pan];
  }
- [w addSubview:banner];mangoReminderBanner=banner;if(banner.deckEnabled)[banner layoutCareDeck];banner.alpha=1;if(!reduce){CAKeyframeAnimation *pop=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pop.values=@[@.88,@1.035,@1];pop.keyTimes=@[@0,@.72,@1];pop.duration=.38;[banner.layer addAnimation:pop forKey:@"mangoCareArrival"];CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];fade.fromValue=@0;fade.toValue=@1;fade.duration=.24;[banner.layer addAnimation:fade forKey:@"mangoCareFade"];}
- MangoDiagEvent(@"关心提醒",[NSString stringWithFormat:@"样式=%ld 位置=%ld 来源=%ld 媒体=%@",(long)style,(long)[d integerForKey:@"MangoCarePosition"],(long)source,MangoMemoIsVideo(media)?@"视频":media||photo?@"图片":@"无"]);banner.deadline=CACurrentMediaTime()+5;banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
+ if(![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]&&w.windowScene){MangoCareOverlayWindow *overlay=[[MangoCareOverlayWindow alloc]initWithWindowScene:w.windowScene];overlay.frame=w.windowScene.coordinateSpace.bounds;overlay.backgroundColor=UIColor.clearColor;overlay.windowLevel=UIWindowLevelNormal+2;UIViewController *host=[UIViewController new];host.view.backgroundColor=UIColor.clearColor;overlay.rootViewController=host;mangoCareSourceWindow=w;mangoCareHostWindow=overlay;overlay.hidden=NO;w=overlay;}
+ [w addSubview:banner];mangoReminderBanner=banner;if(banner.deckEnabled){if(resume){banner.expanded=[resume[@"expanded"] boolValue];banner.focusedIndex=[resume[@"focus"] integerValue];banner.current=[resume[@"current"] integerValue];if(banner.expanded)[banner restorePreviewPicks:resume[@"picks"]];}[banner layoutCareDeck];}banner.alpha=1;if(!reduce&&!resume){CAKeyframeAnimation *pop=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pop.values=@[@.88,@1.035,@1];pop.keyTimes=@[@0,@.72,@1];pop.duration=.38;[banner.layer addAnimation:pop forKey:@"mangoCareArrival"];CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];fade.fromValue=@0;fade.toValue=@1;fade.duration=.24;[banner.layer addAnimation:fade forKey:@"mangoCareFade"];}
+ MangoDiagEvent(@"关心提醒",[NSString stringWithFormat:@"样式=%ld 位置=%ld 来源=%ld 媒体=%@",(long)style,(long)[d integerForKey:@"MangoCarePosition"],(long)source,MangoMemoIsVideo(media)?@"视频":media||photo?@"图片":@"无"]);banner.deadline=CACurrentMediaTime()+(resume?MAX(.15,MIN(5,[resume[@"remaining"] doubleValue])):5);banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
 }
 // Resolve a nested recommendation card's scroll view to its enclosing full-screen feed.
 static UIScrollView *MangoWatchFeedOwner(UIView *origin,UIWindow *w){
@@ -3849,9 +3963,9 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  if(!MangoOrdinaryAllowed())return NO;
  if(MangoNativeMenuActive()||MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
- if(!axisX&&v.window&&(MangoDouyin()||MangoKuaishou())){UIScrollView *list=MangoForegroundList(v.window);if(list)v=list;else if(MangoKuaishou()&&!MangoKSListSurface(v)){UIScrollView *feed=MangoKSForegroundFeed(v.window);if(feed)v=feed;}}
+ if(!axisX&&v.window&&(MangoDouyin()||MangoKuaishou())&&!MangoDYMediaSurface(v)){UIScrollView *list=MangoForegroundList(v.window);if(list)v=list;else if(MangoKuaishou()&&!MangoKSListSurface(v)&&!MangoHostFrontPoint(MangoScrollHost(v),NULL)){UIScrollView *feed=MangoKSForegroundFeed(v.window);if(feed)v=feed;}}
  if(MangoBlockedComment(v)){stop();mangoGestureStatus=@"评论区保护 · 暂停自动滑动";return NO;}
- if(MangoDouyin()&&!axisX&&sign>0&&v.window&&!MangoGridSurface(v)&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(!owner&&MangoDouyinFeedSurface(v))owner=MangoWatchFeedAtCenter(v.window);if(owner)v=owner;if([NSStringFromClass(v.class) isEqualToString:@"UIScrollView"]&&MangoDouyinMode(v)==4&&!MangoAWECenterCell(MangoAWECurrentCell(v),v)){mangoAWELastStart=@"已排除内部滚动容器，未确认视频信息流";return NO;}}
+ if(MangoDouyin()&&!MangoDYMediaSurface(v)&&!axisX&&sign>0&&v.window&&!MangoGridSurface(v)&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(!owner&&MangoDouyinFeedSurface(v))owner=MangoWatchFeedAtCenter(v.window);if(owner)v=owner;if([NSStringFromClass(v.class) isEqualToString:@"UIScrollView"]&&MangoDouyinMode(v)==4&&!MangoAWECenterCell(MangoAWECurrentCell(v),v)){mangoAWELastStart=@"已排除内部滚动容器，未确认视频信息流";return NO;}}
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>5||(m==5&&(!MangoNovelApp()||axisX||sign<=0||!MangoNovelReaderSurface(v)))||!usable(v,axisX)){
   if(m==5)mangoNovelStatus=@"未识别纵向连续阅读区";
   return NO;
@@ -3866,7 +3980,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)||MangoWechatMoments(v)|| (m==4&&MangoChatSurface(v)))m=0;
  if(MangoWechatProcess()&&!axisX){for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;if([n containsString:@"webview"]||[n containsString:@"webscroll"]||[n containsString:@"timeline"]||[n containsString:@"moments"]||[n containsString:@"sns"]){m=0;break;}if([r isKindOfClass:UIWindow.class])break;}}
  if(MangoDouyin()){
-  mode=MangoDouyinMode(v);if(mode==4&&!MangoWatchEnabled())mode=1;
+  mode=MangoDouyinMode(v);if(mode==4&&!MangoDYMediaSurface(v)){id selected=MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode");if(selected&&[selected integerValue]==0)mode=0;else if(!MangoWatchEnabled())mode=1;}
   mangoAWESurface=NSStringFromClass(v.class);
   mangoAWELastStart=[NSString stringWithFormat:@"已启动 %@ · %@",mangoAWESurface,mode==4?@"等待播放完成":@"连续滑动"];mangoAWELastAdvance=@"尚未执行翻页";mangoHUDStatus=@"等待倒计时样本";mangoClockProbe=@"尚未读取";
   mangoVideoStatus=mode==0?@"抖音：消息或普通列表，连续滑动":@"抖音：视频页面，等待播放完成";
@@ -3877,7 +3991,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  }else mode=(MangoTelegramProcess()&&!axisX)?0:((v.pagingEnabled&&m!=4&&m!=5)?1:m);
  if(MangoKSFeed(v)&&!axisX){mode=m==0?0:(m==4?4:1);mangoKSLastContainer=NSStringFromClass(v.class);mangoKSCell=nil;mangoVideoStatus=mode==4?@"快手：等待实际播放时钟":mode==1?@"快手：定时翻页":@"快手：连续切换";}
  else if(MangoKSListSurface(v)||(MangoKuaishou()&&!axisX&&MangoGridSurface(v))){mode=0;mangoKSLastContainer=NSStringFromClass(v.class);mangoKSCell=nil;mangoKSProbe=@"列表页面 · 不读取视频";mangoVideoStatus=mangoKSProbe;}
- else if(MangoKuaishou()&&mode==4&&!MangoWatchEnabled())mode=1;
+ else if(MangoKuaishou()&&!MangoKSFeed(v)){mode=0;mangoKSLastContainer=NSStringFromClass(v.class);mangoKSCell=nil;mangoKSClockObject=nil;mangoKSProbe=@"前台普通列表 · 不读取视频";mangoVideoStatus=mangoKSProbe;}
  if(!MangoSlideModeAllowed(mode)){stop();return NO;}
  if(MangoTelegramProcess())mangoGestureStatus=[NSString stringWithFormat:@"Telegram 启动 %@ · host %@ · offset %.1f · content %.1f · bounds %.1f",NSStringFromClass(v.class),NSStringFromClass(MangoScrollHost(v).class),v.contentOffset.y,v.contentSize.height,v.bounds.size.height];
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
@@ -3892,7 +4006,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  if(!MangoOrdinaryAllowed())return NO;
  UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page)||MangoProtectedMediaWindow(window))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
- UIScrollView *list=MangoForegroundList(window)?:MangoKSForegroundFeed(window);if(list)candidate=list;
+ UIScrollView *list=MangoForegroundList(window);if(list&&!MangoDYMediaSurface(candidate))candidate=list;else if(!candidate)candidate=MangoKSForegroundFeed(window);
  if(MangoDouyin()&&MangoShareReady()){
   UIScrollView *feed=MangoShareFeedAtCenter(window);
   if(feed){candidate=feed;axisX=NO;mangoShareStatus=@"已优先匹配当前可见作品容器";}
@@ -3945,9 +4059,11 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
   if(MangoQuickPanelView(page)||MangoPanelVisible(page,0)!=MangoOwnPanel(v)){stop();return;}
  }
  static CFTimeInterval lastSurfaceCheck=0;
- if(s.timestamp-lastSurfaceCheck>.4){lastSurfaceCheck=s.timestamp;
+ if(s.timestamp-lastSurfaceCheck>.25){lastSurfaceCheck=s.timestamp;
+ if(MangoKuaishou()&&MangoKSFeed(v)){UIScrollView *front=MangoVisibleVideoOrList(v.window,NO);if(front&&front!=v){MangoHUDHide();MangoHUDClearSample();mangoKSCell=nil;mangoKSClockObject=nil;mangoKSProbe=@"前台列表 · 已解除视频绑定";resetVideo();if(usable(front,NO)&&!mangoSlideAdOnly)[self startIn:front axisX:NO direction:direction velocity:150];else stop();return;}}
+ if((MangoDouyin()||MangoKuaishou())&&!MangoHostFrontPoint(MangoScrollHost(v),NULL)&&!MangoDYMediaSurface(v)){MangoHUDHide();MangoHUDClearSample();resetVideo();stop();mangoGestureStatus=@"前台页面变化 · 已清除旧滚动与时钟";return;}
  if(MangoPrivatePlayback(v)){mangoDMVisitedDetail=YES;stop();mangoGestureStatus=@"私信分享视频独立播放页，暂停自动滑动";return;}
- if(!mangoSlideAdOnly&&(MangoDouyin()||MangoKuaishou()||MangoWechatMoments(v))&&!horizontal&&!MangoQuickPanelView(MangoPageView(v.window))){
+ if(!mangoSlideAdOnly&&!MangoDYMediaSurface(v)&&(MangoDouyin()||MangoKuaishou()||MangoWechatMoments(v))&&!horizontal&&!MangoQuickPanelView(MangoPageView(v.window))){
  UIScrollView *list=MangoForegroundList(v.window);if(list&&MangoBlockedComment(list)){stop();mangoGestureStatus=@"评论区保护 · 暂停自动滑动";return;}
  if(list&&list!=v){[self startIn:list axisX:NO direction:direction velocity:150];return;}
  if(MangoBlockedComment(v)){stop();return;}
@@ -3994,7 +4110,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
    // without waiting for the end event. Never alter native playback.
    if(!forced&&due&&MangoDouyin()&&MangoShareBefore()&&MangoOfferShare(v,YES))return;
    if(!ready){
-    if(due){if(!mangoHUDKind)MangoAWEClockHUD(v,s.timestamp);MangoHUDRender();}
+    if(due){if(!mangoHUDKind&&!MangoDYMediaSurface(v))MangoAWEClockHUD(v,s.timestamp);MangoHUDRender();}
     else if(!MangoDouyin()&&!MangoKuaishou()&&!mangoHUDReacquiring&&!MangoHUDFresh())MangoHUDHide();
     return;
    }
@@ -4065,13 +4181,13 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
  if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
  if(!candidate&&!axisX&&(MangoTelegramProcess()||MangoWechatProcess()))candidate=MangoTGFind(window);
- if(!axisX){UIScrollView *list=MangoForegroundList(window);if(list)candidate=list;else if(!MangoKSListSurface(candidate)){UIScrollView *feed=MangoKSForegroundFeed(window);if(feed)candidate=feed;}}
+ if(!axisX&&!MangoDYMediaSurface(candidate)){UIScrollView *list=MangoForegroundList(window);if(list)candidate=list;else if(!candidate){UIScrollView *feed=MangoKSForegroundFeed(window);if(feed)candidate=feed;}}
  if(MangoBlockedComment(candidate)){stop();mangoGestureAllowed=NO;mangoGestureStatus=@"评论区保护";return;}
  if(MangoDouyin()&&MangoShareReady()&&!axisX){
   UIScrollView *feed=MangoShareFeedAtHit(window,[window hitTest:mangoTouchOrigin withEvent:nil]);
   if(feed)candidate=feed;
  }
- if(MangoDouyin()&&!axisX&&(!candidate||(!MangoGridSurface(candidate)&&!MangoDouyinMessageSurface(candidate)))){UIScrollView *owner=MangoWatchFeedOwner(mangoTouchView,window)?:MangoWatchFeedOwner(candidate,window);if(!owner&&(!candidate||MangoDouyinFeedSurface(candidate)))owner=MangoWatchFeedAtCenter(window);if(owner)candidate=owner;}
+ if(MangoDouyin()&&!MangoDYMediaSurface(candidate)&&!axisX&&(!candidate||(!MangoGridSurface(candidate)&&!MangoDouyinMessageSurface(candidate)))){UIScrollView *owner=MangoWatchFeedOwner(mangoTouchView,window)?:MangoWatchFeedOwner(candidate,window);if(!owner&&(!candidate||MangoDouyinFeedSurface(candidate)))owner=MangoWatchFeedAtCenter(window);if(owner)candidate=owner;}
  if(!candidate){if(!axisX&&inspect){UIView *custom=MangoCustomFind(window,mangoTouchView);if(custom&&[self startCustom:custom direction:distance<0?1:-1]){mangoStartedGeneration=generation;return;}}mangoGestureStatus=@"识别手势，但当前页面未找到可滚动区域";return;}
  // A downward finger swipe on a vertical Douyin video feed is a request
  // to revisit the previous work, never to start reverse autoplay.
@@ -4461,7 +4577,7 @@ static UIWindow *MangoContentWindow(void){
  for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
   if(![scene isKindOfClass:UIWindowScene.class]||(scene.activationState!=UISceneActivationStateForegroundActive&&![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]))continue;
   for(UIWindow *w in ((UIWindowScene *)scene).windows){
-   if([w isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(w)||MangoVideoControlOwns(w)||w.hidden||w.alpha<.01||!w.rootViewController)continue;
+   if([w isKindOfClass:MangoCareOverlayWindow.class]||[w isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(w)||MangoVideoControlOwns(w)||w.hidden||w.alpha<.01||!w.rootViewController)continue;
    BOOL desktop=[NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"];
    if(w.windowLevel!=UIWindowLevelNormal&&!desktop)continue;
    if(desktop&&w.windowLevel>UIWindowLevelNormal+1)continue;
@@ -4749,6 +4865,7 @@ static void MangoCloseVideoControl(void){
 @property(nonatomic,strong) UILabel *fixedTitle;
 @property(nonatomic,weak) UIScrollView *panelScroll;
 @property(nonatomic,strong) NSLayoutConstraint *panelScrollTrailing;
+@property(nonatomic,weak) UIStackView *contentStack;
 @end
 @implementation MangoQuickPanel
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
@@ -5030,7 +5147,7 @@ static void MangoCloseVideoControl(void){
 - (void)backFromTimer{
  self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.panelScrollTrailing.constant=0;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=NO;
- [self refreshWatchChoice];[self updateHint];
+ [self refreshWatchChoice];[self refreshSlideControls];
  [self.view setNeedsLayout];
 }
 - (void)applyTimer{
@@ -5066,10 +5183,10 @@ static void MangoCloseVideoControl(void){
  title.userInteractionEnabled=YES;
  [title addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyInfo:)]];
  UILabel *subtitle=[self label:@"轻轻一滑，慢慢看" size:13 bold:NO];
- self.choices=[[UISegmentedControl alloc]initWithItems:MangoDouyin()?@[@"智能切换"]:MangoNovelApp()?@[@"连续滑动",@"小说阅读"]:@[@"连续滑动",@"看完再滑"]];
+ self.choices=[[UISegmentedControl alloc]initWithItems:MangoNovelApp()?@[@"连续滑动",@"小说阅读"]:@[@"连续滑动",@"看完再滑"]];
  self.choices.selectedSegmentTintColor=[UIColor colorWithRed:.97 green:.73 blue:.86 alpha:.85];
  [self.choices setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
- self.choices.selectedSegmentIndex=MangoDouyin()?0:MangoNovelApp()?(self.chosenMode==5?1:0):self.baseMode==4?1:0;
+ self.choices.selectedSegmentIndex=MangoNovelApp()?(self.chosenMode==5?1:0):self.baseMode==4?1:0;
  [self.choices addTarget:self action:@selector(changeMode) forControlEvents:UIControlEventValueChanged];
  [self.choices.heightAnchor constraintEqualToConstant:36].active=YES;
  self.hint=[self label:@"" size:13 bold:NO];[self updateHint];
@@ -5085,7 +5202,7 @@ static void MangoCloseVideoControl(void){
  UILabel *appLabel=[self label:@"当前 App 滑动" size:12 bold:NO];appLabel.textAlignment=NSTextAlignmentLeft;
  self.currentAppSwitch=[MangoGlassToggle new];self.currentAppSwitch.accessibilityLabel=@"当前 App 滑动";self.currentAppSwitch.on=MangoSlideAppEnabled(NSBundle.mainBundle.bundleIdentifier);[self.currentAppSwitch addTarget:self action:@selector(currentAppSlideChanged:) forControlEvents:UIControlEventValueChanged];[self.currentAppSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
  UIStackView *appRow=[[UIStackView alloc]initWithArrangedSubviews:@[appLabel,self.currentAppSwitch]];appRow.alignment=UIStackViewAlignmentCenter;appRow.spacing=4;[appRow.heightAnchor constraintEqualToConstant:32].active=YES;[rows addObject:appRow];
- if(!MangoDouyin()) [rows addObject:self.choices];
+ [rows addObject:self.choices];
  // Watch switch lives in countdown settings only.
  [rows addObject:self.hint];
  UILabel *speedLabel=[self label:@"" size:13 bold:YES];
@@ -5110,7 +5227,7 @@ static void MangoCloseVideoControl(void){
  care.tintColor=memo.tintColor=[UIColor colorWithRed:.72 green:.32 blue:.51 alpha:1];
  UIStackView *reminders=[[UIStackView alloc]initWithArrangedSubviews:@[care,memo]];reminders.axis=UILayoutConstraintAxisHorizontal;reminders.distribution=UIStackViewDistributionFillEqually;reminders.spacing=8;[rows addObject:reminders];
  self.mainRows=[rows copy];
- UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];
+ UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:rows];self.contentStack=stack;
  self.timerPage=[self makeTimerPage];self.timerPage.hidden=YES;[stack addArrangedSubview:self.timerPage];[stack addArrangedSubview:MangoCredits()];
  [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshSlideControls) name:@"MangoScroll.SlideStateChanged" object:nil];[self refreshSlideControls];
  stack.translatesAutoresizingMaskIntoConstraints=NO;stack.axis=UILayoutConstraintAxisVertical;stack.spacing=5;
@@ -5132,14 +5249,15 @@ static void MangoCloseVideoControl(void){
  CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
  CGRect keyboard=self.view.keyboardLayoutGuide.layoutFrame;
  if(CGRectGetMinY(keyboard)>CGRectGetMinY(safe)&&CGRectGetMinY(keyboard)<CGRectGetMaxY(safe))safe.size.height=MAX(1,CGRectGetMinY(keyboard)-CGRectGetMinY(safe)-20);
- CGFloat width=MAX(1,MIN(350,safe.size.width-24)),height=MAX(1,MIN(self.editingTimer?(MangoDouyin()?590:540):(MangoDouyin()?486:526),safe.size.height-24));
+ CGFloat width=MAX(1,MIN(350,safe.size.width-24));CGFloat measured=[self.contentStack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;CGFloat desired=measured>20?measured+66:(self.editingTimer?540:410);CGFloat height=MAX(1,MIN(MAX(160,desired),safe.size.height-24));
  self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
  MangoUpdateSideReturn(self.fixedBack,self.panelScroll);
 }
 - (void)updateHint{
  self.hint.textColor=[UIColor colorWithRed:.44 green:.23 blue:.36 alpha:1];
- BOOL showSpeed=!self.editingTimer&&(!MangoDouyin()&&self.chosenMode==0);self.speedRow.hidden=self.speedCaption.hidden=!showSpeed;
+ BOOL showSpeed=!self.editingTimer&&MangoOrdinaryEnabled()&&self.chosenMode==0;self.speedRow.hidden=self.speedCaption.hidden=!showSpeed;
  if(!MangoPluginEnabled()||!MangoOrdinaryEnabled()){self.hint.text=@"ⓘ 滑动总控未开启，请先开启右上角开关";self.hint.textColor=[UIColor colorWithRed:.56 green:.45 blue:.52 alpha:1];self.hint.font=[UIFont systemFontOfSize:12];return;}self.hint.font=[UIFont systemFontOfSize:13];
+ if(MangoDouyin()&&self.chosenMode==0){self.hint.text=@"连续滑动 · 触摸即可暂停";return;}
  if(MangoDouyin()){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · %@\n图文、动图、直播每 %.0f 秒翻页%@",MangoWatchEnabled()?@"视频看完再滑":@"视频定时翻页",self.seconds,mangoShareAutoMode?(MangoShareAutoAuthorized()?@"\n授权有效，分享辅助中可恢复":@"\n自动分享须在分享辅助中手动授权"):MangoShareReady()?@"\n分享设置已保存，请点击开始滑动并分享":@""];return;}
  if(MangoKuaishou()){self.hint.text=self.chosenMode==0?@"连续切换作品 · 不依赖播放时长":self.chosenMode==1||!MangoWatchEnabled()?[NSString stringWithFormat:@"每 %.0f 秒翻页",self.seconds]:@"视频播放结束后翻页";return;}
  if(MangoNovelApp()&&self.chosenMode==5){self.hint.text=[NSString stringWithFormat:@"章末等待 %.0f 秒后翻章（试验）\n请关闭自动订阅及自动购买",self.seconds];return;}
@@ -5148,7 +5266,7 @@ static void MangoCloseVideoControl(void){
  else self.hint.text=@"适合阅读和聊天记录 · 触摸即可暂停";
 }
 - (void)changeMode{
- if(MangoDouyin()){self.chosenMode=4;[self updateHint];return;}
+ if(MangoDouyin()){self.baseMode=self.choices.selectedSegmentIndex==1?4:0;self.chosenMode=self.baseMode;MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode",@(self.baseMode));if(self.baseMode==4)MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch",@YES);mangoSessionMode=self.baseMode;[self updateHint];return;}
  if(MangoNovelApp()){self.chosenMode=self.choices.selectedSegmentIndex==1?5:0;mangoSessionMode=self.chosenMode;[NSUserDefaults.standardUserDefaults setBool:self.chosenMode==5 forKey:MangoNovelModeKey];[self updateHint];return;}
  self.baseMode=self.choices.selectedSegmentIndex==1?4:0;MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode",@(self.baseMode));self.chosenMode=self.timedChoice.on?1:self.baseMode;mangoSessionMode=self.chosenMode;
  if(MangoKuaishou()){[NSUserDefaults.standardUserDefaults setInteger:self.chosenMode forKey:@"MangoKSMode"];if(self.chosenMode!=0)MangoSetAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch",@(self.chosenMode==4));mangoSessionMode=self.chosenMode;[self refreshWatchChoice];}[self updateHint];
@@ -5163,7 +5281,7 @@ static void MangoCloseVideoControl(void){
  self.glassCard.hidden=YES;[self presentViewController:report animated:YES completion:nil];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
- if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=[[[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()] stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];self.hint.text=@"诊断信息已复制";}
+ if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=[[[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()] stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];[self close];}
 }
 - (void)refreshWatchChoice{BOOL on=MangoWatchEnabled();self.watchChoice.on=on;self.watchNote.text=on?@"普通视频播放结束后切换":@"按设定倒计时自动切换";}
 - (void)watchChanged:(UISwitch *)sender{if(sender.on!=MangoWatchEnabled())[self toggleVideoOnly:nil];[self refreshWatchChoice];}
@@ -5172,7 +5290,7 @@ static void MangoCloseVideoControl(void){
  void (^launch)(NSInteger)=self.launch;
  [self dismissViewControllerAnimated:YES completion:^{if(launch)launch(6);}];
 }
-- (void)refreshSlideControls{BOOL plugin=MangoPluginEnabled(),master=plugin&&MangoOrdinaryEnabled();self.currentAppSwitch.on=MangoSlideAppEnabled(NSBundle.mainBundle.bundleIdentifier);self.currentAppSwitch.enabled=master;BOOL allowed=master&&self.currentAppSwitch.on;self.choices.enabled=allowed;self.choices.alpha=allowed?1:.55;self.choices.selectedSegmentTintColor=allowed?[UIColor colorWithRed:.97 green:.73 blue:.86 alpha:.85]:[UIColor colorWithWhite:.83 alpha:1];self.timerEntry.enabled=allowed;self.timerEntry.alpha=allowed?1:.45;self.speedRow.userInteractionEnabled=allowed;self.speedRow.alpha=self.speedCaption.alpha=allowed?1:.45;self.timerPage.userInteractionEnabled=allowed;self.timerPage.alpha=allowed?1:.45;[(MangoOrdinaryCapsule *)self.startButton refreshState];[self updateHint];}
+- (void)refreshSlideControls{BOOL plugin=MangoPluginEnabled(),master=plugin&&MangoOrdinaryEnabled();self.currentAppSwitch.on=MangoSlideAppEnabled(NSBundle.mainBundle.bundleIdentifier);self.currentAppSwitch.enabled=master;BOOL allowed=master&&self.currentAppSwitch.on;self.choices.hidden=self.editingTimer||!master;self.choices.enabled=allowed;self.choices.alpha=allowed?1:.55;self.choices.selectedSegmentTintColor=allowed?[UIColor colorWithRed:.97 green:.73 blue:.86 alpha:.85]:[UIColor colorWithWhite:.83 alpha:1];self.timerEntry.enabled=allowed;self.timerEntry.alpha=allowed?1:.45;self.speedRow.userInteractionEnabled=allowed;self.speedRow.alpha=self.speedCaption.alpha=allowed?1:.45;self.timerPage.userInteractionEnabled=allowed;self.timerPage.alpha=allowed?1:.45;[(MangoOrdinaryCapsule *)self.startButton refreshState];[self updateHint];[self.view setNeedsLayout];}
 - (void)currentAppSlideChanged:(UISwitch *)sender{MangoSetSlideAppEnabled(NSBundle.mainBundle.bundleIdentifier,sender.on);[self refreshSlideControls];}
 - (void)toggleOrdinary{MangoSetOrdinaryEnabled(!MangoOrdinaryEnabled());[self refreshSlideControls];}
 - (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
@@ -5482,7 +5600,7 @@ static BOOL MangoRectValid(CGRect r){
   id enabled=snapshot[@"DesktopMemoFloat"];if(!enabled)enabled=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("DesktopMemoFloat"),(__bridge CFStringRef)Domain));
   BOOL home=content&&content.windowScene&&MangoDesktopVisible()&&[enabled boolValue];
    NSString *front=MangoCareFront();BOOL fallback=content&&content.windowScene&&[enabled boolValue]&&MangoFallbackSurface(front);
-   NSString *next=fallback?front:nil;if((mangoFallbackFront||next)&&![mangoFallbackFront isEqual:next]){self.desktopVisibleSince=0;if(self.ownedPanel.presentingViewController)[self.ownedPanel dismissViewControllerAnimated:NO completion:nil];if(mangoReminderBanner.window==mangoFallbackWindow&&[mangoReminderBanner isKindOfClass:MangoCareBanner.class])[(MangoCareBanner *)mangoReminderBanner close];}mangoFallbackFront=next;if(!fallback)mangoFallbackWindow=nil;
+   NSString *next=fallback?front:nil;if((mangoFallbackFront||next)&&![mangoFallbackFront isEqual:next]){self.desktopVisibleSince=0;if(self.ownedPanel.presentingViewController)[self.ownedPanel dismissViewControllerAnimated:NO completion:nil];if(mangoReminderBanner.window==mangoFallbackWindow&&[mangoReminderBanner isKindOfClass:MangoCareBanner.class])MangoCareDetachLocal();}mangoFallbackFront=next;if(!fallback)mangoFallbackWindow=nil;
    if(!home&&!fallback)self.desktopVisibleSince=0;else if(!self.desktopVisibleSince)self.desktopVisibleSince=CACurrentMediaTime();
    allowed=(home||fallback)&&CACurrentMediaTime()-self.desktopVisibleSince>=(fallback?1.5:.35);
  }else{
@@ -5633,8 +5751,9 @@ static BOOL MangoRectValid(CGRect r){
  MangoQuickPanel *panel=[MangoQuickPanel new];panel.modalPresentationStyle=UIModalPresentationOverFullScreen;
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
+ if(MangoDouyin()){id b=MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode");panel.chosenMode=b&&[b integerValue]==0?0:4;}
  panel.baseMode=panel.chosenMode==1?([MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode") integerValue]==4?4:0):panel.chosenMode;panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"2.0.2 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"2.0.3 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
@@ -6081,11 +6200,12 @@ static void MangoInstallTT(void){
   [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
   for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIApplicationDidEnterBackgroundNotification,UIApplicationWillEnterForegroundNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-    if([n.object isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(n.object)||([n.object isKindOfClass:UIWindow.class]&&MangoVideoControlOwns(n.object)))return;
+    if([n.object isKindOfClass:MangoCareOverlayWindow.class]||[n.object isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(n.object)||([n.object isKindOfClass:UIWindow.class]&&MangoVideoControlOwns(n.object)))return;
     BOOL appLeaving=[n.name isEqualToString:UIApplicationWillResignActiveNotification]||[n.name isEqualToString:UIApplicationDidEnterBackgroundNotification];
     BOOL sceneLeaving=[n.name isEqualToString:UISceneWillDeactivateNotification]&&
      (n.object==mangoRunningSession.scene||n.object==mangoInterruptedSession.scene||n.object==mangoForegroundSession.scene);
     if(appLeaving&&mangoMemoPreviewWindow)MangoMemoEndPreview();
+ if(appLeaving&&!MangoDesktopProcess())MangoCareClockSuspend();
     if((appLeaving||sceneLeaving)&&MangoVideoControlVisible())MangoCloseVideoControl();
     if(!MangoDesktopProcess()&&(appLeaving||sceneLeaving)){
      MangoSuspendForeground();
