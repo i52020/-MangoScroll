@@ -1,4 +1,4 @@
-# MangoScroll 2.0.6
+# MangoScroll 2.0.7
 
 ### 2.0.6
 
@@ -377,3 +377,10 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 
 ### 2.0.6
 - Unified mode controls, nonmodal hit-testing, single floating entry; ordered memo drag and varied care scatter; ten animated magic themes; shared memo session handoff and care test handoff; gradient edge coverage for file attachments.
+
+
+### 2.0.7
+- 抖音信息流分类和执行方向、快手图文证据、全局编辑及媒体保护、前后台重新启动保护。
+- CoreList 位移衰减保护；相册单张浏览页试验性智能切换，默认关闭。
+- 关心/备忘录卡片预览统一，展开隐藏倒计时，关心卡片循环与按钮布局。
+- 私有页面适配仍需实机验证。

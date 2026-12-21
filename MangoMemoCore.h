@@ -548,7 +548,7 @@ static BOOL MangoMemoSessionSave(NSDictionary *s){return [s writeToFile:MangoMem
 }
 - (void)reflow{
  UIView *parent=self.superview;if(!parent)return;CGRect safe=UIEdgeInsetsInsetRect(parent.bounds,parent.safeAreaInsets);self.lastSafe=safe;
- NSInteger n=self.cards.count;CGFloat extra=n>1?40:0;CGFloat total=self.width+self.gap*MIN(3,MAX(0,n-1));
+ NSInteger n=self.cards.count;for(UILabel *clock in self.clocks)clock.hidden=self.expanded&&n>1;CGFloat extra=n>1?40:0;CGFloat total=self.width+self.gap*MIN(3,MAX(0,n-1));
  if(self.expanded&&n>1){
   self.transform=CGAffineTransformIdentity;CGFloat width=MAX(1,safe.size.width-16),gap=10;
   NSInteger columns=self.theme==1?1:2;CGFloat scale=MIN(1,MAX(.1,(width-(columns-1)*gap)/(columns*self.width))),cw=self.width*scale,ch=self.height*scale;
@@ -659,7 +659,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  NSDictionary *m=items[i];UIVisualEffectView *card=(UIVisualEffectView *)banner.cards[i];
  CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=MangoMemoThemeColors(banner.theme);g.startPoint=CGPointMake(0,0);g.endPoint=CGPointMake(1,1);[card.contentView.layer insertSublayer:g atIndex:0];MangoMemoAnimateTheme(g,banner.theme);if(banner.theme>=5){card.clipsToBounds=NO;card.contentView.clipsToBounds=YES;card.contentView.layer.cornerRadius=card.layer.cornerRadius;g.cornerRadius=card.layer.cornerRadius;MangoMagicHalo(card,banner.theme,NO,YES);}else MangoMemoThemeOrnaments(card.contentView,banner.theme,card.bounds);
  UILabel *tag=MangoMemoLabel(banner.theme==1?@"୨୧ 小芒手账":banner.theme==2?@"✧ 小芒画廊":banner.theme==3?@"✦ 幻梦星海":banner.theme==4?@"◈ 浮光秘境":banner.theme>=5?MangoMagicNames(NO)[banner.theme-5]:@"♡ 小芒备忘录",11,YES);tag.frame=CGRectMake(10,7,MAX(1,width-84),22);tag.adjustsFontSizeToFitWidth=YES;tag.minimumScaleFactor=.7;tag.textAlignment=NSTextAlignmentLeft;[card.contentView addSubview:tag];
- UILabel *clock=banner.clocks[i];clock.frame=CGRectMake(width-70,7,34,22);clock.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];[card.contentView addSubview:clock];
+ UILabel *clock=banner.clocks[i];clock.hidden=banner.expanded;clock.frame=CGRectMake(width-70,7,34,22);clock.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];[card.contentView addSubview:clock];
  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.frame=CGRectMake(width-35,3,32,30);[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];close.tag=i;close.accessibilityIdentifier=@"MangoMemoClose";[close addTarget:banner action:@selector(closeCard:) forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:close];
  CGFloat y=banner.theme==1?44:31,inner=width-20;
  NSArray *allAttachments=MangoMemoAttachments(m);
