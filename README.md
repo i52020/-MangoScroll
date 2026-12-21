@@ -1,6 +1,6 @@
-# MangoScroll 2.0.5
+# MangoScroll 2.0.6
 
-### 2.0.5
+### 2.0.6
 
 - Shared mode visibility, card focus and elastic gestures, close on diagnostic copy, foreground container and media ownership checks, improved Kuaishou photo detection, isolated care overlay and shared reminder handoff.
 
@@ -364,13 +364,16 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - Five additional CC0 portraits (24–28); keep all earlier numbered assets.
 
 
-## 2.0.5
+## 2.0.6
 - Free, staggered care cards on a touch-through canvas; persisted card positions during handoff.
 - Compact pinned reminder controls and integrated test actions; preserve original reminder functions.
 - Kuaishou foreground feed/list priority and native horizontal navigation protection.
 
 
-## 2.0.5
+## 2.0.6
 - Care: compact test label, spring-back dragging, vertical stack gestures.
 - Memo: two animated themes, compact previews, media restoration and attachment layout.
 - Douyin foreground ownership retry; Kuaishou watch-mode and media type guards; Flutter custom scroll routing.
+
+### 2.0.6
+- Unified mode controls, nonmodal hit-testing, single floating entry; ordered memo drag and varied care scatter; ten animated magic themes; shared memo session handoff and care test handoff; gradient edge coverage for file attachments.

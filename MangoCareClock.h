@@ -67,7 +67,7 @@ static void MangoCareClockAdvance(void){
   else if(elapsed>=limit){elapsed=limit;pending=YES;}
   NSString *phase=off?@"off":sent&&repeatOff?@"done":pending?@"due":MangoCareIsApp(front)||([front isEqual:@"home"]&&now-home<120)?@"running":[front isEqual:@"locked"]?@"locked":[front isEqual:@"home"]?@"homePaused":@"unknown";
   [s addEntriesFromDictionary:@{@"writer":writer,@"stamp":@(now),@"front":front,@"homeSince":@(home),@"elapsed":@(elapsed),@"sent":@(sent),@"pending":@(pending),@"off":@(off),@"repeatOff":@(repeatOff),@"minutes":@(minutes),@"revision":revision,@"phase":phase,@"limit":@(limit)}];
-  if(reset||off)[s removeObjectForKey:@"activeCard"];
+  if(reset||(off&&![s[@"activeCard"][@"manual"] boolValue]))[s removeObjectForKey:@"activeCard"];
   if(!MangoCareClockSave(s))MangoDiagEvent(@"关心提醒",@"共享计时保存失败");
  }@finally{flock(fd,LOCK_UN);close(fd);}
 }
@@ -76,12 +76,12 @@ static MangoCareBanner *MangoCareLocal(void){return [mangoReminderBanner isKindO
 static void MangoCareClockSuspend(void){
  MangoCareBanner *b=MangoCareLocal();if(!b||!b.sessionID.length)return;
  int fd=MangoCareClockLock();if(fd<0)return;
- @try{NSMutableDictionary *s=[MangoCareClockState() mutableCopy];NSDictionary *a=s[@"activeCard"];if([a[@"id"] isEqual:b.sessionID]&&[a[@"owner"] isEqual:MangoCareOwner()]){if(b.closing)[s removeObjectForKey:@"activeCard"];else{NSMutableDictionary *p=[[b carePayload] mutableCopy];p[@"owner"]=MangoCareOwner();s[@"activeCard"]=p;}MangoCareClockSave(s);}}@finally{flock(fd,LOCK_UN);close(fd);}
+ @try{NSMutableDictionary *s=[MangoCareClockState() mutableCopy];NSDictionary *a=s[@"activeCard"];if([a[@"id"] isEqual:b.sessionID]&&[a[@"owner"] isEqual:MangoCareOwner()]){if(b.closing)[s removeObjectForKey:@"activeCard"];else{NSMutableDictionary *p=[[b carePayload] mutableCopy];p[@"owner"]=MangoCareOwner();if([a[@"manual"] boolValue])p[@"manual"]=@YES;s[@"activeCard"]=p;}MangoCareClockSave(s);}}@finally{flock(fd,LOCK_UN);close(fd);}
  MangoCareDetachLocal();
 }
 static void MangoCareClockDeliver(void){
  NSDictionary *snapshot=MangoCareClockState();
- if([snapshot[@"off"] boolValue]){if(MangoCareLocal().sessionID.length)MangoCareDetachLocal();return;}
+ if([snapshot[@"off"] boolValue]&&![snapshot[@"activeCard"][@"manual"] boolValue]){if(MangoCareLocal().sessionID.length)MangoCareDetachLocal();return;}
  if(![snapshot[@"pending"] boolValue]&&!snapshot[@"activeCard"]){if(MangoCareLocal().sessionID.length)MangoCareDetachLocal();return;}
  CFTimeInterval now=CACurrentMediaTime();double stamp=[snapshot[@"stamp"] doubleValue];if(stamp<=0||now<stamp||now-stamp>4)return;
  BOOL desktop=MangoDesktopProcess();
@@ -91,19 +91,19 @@ static void MangoCareClockDeliver(void){
  int fd=MangoCareClockLock();if(fd<0)return;
  @try{
   NSMutableDictionary *s=[[NSDictionary dictionaryWithContentsOfFile:MangoCareClockPath()] mutableCopy];NSDictionary *cfg=MangoCareClockSettings();
-  if(!s||!cfg||[MangoCareValue(cfg,@"MangoCareOff") boolValue]||![s[@"front"] isEqual:snapshot[@"front"]]||[s[@"minutes"] integerValue]!=MangoCareClockMinutes(cfg)||![s[@"revision"] isEqual:(MangoCareValue(cfg,@"MangoCareClockRevision")?:@"")])return;
+  if(!s||!cfg||([MangoCareValue(cfg,@"MangoCareOff") boolValue]&&![s[@"activeCard"][@"manual"] boolValue])||![s[@"front"] isEqual:snapshot[@"front"]]||[s[@"minutes"] integerValue]!=MangoCareClockMinutes(cfg)||![s[@"revision"] isEqual:(MangoCareValue(cfg,@"MangoCareClockRevision")?:@"")])return;
   if(desktop){if(![MangoCareFront() isEqual:snapshot[@"front"]]||w.hidden)return;}else if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
   NSDictionary *a=s[@"activeCard"];MangoCareBanner *local=MangoCareLocal();NSString *owner=MangoCareOwner();
   if(a){NSString *sid=a[@"id"];BOOL owns=[a[@"owner"] isEqual:owner];BOOL same=[local.sessionID isEqual:sid];
    if(owns&&[mangoCareClosedID isEqual:sid]){[s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;}
-   if(same&&owns&&!local.closing){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;s[@"activeCard"]=p;MangoCareClockSave(s);return;}
+   if(same&&owns&&!local.closing){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;if([a[@"manual"] boolValue])p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);return;}
    if(local.sessionID.length)MangoCareDetachLocal();
-   double stamp=[a[@"stamp"] doubleValue],remaining=[a[@"remaining"] doubleValue];if(![a[@"hold"] boolValue])remaining-=MAX(0,now-stamp);
-   if(remaining<=0||stamp>now||now-stamp>120){[s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;}
+   double stamp=[a[@"stamp"] doubleValue],remaining=[a[@"remaining"] doubleValue];if(![a[@"hold"] boolValue])remaining-=MIN(.5,MAX(0,now-stamp));
+   if(remaining<=0||stamp>now||(![a[@"hold"] boolValue]&&now-stamp>120)){[s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;}
    if(mangoReminderBanner.superview)return;
    NSMutableDictionary *payload=[a mutableCopy];payload[@"remaining"]=@(remaining);mangoCareResumePayload=payload;mangoCareScheduledShow=YES;
    @try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;mangoCareResumePayload=nil;}
-   local=MangoCareLocal();if([local.sessionID isEqual:sid]&&local.superview){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;s[@"activeCard"]=p;MangoCareClockSave(s);MangoDiagEvent(@"关心提醒",@"全局会话接续 · 不重复入场");}return;
+   local=MangoCareLocal();if([local.sessionID isEqual:sid]&&local.superview){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;if([a[@"manual"] boolValue])p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);MangoDiagEvent(@"关心提醒",@"全局会话接续 · 不重复入场");}return;
   }
   if(![s[@"pending"] boolValue]||mangoReminderBanner.superview||([s[@"sent"] boolValue]&&[MangoCareValue(cfg,@"MangoCareRepeatOff") boolValue]))return;
   mangoCareNewSessionID=NSUUID.UUID.UUIDString;mangoCareScheduledShow=YES;@try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;mangoCareNewSessionID=nil;}
@@ -115,7 +115,13 @@ static void MangoCareClockDeliver(void){
   }
  }@finally{flock(fd,LOCK_UN);close(fd);}
 }
-static void MangoCareClockPulse(void){if(MangoDesktopProcess())MangoCareClockAdvance();MangoCareClockDeliver();}
+static void MangoCareClockPulse(void){
+ if(MangoDesktopProcess())MangoCareClockAdvance();
+ NSDictionary *state=MangoCareClockState();NSString *front=state[@"front"];BOOL desktop=MangoDesktopProcess(),home=desktop&&MangoDesktopVisible()&&[front isEqual:@"home"];BOOL app=!desktop&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&[front isEqual:NSBundle.mainBundle.bundleIdentifier];BOOL fallback=desktop&&MangoCareIsApp(front)&&[mangoFallbackFront isEqual:front]&&mangoFallbackWindow&&!mangoFallbackWindow.hidden;
+ MangoMemoResumeGlobal(fallback?mangoFallbackWindow:MangoContentWindow(),home||app||fallback);
+ MangoCareBanner *local=MangoCareLocal();if(local&&!local.sessionID.length&&!local.closing&&(home||app||fallback)){int fd=MangoCareClockLock();if(fd>=0){NSMutableDictionary *s=[MangoCareClockState() mutableCopy];if(s&&!s[@"activeCard"]){local.sessionID=NSUUID.UUID.UUIDString;NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=MangoCareOwner();p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);}flock(fd,LOCK_UN);close(fd);}}
+ MangoCareClockDeliver();
+}
 static NSString *MangoCareStatusText(void){
  if([[MangoCareStore shared] boolForKey:@"MangoCareOff"])return @"暖心提醒已关闭";
  NSDictionary *s=MangoCareClockState();CFTimeInterval now=CACurrentMediaTime();double stamp=[s[@"stamp"] doubleValue];
