@@ -4,13 +4,47 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "MangoMemoPhotos.generated.h"
-static const NSUInteger MangoMemoPhotoCount=38;
-static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔",@"樱花少女",@"海边舞影",@"花冠女孩",@"窗边时光",@"星灯少女",@"和服花语",@"花间微笑",@"荷花清影",@"花环时光",@"金色晨光",@"山湖清镜",@"冰川碧湖",@"春日暮光",@"冬日山影",@"优胜美地",@"威尔伯山湖",@"双药湖",@"幽静石英湖",@"雪崩湖",@"优胜美地瀑布"];}
-static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1,0,0,2,2,0,0,0,0,0,0};return i<MangoMemoPhotoCount?categories[i]:-1;}
+static const NSUInteger MangoMemoPhotoCount=43;
+static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔",@"樱花少女",@"海边舞影",@"花冠女孩",@"窗边时光",@"星灯少女",@"和服花语",@"花间微笑",@"荷花清影",@"花环时光",@"金色晨光",@"山湖清镜",@"冰川碧湖",@"春日暮光",@"冬日山影",@"优胜美地",@"威尔伯山湖",@"双药湖",@"幽静石英湖",@"雪崩湖",@"优胜美地瀑布",@"乡舍夕阳",@"花间小院",@"田野暮光",@"山村晨雾",@"春日牧野"];}
+static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1,0,0,2,2,0,0,0,0,0,0,0,0,2,0,0};return i<MangoMemoPhotoCount?categories[i]:-1;}
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
 static CFTimeInterval mangoMemoNextCheck=0;
+// Dedicated, non-key preview host. Only outrank Mango's own content,
+// never the system status bar, keyboard, alerts or unrelated high-level windows.
+@interface MangoMemoPreviewWindow : UIWindow
+@end
+@implementation MangoMemoPreviewWindow
+- (BOOL)canBecomeKeyWindow{return NO;}
+@end
+static MangoMemoPreviewWindow *mangoMemoPreviewWindow;
+static __weak UIWindow *mangoMemoPreviewSource;
+static void MangoMemoPreviewCountdown(void);
+static void MangoMemoEndPreview(void){
+ if(!mangoMemoPreviewWindow&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen)return;
+ MangoMemoPreviewWindow *host=mangoMemoPreviewWindow;mangoMemoPreviewWindow=nil;
+ mangoMemoPreviewOpen=NO;mangoMemoFileShareOpen=NO;
+ host.hidden=YES;host.rootViewController=nil;mangoMemoPreviewSource=nil;
+ MangoMemoPreviewCountdown();
+ MangoDiagEvent(@"备忘录预览",@"预览关闭 · 恢复原卡片和完整倒计时");
+}
+static BOOL MangoMemoHostPreview(UIWindow *source,UIViewController *root,BOOL file){
+ if(!source.windowScene||!root||mangoMemoPreviewWindow||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
+ if(mangoDisplayLink)stop();
+ MangoMemoPreviewWindow *host=[[MangoMemoPreviewWindow alloc]initWithWindowScene:source.windowScene];
+ CGFloat level=MAX(source.windowLevel,UIWindowLevelNormal);
+ for(UIWindow *w in source.windowScene.windows)if([NSStringFromClass(w.class) isEqualToString:@"MangoOverlayWindow"]&&!w.hidden)level=MAX(level,w.windowLevel);
+ host.windowLevel=MIN(UIWindowLevelAlert-1,level+1);
+ host.frame=source.windowScene.coordinateSpace.bounds;
+ host.backgroundColor=UIColor.clearColor;host.rootViewController=root;
+ mangoMemoPreviewWindow=host;mangoMemoPreviewSource=source;
+ mangoMemoPreviewOpen=!file;mangoMemoFileShareOpen=file;
+ MangoMemoPreviewCountdown();host.hidden=NO;
+ MangoDiagEvent(@"备忘录预览",[NSString stringWithFormat:@"独立预览 · %@ · 来源 %@",MangoDiagWindow(host),MangoDiagWindow(source)]);
+ return YES;
+}
+static BOOL MangoMemoPreviewWindowIsOwned(UIWindow *w){return w&&w==mangoMemoPreviewWindow;}
 static NSString *MangoMemoRoot(void){
  NSString *p=[MangoMemoStorageRoot() stringByAppendingPathComponent:@"Memos"];
  return p;
@@ -106,13 +140,12 @@ static void MangoMemoVideoIn(UIView *host,NSDictionary *a){
 - (void)update{double d=CMTimeGetSeconds(self.player.currentItem.duration),t=CMTimeGetSeconds(self.player.currentTime);if(isfinite(d)&&d>0&&isfinite(t)&&!self.slider.tracking)self.slider.value=MAX(0,MIN(1,t/d));}
 - (void)seek:(UISlider *)s{double d=CMTimeGetSeconds(self.player.currentItem.duration);if(isfinite(d)&&d>0)[self.player seekToTime:CMTimeMakeWithSeconds(d*s.value,600)];}
 - (void)toggle{if(self.player.rate>0)[self.player pause];else{if(self.slider.value>=.999)[self.player seekToTime:kCMTimeZero];[self.player play];}}
-- (void)close{[self.player pause];[self dismissViewControllerAnimated:YES completion:^{mangoMemoPreviewOpen=NO;}];}
-- (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];[self.timer invalidate];self.timer=nil;[self.player pause];self.videoLayer.player=nil;mangoMemoPreviewOpen=NO;MangoDiagEvent(@"本地媒体",@"视频预览释放");}
+- (void)close{[self.player pause];[self.timer invalidate];self.timer=nil;self.videoLayer.player=nil;MangoMemoEndPreview();}
+- (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];[self.timer invalidate];self.timer=nil;[self.player pause];self.videoLayer.player=nil;if(!mangoMemoPreviewWindow)MangoMemoEndPreview();MangoDiagEvent(@"本地媒体",@"视频预览释放");}
 @end
 static BOOL MangoMemoOpenVideo(UIWindow *w,NSDictionary *a){
  if(!w||mangoMemoPreviewOpen||!MangoMemoIsVideo(a))return NO;NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return NO;
- UIViewController *vc=w.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;if(!vc||vc.isBeingDismissed||vc.presentedViewController)return NO;
- [mangoLocalVideo stopVideo];if(mangoDisplayLink)stop();MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.player=[AVPlayer playerWithURL:u];p.player.muted=YES;p.player.volume=0;p.modalPresentationStyle=UIModalPresentationFullScreen;mangoMemoPreviewOpen=YES;[vc presentViewController:p animated:YES completion:nil];return YES;
+ [mangoLocalVideo stopVideo];MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.player=[AVPlayer playerWithURL:u];p.player.muted=YES;p.player.volume=0;return MangoMemoHostPreview(w,p,NO);
 }
 static UIImage *MangoMemoThumbnail(NSDictionary *a,NSUInteger maxPixel){
  NSURL *u=MangoMemoURL(a);if(!u||MangoMemoIsVideo(a))return nil;
@@ -186,15 +219,15 @@ static UIImage *MangoMemoFileCard(NSDictionary *a,NSDictionary *m){
 static BOOL MangoMemoOpenFile(UIWindow *w,NSDictionary *a,UIView *anchor){
  if(!w||mangoMemoFileShareOpen||mangoMemoPreviewOpen)return NO;
  NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return NO;
- UIViewController *vc=w.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
- if(!vc||vc.isBeingDismissed||vc.presentedViewController)return NO;
- if(mangoDisplayLink)stop();
+ UIViewController *vc=[UIViewController new];vc.view.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1];
+ UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.translatesAutoresizingMaskIntoConstraints=NO;[close setTitle:@"关闭附件" forState:UIControlStateNormal];[close addAction:[UIAction actionWithHandler:^(UIAction *x){MangoMemoEndPreview();}] forControlEvents:UIControlEventTouchUpInside];[vc.view addSubview:close];[NSLayoutConstraint activateConstraints:@[[close.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:12],[close.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-16],[close.heightAnchor constraintEqualToConstant:44]]];
  UIActivityViewController *activity=[[UIActivityViewController alloc]initWithActivityItems:@[u] applicationActivities:nil];
- activity.popoverPresentationController.sourceView=anchor.window?anchor:vc.view;
- activity.popoverPresentationController.sourceRect=activity.popoverPresentationController.sourceView.bounds;
- mangoMemoFileShareOpen=YES;
- activity.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *returnedItems,NSError *error){mangoMemoFileShareOpen=NO;};
- [vc presentViewController:activity animated:YES completion:nil];return YES;
+ if(!MangoMemoHostPreview(w,vc,YES))return NO;
+ activity.popoverPresentationController.sourceView=vc.view;
+ activity.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(vc.view.bounds),CGRectGetMidY(vc.view.bounds),1,1);
+ __weak MangoMemoPreviewWindow *expected=mangoMemoPreviewWindow;
+ activity.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *returnedItems,NSError *error){if(expected&&expected==mangoMemoPreviewWindow)MangoMemoEndPreview();};
+ dispatch_async(dispatch_get_main_queue(),^{if(mangoMemoPreviewWindow.rootViewController==vc)[vc presentViewController:activity animated:YES completion:nil];});return YES;
 }
 static UIImage *MangoMemoBuiltinPhoto(NSUInteger idx){
  NSString *encoded=MangoMemoPhotoBase64(idx);if(!encoded.length)return nil;
@@ -277,15 +310,14 @@ static NSString *MangoMemoDiagnostics(void){
  if(self.scroll.zoomScale>1.01){[self.scroll setZoomScale:1 animated:YES];return;}
  CGPoint p=[g locationInView:self.picture];CGFloat z=3;CGSize b=self.scroll.bounds.size;[self.scroll zoomToRect:CGRectMake(p.x-b.width/(2*z),p.y-b.height/(2*z),b.width/z,b.height/z) animated:YES];
 }
-- (void)close{[self dismissViewControllerAnimated:YES completion:^{mangoMemoPreviewOpen=NO;}];}
-- (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];if(self.isBeingDismissed||!self.presentingViewController)mangoMemoPreviewOpen=NO;}
+- (void)close{MangoMemoEndPreview();}
+- (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];}
 @end
+static BOOL MangoMemoOpenPicture(UIWindow *w,UIImage *image){
+ if(!w||!image)return NO;MangoMemoImagePreview *p=[MangoMemoImagePreview new];p.image=image;return MangoMemoHostPreview(w,p,NO);
+}
 static BOOL MangoMemoOpenImage(UIWindow *w,NSDictionary *a){
- if(!w||mangoMemoPreviewOpen)return NO;UIImage *image=MangoMemoThumbnail(a,4096);if(!image)return NO;
- UIViewController *vc=w.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
- if(!vc||vc.isBeingDismissed||vc.presentedViewController)return NO;
- if(mangoDisplayLink)stop();
- MangoMemoImagePreview *p=[MangoMemoImagePreview new];p.image=image;p.modalPresentationStyle=UIModalPresentationFullScreen;mangoMemoPreviewOpen=YES;[vc presentViewController:p animated:YES completion:nil];return YES;
+ return MangoMemoOpenPicture(w,MangoMemoThumbnail(a,4096));
 }
 
 static UIImage *MangoMemoSquare(UIImage *image){
@@ -477,7 +509,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  if(!MangoMemoOn()){self.diagCloseReason=@"总开关关闭";[self close];return;}
  if(self.expanded)[self updateExpandedCards];
  CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
- BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;self.wasPreview=preview;
+ BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;if(preview||self.wasPreview){[self resetCountdown];dt=0;}self.wasPreview=preview;
  BOOL scrolling=NO;
  NSMutableArray<UIView *> *queue=[NSMutableArray array];
  if(self.index>=0&&self.index<(NSInteger)self.cards.count)[queue addObject:self.cards[self.index]];
@@ -514,13 +546,21 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  }
 }
 @end
+static void MangoMemoPreviewCountdown(void){
+ UIView *view=mangoReminderBanner;
+ if([view isKindOfClass:MangoMemoBanner.class]){
+  MangoMemoBanner *b=(MangoMemoBanner *)view;
+  [b.heldTouches removeAllObjects];[b resetCountdown];b.wasPreview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;
+  b.userInteractionEnabled=!b.wasPreview;
+ }
+}
 static BOOL MangoMemoInteractionActive(void){
  MangoMemoBanner *b=(MangoMemoBanner *)mangoReminderBanner;
  return [b isKindOfClass:MangoMemoBanner.class]&&b.superview&&(b.expanded||b.moving||b.heldTouches.count>0);
 }
 static BOOL MangoMemoTouchEvent(UIEvent *event){
  UIView *view=mangoReminderBanner;
- if(![view isKindOfClass:MangoMemoBanner.class]||!view.superview||!view.window||event.type!=UIEventTypeTouches)return NO;
+ if(![view isKindOfClass:MangoMemoBanner.class]||!view.superview||!view.window||event.type!=UIEventTypeTouches||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  MangoMemoBanner *b=(MangoMemoBanner *)view;if(b.closing)return YES;BOOL handled=NO;
  for(UITouch *touch in event.allTouches){
   BOOL tracked=[b.heldTouches containsObject:touch];
@@ -578,6 +618,10 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
   NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
   __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?MangoMemoThumbnail(contentAlbum,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
   if(MangoMemoIsVideo(contentAlbum)){iv.contentMode=UIViewContentModeScaleAspectFit;iv.backgroundColor=[UIColor colorWithWhite:1 alpha:.20];MangoMemoVideoIn(iv,contentAlbum);UIButton *video=[UIButton buttonWithType:UIButtonTypeSystem];video.frame=iv.frame;[video setImage:[UIImage systemImageNamed:@"play.circle.fill"] forState:UIControlStateNormal];video.tintColor=UIColor.whiteColor;__weak UIWindow *vw=w;[video addAction:[UIAction actionWithHandler:^(UIAction *a){MangoMemoOpenVideo(vw,contentAlbum);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:video];}
+  if(!MangoMemoIsVideo(contentAlbum)){
+   UIButton *photoHit=[UIButton buttonWithType:UIButtonTypeCustom];photoHit.frame=iv.frame;photoHit.accessibilityLabel=@"打开照片预览";__weak UIWindow *ww=w;
+   [photoHit addAction:[UIAction actionWithHandler:^(UIAction *x){if(contentAlbum)MangoMemoOpenImage(ww,contentAlbum);else MangoMemoOpenPicture(ww,MangoMemoBuiltinPhoto(pick));}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:photoHit];
+  }
   fy=h+4;
  }
  for(NSDictionary *att in attachments){UIImage *im=MangoMemoThumbnail(att,700);BOOL photo=im!=nil;if(!im)im=MangoMemoFileCard(att,m);CGFloat h=MIN(120,avail),iw=photo?h:inner;UIButton *hit=[UIButton buttonWithType:UIButtonTypeCustom];hit.frame=CGRectMake((inner-iw)/2,fy,iw,h);UIImageView *iv=[[UIImageView alloc]initWithImage:im];iv.frame=hit.bounds;iv.contentMode=photo?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;iv.clipsToBounds=YES;iv.layer.cornerRadius=12;iv.userInteractionEnabled=NO;[hit addSubview:iv];
@@ -586,6 +630,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  files.contentSize=CGSizeMake(inner,fy);
  }
  if(banner.theme==1){UIView *tape=[[UIView alloc]initWithFrame:CGRectMake((width-58)/2,2,58,13)];tape.backgroundColor=[UIColor colorWithRed:1 green:.72 blue:.68 alpha:.64];tape.layer.cornerRadius=4;tape.userInteractionEnabled=NO;tape.transform=CGAffineTransformMakeRotation(-.10);[card.contentView addSubview:tape];UIView *rule=[[UIView alloc]initWithFrame:CGRectMake(12,35,width-24,1)];rule.backgroundColor=[UIColor colorWithRed:.87 green:.60 blue:.58 alpha:.35];rule.userInteractionEnabled=NO;[card.contentView addSubview:rule];}
+ if(backgroundOn){UIButton *open=[UIButton buttonWithType:UIButtonTypeSystem];open.frame=CGRectMake(5,height-26,28,24);[open setImage:[UIImage systemImageNamed:MangoMemoIsVideo(album)?@"play.circle":@"photo.on.rectangle"] forState:UIControlStateNormal];open.tintColor=[UIColor colorWithRed:.59 green:.22 blue:.39 alpha:1];open.backgroundColor=[UIColor colorWithWhite:1 alpha:.8];open.layer.cornerRadius=8;open.accessibilityLabel=@"预览卡片背景";__weak UIWindow *ww=w;NSUInteger idx=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);[open addAction:[UIAction actionWithHandler:^(UIAction *x){if(MangoMemoIsVideo(album))MangoMemoOpenVideo(ww,album);else if(album)MangoMemoOpenImage(ww,album);else MangoMemoOpenPicture(ww,MangoMemoBuiltinPhoto(idx));}] forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:open];}
  UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu/%lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.accessibilityIdentifier=@"MangoMemoCounter";counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];
 }
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
