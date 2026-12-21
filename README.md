@@ -1,4 +1,9 @@
-# MangoScroll 1.1beta12.68
+# MangoScroll 1.1beta12.69
+
+### 1.1beta12.69
+- 小芒关心：SpringBoard 单一计时源，前台 App 共享累计，桌面最多计时 120 秒，锁屏暂停；到期保留待展示状态，实际显示后确认，设置页显示剩余时间及诊断。
+- 新增桌面与 App 共用看完/倒计时滑动总开关；已启动的抖音广告识别路径独立保留。连续滑动、备忘录及提醒卡片媒体不改动。
+- 实机跨进程及不同越狱环境仍需测试。
 
 Beta12.56: original eight offline photographs retained; expansion deferred, stable card position counters, four-row independent memo list and fixed expand/collapse control, return rail from center to bottom, and foreground direct type-0 video-ad model fallback when a player is visible. Device validation pending.
 
