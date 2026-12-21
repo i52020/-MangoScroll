@@ -4,9 +4,9 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "MangoMemoPhotos.generated.h"
-static const NSUInteger MangoMemoPhotoCount=13;
-static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色"];}
-static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0};return i<MangoMemoPhotoCount?categories[i]:-1;}
+static const NSUInteger MangoMemoPhotoCount=18;
+static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔"];}
+static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2};return i<MangoMemoPhotoCount?categories[i]:-1;}
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;

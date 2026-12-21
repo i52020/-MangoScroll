@@ -28,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.60"
+#define MANGO_INSTALL_VERSION @"1.1beta12.61"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1615,15 +1615,47 @@ static BOOL MangoEditingSurface(UIView *v){
  for(UIView *p=v;p;p=p.superview)if(MangoImageEditClass(p))return YES;
  return NO;
 }
+// Scoped media viewer protection, never treat a normal Douyin feed image as an editor.
+static BOOL MangoProtectedMediaClass(id obj,NSString *bid){
+ if(!obj)return NO;NSString *n=NSStringFromClass([obj class]).lowercaseString;
+ if([obj isKindOfClass:UIImagePickerController.class]||[n containsString:@"phpickerviewcontroller"]||[n containsString:@"photopicker"]||[n containsString:@"mangolocalvideopreview"]||[n containsString:@"mangomemoimagepreview"])return YES;
+ if([bid isEqualToString:@"com.apple.mobileslideshow"]){
+  if(MangoImageEditClass(obj))return YES;
+  for(NSString *key in @[@"puoneupphotos",@"puoneup",@"pxoneup",@"puassetview",@"puphotossharing",@"puphotosgrid",@"pxphotosview"])if([n containsString:key])return YES;
+ }
+ if([bid isEqualToString:@"com.tencent.xin"]){
+  for(NSString *key in @[@"mmimagepreview",@"mmimagebrowser",@"mmphotobrowser",@"mmphotoedit",@"mmimageedit",@"mmassetpreview",@"mmmediabrowser",@"mmmediaedit",@"mmfullimage",@"mmimageviewcontroller",@"wcpictureview",@"chatimagepreview",@"imagebrowsercontroller",@"imagepreviewcontroller",@"photobrowsercontroller",@"imageeditcontroller"])if([n containsString:key])return YES;
+ }
+ if([bid isEqualToString:@"com.ss.iphone.ugc.Aweme"]){
+  for(NSString *key in @[@"aweimimagepreview",@"aweimphotopreview",@"aweimimagebrowser",@"aweimphotobrowser",@"aweimimageedit",@"aweimphotoedit",@"aweimmediaedit",@"aweimmediapreview",@"awemessageimagepreview",@"awemessageimageedit",@"awimimagepreview",@"awimimageedit",@"aweimassetpreview"])if([n containsString:key])return YES;
+ }
+ return NO;
+}
+static BOOL MangoProtectedMediaView(UIView *v){
+ NSString *bid=NSBundle.mainBundle.bundleIdentifier;
+ for(UIResponder *r=v;r;r=r.nextResponder)if(MangoProtectedMediaClass(r,bid))return YES;
+ for(UIView *p=v;p;p=p.superview)if(MangoProtectedMediaClass(p,bid))return YES;
+ return NO;
+}
+static BOOL MangoProtectedMediaWindow(UIWindow *w){
+ if(!w)return NO;
+ NSString *bid=NSBundle.mainBundle.bundleIdentifier;UIView *page=MangoPageView(w);
+ if(MangoProtectedMediaView(page))return YES;
+ if(![@[@"com.tencent.xin",@"com.ss.iphone.ugc.Aweme",@"com.apple.mobileslideshow"] containsObject:bid])return NO;
+ // Only visible foreground hit paths; no scanning of offscreen feed cells.
+ for(NSNumber *x in @[@.2,@.5,@.8])for(NSNumber *y in @[@.25,@.5,@.75]){
+ UIView *hit=[w hitTest:CGPointMake(CGRectGetMinX(w.bounds)+w.bounds.size.width*x.doubleValue,CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue) withEvent:nil];if(MangoProtectedMediaView(hit))return YES;
+ }return NO;
+}
 static BOOL MangoEditingWindow(UIWindow *w){
- if(!w)return NO;UIView *page=MangoPageView(w);if(MangoEditingSurface(page))return YES;
+ if(!w)return NO;UIView *page=MangoPageView(w);if(MangoEditingSurface(page)||MangoProtectedMediaWindow(w))return YES;
  if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"])return NO;
  for(NSNumber *x in @[@.2,@.5,@.8])for(NSNumber *y in @[@.2,@.5,@.8]){
  UIView *hit=[w hitTest:CGPointMake(w.bounds.size.width*x.doubleValue,w.bounds.size.height*y.doubleValue) withEvent:nil];if(MangoEditingSurface(hit))return YES;
  }return NO;
 }
 static BOOL MangoBlockedTouch(UIView *v){
- if(MangoEditingSurface(v))return YES;
+ if(MangoEditingSurface(v)||MangoProtectedMediaView(v))return YES;
  for(UIView *p=v;p;p=p.superview){
   if([p isKindOfClass:UITextField.class]||
    ([p isKindOfClass:UITextView.class]&&((UITextView *)p).editable)||
@@ -3368,7 +3400,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  MangoCaptureRunningSession();return YES;
 }
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
- UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
+ UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page)||MangoProtectedMediaWindow(window))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
  UIScrollView *list=MangoForegroundList(window)?:MangoKSForegroundFeed(window);if(list)candidate=list;
  if(MangoDouyin()&&MangoShareReady()){
@@ -3404,6 +3436,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
   mangoShareStatus=@"未确认分享面板，继续自动切换";
   mangoShareAvailability=@"分享入口未确认，已结束本次检查";
  }
+ if(MangoProtectedMediaWindow(active.window)){stop();mangoGestureStatus=@"图片/视频预览或编辑保护：已停止";MangoDiagEvent(@"媒体保护",@"进入预览/编辑，停止自动滑动");return;}
  if(MangoMemoInteractionActive()||MangoEditingWindow(active.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){last=0;nextPage=s.timestamp+interval;MangoHUDHide();return;}
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
  UIScrollView *v=active;
@@ -4670,6 +4703,7 @@ static BOOL MangoRectValid(CGRect r){
  UIInterfaceOrientation o=[self edgeOrientation:w];NSString *suffix=UIInterfaceOrientationIsLandscape(o)?(o==UIInterfaceOrientationLandscapeLeft?@"landscapeLeft":@"landscapeRight"):@"portrait";
  return [[self positionKey] stringByAppendingFormat:@".%@",suffix];
 }
+- (NSString *)positionKeyForWindow:(UIWindow *)w left:(BOOL)left{return [[self positionKeyForWindow:w] stringByAppendingString:left?@".left":@".right"];}
 - (CGRect)safeBounds:(UIWindow *)w{
  UIView *host=self.button.superview;if(!host||host.window!=w)host=w;
  CGRect visible=host.bounds;
@@ -4679,6 +4713,19 @@ static BOOL MangoRectValid(CGRect r){
  if(host==w){CGRect scene=[w convertRect:w.windowScene.coordinateSpace.bounds fromCoordinateSpace:w.windowScene.coordinateSpace];CGRect overlap=CGRectIntersection(safe,scene);if(MangoRectValid(overlap))safe=overlap;}
  return MangoRectValid(safe)?safe:visible;
 }
+- (CGRect)composerBounds:(UIWindow *)w host:(UIView *)host keyboardTop:(CGFloat)top{
+ UIView *page=MangoPageView(w);if(!page)return CGRectNull;NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:page];CGRect result=CGRectNull;NSUInteger count=0;
+ while(queue.count&&count++<1400){UIView *v=queue.lastObject;[queue removeLastObject];if(v.hidden||v.alpha<.05||!v.window||v==self.button)continue;
+ CGRect r=[v convertRect:v.bounds toView:host];if(!MangoRectValid(r)||CGRectGetMaxY(r)<top-260||CGRectGetMinY(r)>top+6)continue;
+ BOOL input=([v isKindOfClass:UITextView.class]&&((UITextView *)v).editable&&v.isUserInteractionEnabled)||[v isKindOfClass:UITextField.class];
+ NSString *label=v.accessibilityLabel.lowercaseString?:@"";NSString *identifier=v.accessibilityIdentifier.lowercaseString?:@"";
+ BOOL control=(v.accessibilityTraits&UIAccessibilityTraitButton)||[v isKindOfClass:UIControl.class];
+ BOOL send=control&&([label containsString:@"发送"]||[label containsString:@"send"]||[label containsString:@"收起键盘"]||[label containsString:@"隐藏键盘"]||[label containsString:@"dismiss keyboard"]||[identifier containsString:@"sendbutton"]||[identifier containsString:@"send-button"]);
+ if((input||send)&&r.size.height<260&&CGRectGetMaxY(r)>top-160){result=CGRectIsNull(result)?r:CGRectUnion(result,r);}
+ [queue addObjectsFromArray:v.subviews];
+ }
+ return result;
+}
 - (NSArray<NSValue *> *)keyboardObstacles:(UIWindow *)w{
  NSMutableArray<NSValue *> *rects=[NSMutableArray array];
  UIView *host=self.button.superview;if(!host||host.window!=w)host=w;
@@ -4686,7 +4733,7 @@ static BOOL MangoRectValid(CGRect r){
  if(self.keyboardFrameKnown){
   CGRect r=[w convertRect:self.keyboardScreenFrame fromCoordinateSpace:w.screen.coordinateSpace];r=[w convertRect:r toView:host];
   r=CGRectIntersection(r,bounds);
-  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-20,-20)]];
+  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-12,-12)]];
  }
  // Layout guide covers docked and floating keyboards, including keyboard frame
  // changes not delivered to this particular window. Ignore the resting safe-area strip.
@@ -4694,7 +4741,7 @@ static BOOL MangoRectValid(CGRect r){
  guide.followsUndockedKeyboard=YES;
  CGRect g=CGRectIntersection([w convertRect:guide.layoutFrame toView:host],bounds);
  if(MangoRectValid(g)&&g.size.height>MAX(12,w.safeAreaInsets.bottom+8)){
-  [rects addObject:[NSValue valueWithCGRect:CGRectInset(g,-20,-20)]];
+  [rects addObject:[NSValue valueWithCGRect:CGRectInset(g,-12,-12)]];
  }
  // Check keyboard windows owned by this scene as an additional source.
  for(UIWindow *kw in w.windowScene.windows){
@@ -4702,7 +4749,16 @@ static BOOL MangoRectValid(CGRect r){
   NSString *name=NSStringFromClass(kw.class);
   if(![name containsString:@"RemoteKeyboard"]&&![name containsString:@"KeyboardWindow"])continue;
   CGRect r=CGRectIntersection([w convertRect:[kw convertRect:kw.bounds toWindow:w] toView:host],bounds);
-  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-20,-20)]];
+  if(MangoRectValid(r))[rects addObject:[NSValue valueWithCGRect:CGRectInset(r,-12,-12)]];
+ }
+ if(rects.count){
+ CGFloat top=CGFLOAT_MAX;for(NSValue *v in rects)top=MIN(top,CGRectGetMinY(v.CGRectValue)+12);
+ if(isfinite(top)){
+ CGRect composer=[self composerBounds:w host:host keyboardTop:top];
+ CGFloat avoidTop=CGRectIsNull(composer)?top-80:MIN(top-12,CGRectGetMinY(composer)-12);
+ CGRect strip=CGRectMake(CGRectGetMinX(bounds),MAX(CGRectGetMinY(bounds),avoidTop),bounds.size.width,MAX(0,top-MAX(CGRectGetMinY(bounds),avoidTop)+2));
+ if(MangoRectValid(strip))[rects addObject:[NSValue valueWithCGRect:strip]];
+ }
  }
  return rects;
 }
@@ -4738,7 +4794,7 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)recordEdgeState:(UIWindow *)w{
  if(self.edgeDragging)return;
- NSString *state=[NSString stringWithFormat:@"按钮#%@ instance=%d %@ hidden=%d frame=%@ keyboard=%d known=%d moving=%d orientation=%ld · %@",MangoDiagID(self.button),self.button.superview!=nil,self.desktopExpanded?@"展开":@"收纳",self.button?self.button.hidden:YES,NSStringFromCGRect(self.button.frame),self.keyboardReported,self.keyboardFrameKnown,self.keyboardTransition,(long)(w?w.windowScene.interfaceOrientation:0),MangoDiagWindow(w)];
+ NSString *state=[NSString stringWithFormat:@"按钮#%@ instance=%d %@ hidden=%d frame=%@ keyboard=%d known=%d moving=%d orientation=%ld side=%@ · %@",MangoDiagID(self.button),self.button.superview!=nil,self.desktopExpanded?@"展开":@"收纳",self.button?self.button.hidden:YES,NSStringFromCGRect(self.button.frame),self.keyboardReported,self.keyboardFrameKnown,self.keyboardTransition,(long)(w?w.windowScene.interfaceOrientation:0),[[[MangoCareStore shared] objectForKey:@"MangoEdgeLeft"] boolValue]?@"左":@"右",MangoDiagWindow(w)];
  if(![mangoDiagEdgeState isEqualToString:state]){mangoDiagEdgeState=state;MangoDiagEvent(@"芒果悬浮",state);}
 }
 - (void)place:(UIWindow *)w {
@@ -4747,12 +4803,14 @@ static BOOL MangoRectValid(CGRect r){
  BOOL compact=!self.desktopExpanded;
  CGFloat width=compact?22:48,height=compact?48:48;
  CGFloat h=MAX(0,r.size.height-height);
- NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKeyForWindow:w]];
- if(!p&&UIInterfaceOrientationIsPortrait([self edgeOrientation:w]))p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
+ NSDictionary *legacy=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKeyForWindow:w]];
+ if(!legacy&&UIInterfaceOrientationIsPortrait([self edgeOrientation:w]))legacy=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
+ id side=[[MangoCareStore shared] objectForKey:@"MangoEdgeLeft"];BOOL left=side?[side boolValue]:[legacy[@"left"] boolValue];
+ NSDictionary *p=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKeyForWindow:w left:left]];
+ if(!p&&(!legacy||[legacy[@"left"] boolValue]==left))p=legacy;
  CGFloat f=p?MAX(0,MIN(1,[p[@"y"] doubleValue])):0.5;
- BOOL left=[p[@"left"] boolValue];
  CGRect desired=CGRectMake(left?CGRectGetMinX(r):MAX(CGRectGetMinX(r),CGRectGetMaxX(r)-width),CGRectGetMinY(r)+h*f,width,height);
- CGRect frame=[self avoidKeyboard:desired inWindow:w allowOtherSide:YES];
+ CGRect frame=[self avoidKeyboard:desired inWindow:w allowOtherSide:NO];
  if(CGRectIsNull(frame)){self.button.hidden=YES;[self recordEdgeState:w];return;}
  if(self.button.hidden)self.button.hidden=NO;if(!CGRectEqualToRect(self.button.frame,frame))self.button.frame=frame;
  BOOL actualLeft=CGRectGetMidX(frame)<CGRectGetMidX(r);
@@ -4945,7 +5003,8 @@ static BOOL MangoRectValid(CGRect r){
   self.edgeDragging=NO;
   if(g.state==UIGestureRecognizerStateEnded&&!CGRectIsNull(safe)){
    CGFloat f=(CGRectGetMidY(safe)-CGRectGetMinY(r)-hh)/MAX(1,r.size.height-2*hh);
-   [NSUserDefaults.standardUserDefaults setObject:@{@"left":@(CGRectGetMidX(safe)<CGRectGetMidX(r)),@"y":@(MAX(0,MIN(1,f)))} forKey:[self positionKeyForWindow:w]];
+   BOOL left=CGRectGetMidX(safe)<CGRectGetMidX(r);[[MangoCareStore shared] setBool:left forKey:@"MangoEdgeLeft"];
+   if(![self keyboardObstacles:w].count)[NSUserDefaults.standardUserDefaults setObject:@{@"left":@(left),@"y":@(MAX(0,MIN(1,f)))} forKey:[self positionKeyForWindow:w left:left]];
   }
   [self place:w];[self scheduleCollapse];
  }
@@ -4987,11 +5046,10 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.60 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.61 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
- panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
-悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
+ panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n关心提醒：%@ · 已累计 %.0fs / %lds",[[MangoCareStore shared] boolForKey:@"MangoCareOff"]?@"关闭":@"开启",mangoCareElapsed,(long)(mangoCareSent?600:MangoCareMinutes()*60)];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n模式：%@",mangoVideoOnly?@"看完就滑（视频播完，其他作品倒计时）":@"智能切换"];
  if(MangoDouyin())panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n原生接口：%@，原始/有效回调 %lu/%lu\nTT：%@，实例 %lu\n%@",mangoAWESurface,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoAWEHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoAWERawCallbacks,(unsigned long)mangoAWECallbacks,mangoTTHookInstalled?@"已安装":@"未匹配",(unsigned long)mangoTTEngines.count,mangoTTDetails];
@@ -5131,6 +5189,7 @@ static void MangoManualSchedule(void){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoManualCheck(record);});
 }
 static void MangoBeginTouch(UITouch *t){
+ if(MangoProtectedMediaView(t.view)||MangoProtectedMediaWindow(t.window)){if(mangoDisplayLink)stop();mangoGestureStatus=@"媒体保护：禁止自动滑动";MangoDiagEvent(@"媒体保护",@"拦截预览/编辑手势");gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoEditingSurface(t.view)||MangoEditingWindow(t.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
  for(UIView *v=t.view;v;v=v.superview)if([v isKindOfClass:MangoGlassButton.class])return;
