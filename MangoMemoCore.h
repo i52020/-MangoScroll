@@ -96,13 +96,14 @@ static BOOL MangoMemoIsVideo(NSDictionary *a){
 - (void)stopVideo;
 @end
 static __weak MangoLocalVideoView *mangoLocalVideo;
+static __weak MangoLocalVideoView *mangoLocalVideoBeforePreview;
 @implementation MangoLocalVideoView
 + (Class)layerClass{return AVPlayerLayer.class;}
 - (void)didMoveToWindow{
  [super didMoveToWindow];
  if(!self.window){[self stopVideo];return;}
  if(self.active||!self.url)return;
- if(mangoLocalVideo&&mangoLocalVideo!=self)return;
+ if(mangoMemoPreviewOpen||mangoMemoFileShareOpen||(mangoLocalVideo&&mangoLocalVideo!=self))return;
  mangoLocalVideo=self;self.active=YES;
  self.player=[AVQueuePlayer queuePlayerWithItems:@[]];self.player.muted=YES;self.player.volume=0;
  self.looper=[AVPlayerLooper playerLooperWithPlayer:self.player templateItem:[AVPlayerItem playerItemWithURL:self.url]];
@@ -145,7 +146,7 @@ static void MangoMemoVideoIn(UIView *host,NSDictionary *a){
 @end
 static BOOL MangoMemoOpenVideo(UIWindow *w,NSDictionary *a){
  if(!w||mangoMemoPreviewOpen||!MangoMemoIsVideo(a))return NO;NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return NO;
- [mangoLocalVideo stopVideo];MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.player=[AVPlayer playerWithURL:u];p.player.muted=YES;p.player.volume=0;return MangoMemoHostPreview(w,p,NO);
+ mangoLocalVideoBeforePreview=mangoLocalVideo;[mangoLocalVideo stopVideo];MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.player=[AVPlayer playerWithURL:u];p.player.muted=YES;p.player.volume=0;return MangoMemoHostPreview(w,p,NO);
 }
 static UIImage *MangoMemoThumbnail(NSDictionary *a,NSUInteger maxPixel){
  NSURL *u=MangoMemoURL(a);if(!u||MangoMemoIsVideo(a))return nil;
@@ -342,11 +343,25 @@ static NSInteger MangoMemoImageMode(NSDictionary *m){
  if(choice)return [choice integerValue]>=0?1:0;
  return !MangoMemoAttachments(m).count&&![[MangoCareStore shared] boolForKey:@"MangoMemoBackgroundOff"]?1:0;
 }
-static NSInteger MangoMemoTheme(void){return MAX(0,MIN(2,[[MangoCareStore shared] integerForKey:@"MangoMemoTheme"]));}
+static NSInteger MangoMemoTheme(void){return MAX(0,MIN(4,[[MangoCareStore shared] integerForKey:@"MangoMemoTheme"]));}
 static NSArray *MangoMemoThemeColors(NSInteger theme){
+ if(theme==3)return @[(id)[UIColor colorWithRed:.75 green:.82 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.88 green:.77 blue:.99 alpha:1].CGColor,(id)[UIColor colorWithRed:.96 green:.94 blue:1 alpha:1].CGColor];
+ if(theme==4)return @[(id)[UIColor colorWithRed:.80 green:.97 blue:.94 alpha:1].CGColor,(id)[UIColor colorWithRed:.99 green:.90 blue:.96 alpha:1].CGColor,(id)[UIColor colorWithRed:.87 green:.94 blue:1 alpha:1].CGColor];
  if(theme==1)return @[(id)[UIColor colorWithRed:1 green:.98 blue:.92 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.88 blue:.82 alpha:1].CGColor];
  if(theme==2)return @[(id)[UIColor colorWithRed:.98 green:.91 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.85 green:.79 blue:.99 alpha:1].CGColor];
  return @[(id)[UIColor colorWithRed:1 green:.97 blue:.99 alpha:.90].CGColor,(id)[UIColor colorWithRed:1 green:.80 blue:.88 alpha:.78].CGColor];
+}
+static void MangoMemoAnimateTheme(CAGradientLayer *g,NSInteger theme){
+ if(theme<3||UIAccessibilityIsReduceMotionEnabled())return;
+ NSArray *colors=MangoMemoThemeColors(theme);CABasicAnimation *color=[CABasicAnimation animationWithKeyPath:@"colors"];color.fromValue=colors;color.toValue=@[colors[2],colors[0],colors[1]];color.duration=5.5;color.autoreverses=YES;color.repeatCount=HUGE_VALF;color.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];[g addAnimation:color forKey:@"MangoMemoColorFlow"];
+ CABasicAnimation *flow=[CABasicAnimation animationWithKeyPath:@"startPoint"];flow.fromValue=[NSValue valueWithCGPoint:CGPointMake(0,.15)];flow.toValue=[NSValue valueWithCGPoint:CGPointMake(.65,0)];flow.duration=7;flow.autoreverses=YES;flow.repeatCount=HUGE_VALF;[g addAnimation:flow forKey:@"MangoMemoLightFlow"];
+}
+static void MangoMemoThemeOrnaments(UIView *host,NSInteger theme,CGRect frame){
+ if(theme<3)return;CAShapeLayer *art=[CAShapeLayer layer];art.frame=frame;art.fillColor=[UIColor colorWithWhite:1 alpha:.62].CGColor;art.strokeColor=[UIColor colorWithWhite:1 alpha:.50].CGColor;art.lineWidth=.8;
+ UIBezierPath *p=[UIBezierPath bezierPath];CGFloat w=frame.size.width,h=frame.size.height;
+ if(theme==3){for(NSInteger j=0;j<9;j++){CGFloat x=w*(.12+((j*37)%76)/100.),y=h*(.16+((j*23)%65)/100.),q=j%3==0?3.8:1.5;[p moveToPoint:CGPointMake(x,y-q)];[p addLineToPoint:CGPointMake(x+q*.30,y-q*.30)];[p addLineToPoint:CGPointMake(x+q,y)];[p addLineToPoint:CGPointMake(x+q*.30,y+q*.30)];[p addLineToPoint:CGPointMake(x,y+q)];[p addLineToPoint:CGPointMake(x-q*.30,y+q*.30)];[p addLineToPoint:CGPointMake(x-q,y)];[p addLineToPoint:CGPointMake(x-q*.30,y-q*.30)];[p closePath];}}
+ else{for(NSInteger j=0;j<3;j++){UIBezierPath *ring=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*(.03+j*.22),h*(.08+j*.21),w*.64,h*.30)];[p appendPath:ring];}art.fillColor=UIColor.clearColor.CGColor;art.lineWidth=1.4;}
+ art.path=p.CGPath;[host.layer insertSublayer:art atIndex:1];if(!UIAccessibilityIsReduceMotionEnabled()){CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"opacity"];a.fromValue=@.28;a.toValue=@.9;a.duration=theme==3?2.7:4.2;a.autoreverses=YES;a.repeatCount=HUGE_VALF;[art addAnimation:a forKey:@"MangoMemoAtmosphere"];}
 }
 static NSDictionary *MangoMemoSelectedMedia(NSDictionary *m){
  NSInteger im=MangoMemoImageMode(m);if(!im)return nil;id ident=m[im==1?@"previewAttachmentID":@"contentAttachmentID"];for(NSDictionary *a in MangoMemoAttachments(m))if(ident&&[a[@"id"] isEqual:ident])return a;return nil;
@@ -468,7 +483,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  if(visible&&!loaded&&self.window){card.accessibilityIdentifier=@"MangoMemoLoaded";MangoMemoPopulateCard(self,i,self.window);}
  if(!visible&&loaded){
   for(UIView *v in card.contentView.subviews.copy)[v removeFromSuperview];
-  for(CALayer *layer in card.contentView.layer.sublayers.copy)if([layer isKindOfClass:CAGradientLayer.class])[layer removeFromSuperlayer];
+  for(CALayer *layer in card.contentView.layer.sublayers.copy)if([layer isKindOfClass:CAGradientLayer.class]||[layer animationForKey:@"MangoMemoAtmosphere"])[layer removeFromSuperlayer];
   card.accessibilityIdentifier=nil;
  }
 }
@@ -552,6 +567,11 @@ static void MangoMemoPreviewCountdown(void){
   MangoMemoBanner *b=(MangoMemoBanner *)view;
   [b.heldTouches removeAllObjects];[b resetCountdown];b.wasPreview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;
   b.userInteractionEnabled=!b.wasPreview;
+ if(!b.wasPreview){__weak MangoMemoBanner *weakBanner=b;dispatch_async(dispatch_get_main_queue(),^{MangoMemoBanner *live=weakBanner;if(!live||live.closing||!live.window||mangoReminderBanner!=live||mangoMemoPreviewOpen)return;
+ MangoLocalVideoView *prior=mangoLocalVideoBeforePreview;mangoLocalVideoBeforePreview=nil;
+ if(prior&&prior.window&&[prior isDescendantOfView:live]){[prior didMoveToWindow];MangoDiagEvent(@"本地媒体",@"预览关闭 · 重新绑定原卡片视频");}
+ else if(live.index>=0&&live.index<(NSInteger)live.cards.count){NSMutableArray *q=[NSMutableArray arrayWithObject:live.cards[live.index]];while(q.count){UIView *v=q.lastObject;[q removeLastObject];if([v isKindOfClass:MangoLocalVideoView.class]){[(MangoLocalVideoView *)v didMoveToWindow];break;}[q addObjectsFromArray:v.subviews];}}
+ });}
  }
 }
 static BOOL MangoMemoInteractionActive(void){
@@ -578,8 +598,8 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  NSArray *items=banner.items;CGFloat width=banner.width,height=banner.height;
  if(i>=items.count||i>=banner.cards.count||!w)return;
  NSDictionary *m=items[i];UIVisualEffectView *card=(UIVisualEffectView *)banner.cards[i];
- CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=MangoMemoThemeColors(banner.theme);g.startPoint=CGPointMake(0,0);g.endPoint=CGPointMake(1,1);[card.contentView.layer insertSublayer:g atIndex:0];
- UILabel *tag=MangoMemoLabel(banner.theme==1?@"୨୧ 小芒手账":banner.theme==2?@"✧ 小芒画廊":@"♡ 小芒备忘录",11,YES);tag.frame=CGRectMake(10,7,MAX(1,width-84),22);tag.adjustsFontSizeToFitWidth=YES;tag.minimumScaleFactor=.7;tag.textAlignment=NSTextAlignmentLeft;[card.contentView addSubview:tag];
+ CAGradientLayer *g=[CAGradientLayer layer];g.frame=card.bounds;g.colors=MangoMemoThemeColors(banner.theme);g.startPoint=CGPointMake(0,0);g.endPoint=CGPointMake(1,1);[card.contentView.layer insertSublayer:g atIndex:0];MangoMemoAnimateTheme(g,banner.theme);MangoMemoThemeOrnaments(card.contentView,banner.theme,card.bounds);
+ UILabel *tag=MangoMemoLabel(banner.theme==1?@"୨୧ 小芒手账":banner.theme==2?@"✧ 小芒画廊":banner.theme==3?@"✦ 幻梦星海":banner.theme==4?@"◈ 浮光秘境":@"♡ 小芒备忘录",11,YES);tag.frame=CGRectMake(10,7,MAX(1,width-84),22);tag.adjustsFontSizeToFitWidth=YES;tag.minimumScaleFactor=.7;tag.textAlignment=NSTextAlignmentLeft;[card.contentView addSubview:tag];
  UILabel *clock=banner.clocks[i];clock.frame=CGRectMake(width-70,7,34,22);clock.text=[NSString stringWithFormat:@"%lds",(long)ceil(banner.remaining)];[card.contentView addSubview:clock];
  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.frame=CGRectMake(width-35,3,32,30);[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];close.tag=i;close.accessibilityIdentifier=@"MangoMemoClose";[close addTarget:banner action:@selector(closeCard:) forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:close];
  CGFloat y=banner.theme==1?44:31,inner=width-20;
@@ -595,7 +615,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
  UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=banner.theme==2?1:.76;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
- __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?MangoMemoThumbnail(album,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
+ __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?(MangoMemoIsVideo(album)?MangoMemoMediaThumb(album,0):MangoMemoThumbnail(album,800)):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
  if(MangoMemoIsVideo(album))MangoMemoVideoIn(bg,album);
  UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:banner.theme==2?.26:.38];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
  }
@@ -611,12 +631,12 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
   if(detailH>0){detail.frame=CGRectMake(10,start+titleH+spacing,inner,detailH);[card.contentView addSubview:detail];}
  }else{
  for(NSNumber *k in @[@0,@1]){NSString *t=k.boolValue?m[@"body"]:m[@"title"];if(!t.length)continue;UILabel *l=MangoMemoLabel(t,k.boolValue?12:15,!k.boolValue);l.numberOfLines=k.boolValue?2:1;CGFloat h=k.boolValue?30:19;l.frame=CGRectMake(10,y,inner,h);[card.contentView addSubview:l];y+=h;}
- CGFloat avail=MAX(25,height-y-23);UIScrollView *files=[[UIScrollView alloc]initWithFrame:CGRectMake(10,y,inner,avail)];files.showsVerticalScrollIndicator=NO;[card.contentView addSubview:files];CGFloat fy=0;
+ CGFloat avail=MAX(25,height-y-23);UIScrollView *files=[[UIScrollView alloc]initWithFrame:CGRectMake(10,y,inner,avail)];files.clipsToBounds=YES;files.showsVerticalScrollIndicator=NO;[card.contentView addSubview:files];CGFloat fy=0;
  if(contentOn){
   CGFloat h=MIN(banner.theme==2?150:120,avail),iw=(MangoMemoIsVideo(contentAlbum)||banner.theme==2)?inner:MIN(inner,h);
   UIImageView *iv=[[UIImageView alloc]initWithFrame:CGRectMake((inner-iw)/2,0,iw,h)];iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.layer.cornerRadius=banner.theme==1?4:12;if(banner.theme==1){iv.layer.borderColor=UIColor.whiteColor.CGColor;iv.layer.borderWidth=4;}[files addSubview:iv];
   NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
-  __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?MangoMemoThumbnail(contentAlbum,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
+  __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?(MangoMemoIsVideo(contentAlbum)?MangoMemoMediaThumb(contentAlbum,0):MangoMemoThumbnail(contentAlbum,800)):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
   if(MangoMemoIsVideo(contentAlbum)){iv.contentMode=UIViewContentModeScaleAspectFit;iv.backgroundColor=[UIColor colorWithWhite:1 alpha:.20];MangoMemoVideoIn(iv,contentAlbum);UIButton *video=[UIButton buttonWithType:UIButtonTypeSystem];video.frame=iv.frame;[video setImage:[UIImage systemImageNamed:@"play.circle.fill"] forState:UIControlStateNormal];video.tintColor=UIColor.whiteColor;__weak UIWindow *vw=w;[video addAction:[UIAction actionWithHandler:^(UIAction *a){MangoMemoOpenVideo(vw,contentAlbum);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:video];}
   if(!MangoMemoIsVideo(contentAlbum)){
    UIButton *photoHit=[UIButton buttonWithType:UIButtonTypeCustom];photoHit.frame=iv.frame;photoHit.accessibilityLabel=@"打开照片预览";__weak UIWindow *ww=w;
@@ -624,9 +644,9 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
   }
   fy=h+4;
  }
- for(NSDictionary *att in attachments){UIImage *im=MangoMemoThumbnail(att,700);BOOL photo=im!=nil;if(!im)im=MangoMemoFileCard(att,m);CGFloat h=photo?MIN(120,avail):MAX(1,MIN(avail,(inner-4)*174.0/288.0)),iw=photo?h:MAX(1,MIN(inner-4,h*288.0/174.0));UIButton *hit=[UIButton buttonWithType:UIButtonTypeCustom];hit.frame=CGRectMake((inner-iw)/2,fy,iw,h);UIImageView *iv=[[UIImageView alloc]initWithImage:im];iv.frame=hit.bounds;iv.contentMode=photo?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;iv.clipsToBounds=YES;iv.layer.cornerRadius=photo?12:0;iv.userInteractionEnabled=NO;[hit addSubview:iv];
+ for(NSDictionary *att in attachments){UIImage *im=MangoMemoThumbnail(att,700);BOOL photo=im!=nil;if(!im)im=MangoMemoFileCard(att,m);CGFloat h=photo?MIN(108,MAX(54,avail-8)):MAX(1,MIN(MAX(54,avail-8),(inner-10)*174.0/288.0)),iw=photo?h:MAX(1,MIN(inner-10,h*288.0/174.0));UIButton *hit=[UIButton buttonWithType:UIButtonTypeCustom];hit.frame=CGRectMake((inner-iw)/2,fy+3,iw,h);hit.clipsToBounds=YES;hit.layer.cornerRadius=10;UIImageView *iv=[[UIImageView alloc]initWithImage:im];iv.frame=CGRectInset(hit.bounds,1,1);iv.contentMode=photo?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;iv.clipsToBounds=YES;iv.layer.cornerRadius=9;iv.userInteractionEnabled=NO;[hit addSubview:iv];
  if(photo){__weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{UIImage *square=MangoMemoSquare(im);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=square;});});}
- __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(MangoMemoIsVideo(att))MangoMemoOpenVideo(ww,att);else if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+4;}
+ __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(MangoMemoIsVideo(att))MangoMemoOpenVideo(ww,att);else if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+7;}
  files.contentSize=CGSizeMake(inner,fy);
  }
  if(banner.theme==1){UIView *tape=[[UIView alloc]initWithFrame:CGRectMake((width-58)/2,2,58,13)];tape.backgroundColor=[UIColor colorWithRed:1 green:.72 blue:.68 alpha:.64];tape.layer.cornerRadius=4;tape.userInteractionEnabled=NO;tape.transform=CGAffineTransformMakeRotation(-.10);[card.contentView addSubview:tape];UIView *rule=[[UIView alloc]initWithFrame:CGRectMake(12,35,width-24,1)];rule.backgroundColor=[UIColor colorWithRed:.87 green:.60 blue:.58 alpha:.35];rule.userInteractionEnabled=NO;[card.contentView addSubview:rule];}
