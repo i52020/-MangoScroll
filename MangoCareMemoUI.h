@@ -62,6 +62,8 @@ static NSString *MangoMemoManagerSummary(void){
 @property(nonatomic,strong) UIButton *navBack;
 @property(nonatomic,copy) NSString *diagnosticText;
 @property(nonatomic) BOOL diagnosticCopied;
+@property(nonatomic) NSUInteger copyGeneration;
+@property(nonatomic) BOOL editBuiltins,closeManagerAndParent;
 @property(nonatomic) BOOL memoManager,presentingMemoManager;
 @property(nonatomic) NSUInteger managerSerial;
 @property(nonatomic) BOOL managerFinished;
@@ -129,6 +131,7 @@ static NSString *MangoMemoManagerSummary(void){
  MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 关闭完成 %@ · %@",self.managerDiagnosticID?:@"—",reason,MangoDiagWindow(parent.viewIfLoaded.window)]);
  parent.card.hidden=NO;parent.presentingMemoManager=NO;
  mangoMemoSettingsOpen=parent!=nil&&parent.viewIfLoaded.window!=nil;
+ if(self.closeManagerAndParent&&parent){MangoDiagEvent(@"窗口生命周期",@"管理器与设置窗口一起关闭");[parent closePanel];return;}
  if(parent&&parent.page==5&&!parent.closing)[parent render];
 }
 - (void)viewDidAppear:(BOOL)animated{
@@ -189,12 +192,13 @@ static NSString *MangoMemoManagerSummary(void){
   }
  });
 }
+- (void)closeAllMemoSettings:(UILongPressGestureRecognizer *)g{if(g.state==UIGestureRecognizerStateBegan&&self.memoManager&&!self.imports){self.closeManagerAndParent=YES;[self closePanel];}}
 - (void)navClose{
  if(self.imports){[self error:@"附件正在导入，请稍后关闭。"];return;}
  if(self.draft){UIAlertController *a=[UIAlertController alertControllerWithTitle:@"放弃编辑？" message:@"未保存的更改将被取消。" preferredStyle:UIAlertControllerStyleAlert];__weak typeof(self) ws=self;
   [a addAction:[UIAlertAction actionWithTitle:@"继续编辑" style:UIAlertActionStyleCancel handler:nil]];
-  [a addAction:[UIAlertAction actionWithTitle:@"放弃并关闭" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[ws cancelMemo];[ws closePanel];}]];[self presentViewController:a animated:YES completion:nil];return;}
- [self closePanel];
+  [a addAction:[UIAlertAction actionWithTitle:@"放弃并关闭" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[ws cancelMemo];if(ws.memoManager)ws.closeManagerAndParent=YES;[ws closePanel];}]];[self presentViewController:a animated:YES completion:nil];return;}
+ if(self.memoManager)self.closeManagerAndParent=YES;[self closePanel];
 }
 - (void)navReturn{
  if(self.imports){[self error:@"附件正在导入，请稍后返回。"];return;}
@@ -202,7 +206,7 @@ static NSString *MangoMemoManagerSummary(void){
   case 0:case 5:if(self.memoManager){[self closePanel];break;}if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
   case 1:[self go:0];break;case 2:case 3:[self go:1];break;case 4:[self go:2];break;
   case 6:[self cancelMemo];break;case 7:[self go:5];break;case 8:case 11:case 12:[self go:6];break;
-  case 10:if(self.diagnosticText.length)[self closePanel];else [self go:self.settingsEntry?20:9];break;case 21:[self go:20];break;case 22:[self go:21];break;
+  case 13:[self go:0];break;case 10:if(self.diagnosticText.length)[self closePanel];else [self go:self.settingsEntry?20:9];break;case 21:[self go:20];break;case 22:[self go:21];break;
   default:[self navClose];break;
  }
 }
@@ -433,10 +437,14 @@ static NSString *MangoMemoManagerSummary(void){
   [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
  
  }else if(self.page==10){
-  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.59 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
+  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"1.1beta12.60 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];
   info=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
   [self header:@"运行诊断" sub:@"仅显示运行状态，不包含备忘录正文"];
-  UIButton *copy=[self button:self.diagnosticCopied?@"✓ 已复制 · 再次复制":@"复制完整诊断信息" selected:YES block:^{UIPasteboard.generalPasteboard.string=info;ws.diagnosticCopied=YES;[ws render];}];
+  UIButton *copy=[self button:@"复制完整诊断信息" selected:YES block:nil];__weak UIButton *weakCopy=copy;
+ UIColor *base=copy.backgroundColor,*down=[UIColor colorWithRed:.94 green:.48 blue:.68 alpha:1];
+ [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.09 animations:^{b.backgroundColor=down;b.transform=CGAffineTransformMakeScale(.96,.96);}];}] forControlEvents:UIControlEventTouchDown];
+ [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.15 animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;}];}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
+ [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"1.1beta12.60 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),MangoStoreDiagnostics()];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];NSUInteger generation=++ws.copyGeneration;[b setTitle:@"✓ 复制成功" forState:UIControlStateNormal];[b setImage:[UIImage systemImageNamed:@"checkmark.circle.fill"] forState:UIControlStateNormal];[UIView animateWithDuration:.24 delay:0 usingSpringWithDamping:.67 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;} completion:nil];dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(ws.copyGeneration==generation){[weakCopy setTitle:@"复制完整诊断信息" forState:UIControlStateNormal];[weakCopy setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];}});}] forControlEvents:UIControlEventTouchUpInside];
   [copy setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];copy.tintColor=[self ink];[self.stack addArrangedSubview:copy];
   [self renderDiagnosticText:info];
  }else if(self.page==0){
@@ -448,20 +456,27 @@ static NSString *MangoMemoManagerSummary(void){
   BOOL custom=![@[@10,@15,@20,@30,@45] containsObject:@(MangoCareMinutes())];[buttons addObject:[self button:custom?[NSString stringWithFormat:@"✓ %ld分钟",(long)MangoCareMinutes()]:@"自定义" selected:custom block:^{[ws number:@"首次提醒时间" value:MangoCareMinutes() max:120 done:^(NSInteger n){[d setInteger:n forKey:@"MangoCareMinutes"];mangoCareElapsed=0;mangoCareSent=NO;[ws render];}];}]];
   [self row:[buttons subarrayWithRange:NSMakeRange(0,3)]];[self row:[buttons subarrayWithRange:NSMakeRange(3,3)]];
   [self switchRow:@"每10分钟重复提醒" on:![d boolForKey:@"MangoCareRepeatOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareRepeatOff"];}];
-  [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];
+  [self.stack addArrangedSubview:[self caption:@"提醒卡片样式"]];
+ NSMutableArray *styles=[NSMutableArray array];NSArray *styleNames=@[@"♡ 心动",@"❀ 花漾",@"♥ 轻语"];for(NSInteger j=0;j<3;j++){NSInteger choice=j;UIButton *b=[self button:styleNames[j] selected:MangoCareStyle()==j block:^{[d setInteger:choice forKey:@"MangoCareStyle"];[ws render];}];[styles addObject:b];}[self row:styles];
+ [self.stack addArrangedSubview:[self caption:@"弹窗位置"]];
+ NSMutableArray *positions=[NSMutableArray array];for(NSInteger j=0;j<3;j++){NSInteger choice=j;[positions addObject:[self button:@[@"上方",@"居中",@"下方"][j] selected:[d integerForKey:@"MangoCarePosition"]==j block:^{[d setInteger:choice forKey:@"MangoCarePosition"];[ws render];}]];}[self row:positions];
+ [self addButton:@"图片与视频  ›" block:^{[ws go:13];}];
+ [self addButton:@"提醒内容设置  ›" block:^{[ws go:1];}];
   [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];}];
  
  }else if(self.page==1){
   [self header:@"提醒内容" sub:nil];
   [self.stack addArrangedSubview:[self caption:@"提醒来源"]];
   NSInteger source=[d integerForKey:@"MangoCareSource"];NSMutableArray *b=[NSMutableArray array];
-  for(NSInteger i=0;i<3;i++){NSString *name=@[@"内置30条",@"自定义",@"混合随机"][i];[b addObject:[self button:source==i?[@"✓ " stringByAppendingString:name]:name selected:source==i block:^{[d setInteger:i forKey:@"MangoCareSource"];[ws render];}]];}[self row:b];
+  for(NSInteger i=0;i<3;i++){NSString *name=@[@"内置文案",@"自定义",@"混合随机"][i];[b addObject:[self button:source==i?[@"✓ " stringByAppendingString:name]:name selected:source==i block:^{[d setInteger:i forKey:@"MangoCareSource"];[ws render];}]];}[self row:b];
   NSString *title=[d stringForKey:@"MangoCareTitle"];[self.stack addArrangedSubview:[self caption:@"提醒标题"]];
   [self addButton:[NSString stringWithFormat:@"%@  ›",title.length?title:@"小芒关心你"] block:^{[ws go:3];}];
   [self addButton:[NSString stringWithFormat:@"暖心文案库 · %lu条  ›",(unsigned long)MangoCareMessages().count] block:^{[ws go:2];}];
   [self addButton:@"恢复默认" block:^{for(NSString *k in @[@"MangoCareTitle",@"MangoCareSource",@"MangoCareMinutes",@"MangoCareRepeatOff",@"MangoCareOff"])[d removeObjectForKey:k];mangoCareElapsed=0;mangoCareSent=NO;[ws render];}];
  }else if(self.page==2){
-  NSArray *items=MangoCareMessages();[self header:@"暖心文案库" sub:[NSString stringWithFormat:@"自定义 %lu 条 · 内置30条",(unsigned long)items.count]];
+  NSArray *items=self.editBuiltins?MangoCareBuiltins():MangoCareMessages();[self header:@"暖心文案库" sub:[NSString stringWithFormat:@"%lu 条 · 可编辑",(unsigned long)items.count]];
+ [self row:@[[self button:@"自定义文案" selected:!self.editBuiltins block:^{ws.editBuiltins=NO;[ws render];}],[self button:@"内置文案" selected:self.editBuiltins block:^{ws.editBuiltins=YES;[ws render];}]]];
+ if(self.editBuiltins)[self addButton:@"恢复内置文案" block:^{[d removeObjectForKey:@"MangoCareBuiltins"];[ws render];}];
   [self addButton:@"＋ 添加文案" block:^{ws.editIndex=-1;[ws go:4];}];
   for(NSUInteger i=0;i<items.count;i++){NSString *t=[items[i] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];[self addButton:[NSString stringWithFormat:@"%lu · %@  ›",(unsigned long)i+1,t] block:^{ws.editIndex=(NSInteger)i;[ws go:4];}];}
  
@@ -469,10 +484,17 @@ static NSString *MangoMemoManagerSummary(void){
   [self header:@"自定义标题" sub:nil];UITextField *f=[self field:[d stringForKey:@"MangoCareTitle"]?:@"小芒关心你" placeholder:@"提醒标题"];
   __weak UITextField *wf=f;[self row:@[[self button:@"取消" selected:NO block:^{[ws go:1];}],[self button:@"保存" selected:YES block:^{[d setObject:wf.text?:@"" forKey:@"MangoCareTitle"];[ws go:1];}]]];
  }else if(self.page==4){
-  NSArray *items=MangoCareMessages();NSInteger i=self.editIndex;BOOL old=i>=0&&i<(NSInteger)items.count;[self header:old?@"编辑暖心文案":@"添加暖心文案" sub:@"支持换行与 Emoji"];
+  NSArray *items=self.editBuiltins?MangoCareBuiltins():MangoCareMessages();NSInteger i=self.editIndex;BOOL old=i>=0&&i<(NSInteger)items.count;[self header:old?@"编辑暖心文案":@"添加暖心文案" sub:@"支持换行与 Emoji"];
   self.input=[self editor:old?items[i]:@"" height:120];
-  [self row:@[[self button:@"取消" selected:NO block:^{[ws go:2];}],[self button:@"保存" selected:YES block:^{NSString *t=ws.input.text;if(![t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;NSMutableArray *a=[MangoCareMessages() mutableCopy];if(old&&i<(NSInteger)a.count)a[i]=t;else[a addObject:t];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}]]];
-  if(old)[self addButton:@"删除此条文案" block:^{NSMutableArray *a=[MangoCareMessages() mutableCopy];if(i<(NSInteger)a.count)[a removeObjectAtIndex:i];[d setObject:a forKey:@"MangoCareMessages"];[ws go:2];}];
+  [self row:@[[self button:@"取消" selected:NO block:^{[ws go:2];}],[self button:@"保存" selected:YES block:^{NSString *t=ws.input.text;if(![t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;NSMutableArray *a=[(ws.editBuiltins?MangoCareBuiltins():MangoCareMessages()) mutableCopy];if(old&&i<(NSInteger)a.count)a[i]=t;else[a addObject:t];[d setObject:a forKey:ws.editBuiltins?@"MangoCareBuiltins":@"MangoCareMessages"];[ws go:2];}]]];
+  if(old)[self addButton:@"删除此条文案" block:^{NSMutableArray *a=[(ws.editBuiltins?MangoCareBuiltins():MangoCareMessages()) mutableCopy];if(i<(NSInteger)a.count)[a removeObjectAtIndex:i];[d setObject:a forKey:ws.editBuiltins?@"MangoCareBuiltins":@"MangoCareMessages"];[ws go:2];}];
+ }else if(self.page==13){
+ [self header:@"关心卡片媒体" sub:@"内置照片与备忘录共用 · 相册视频静音"];
+ NSDictionary *a=[d objectForKey:@"MangoCareMedia"];NSInteger photo=[d integerForKey:@"MangoCarePhoto"];
+ [self addButton:@"不使用媒体" block:^{[d removeObjectForKey:@"MangoCareMedia"];[d removeObjectForKey:@"MangoCarePhoto"];if(a)MangoMemoRemoveAttachment(a);[ws render];}];
+ [self addButton:@"从相册选择照片或视频 ＋" block:^{[ws pickPhotos];}];
+ if(a)[self addButton:MangoMemoIsVideo(a)?@"播放已选视频":@"查看已选照片" block:^{if(MangoMemoIsVideo(a))MangoMemoOpenVideo(ws.view.window?:ws.targetWindow,a);else MangoMemoOpenImage(ws.view.window?:ws.targetWindow,a);}];
+ NSArray *names=MangoMemoPhotoNames();for(NSUInteger i=0;i<names.count;i+=2){NSMutableArray *row=[NSMutableArray array];for(NSUInteger j=i;j<MIN(i+2,names.count);j++){NSUInteger idx=j;UIButton *b=[self button:photo==(NSInteger)j+1&&!a?[@"✓ " stringByAppendingString:names[j]]:names[j] selected:photo==(NSInteger)j+1&&!a block:^{[d setInteger:idx+1 forKey:@"MangoCarePhoto"];[d removeObjectForKey:@"MangoCareMedia"];if(a)MangoMemoRemoveAttachment(a);[ws render];}];[b.heightAnchor constraintGreaterThanOrEqualToConstant:38].active=YES;b.tag=j;[b addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(previewMemoPhoto:)]];[row addObject:b];}if(row.count==1)[row addObject:[UIView new]];[self row:row];}
  }else if(self.page==5){
   NSArray *items=MangoMemoItems();NSUInteger selected=MangoMemoEnabled().count;[self header:self.memoManager?@"全部备忘录":@"小芒备忘录" sub:[NSString stringWithFormat:@"%lu/150 · 已勾选 %lu 条",(unsigned long)items.count,(unsigned long)selected]];
   if(!self.memoManager){
@@ -488,8 +510,8 @@ static NSString *MangoMemoManagerSummary(void){
    UIButton *create=[self button:@"＋ 新建" selected:NO block:^{[ws beginMemo:nil];}];create.enabled=items.count<150;create.alpha=create.enabled?1:.45;
    select.enabled=items.count>0;select.alpha=select.enabled?1:.45;
    BOOL expanded=self.memoManager;
-   UIButton *toggle=[self button:expanded?@"⌃ 收纳":@"⌄ 展开" selected:expanded block:^{if(ws.memoManager)[ws closePanel];else [ws openMemoManager];}];
-   toggle.enabled=expanded||items.count>0;toggle.alpha=toggle.enabled?1:.45;toggle.accessibilityLabel=expanded?@"收纳全部备忘录窗口":@"展开全部备忘录窗口";
+   UIButton *toggle=[self button:expanded?@"收纳／关闭":@"⌄ 展开" selected:expanded block:^{if(ws.memoManager)[ws closePanel];else [ws openMemoManager];}];
+   toggle.enabled=expanded||items.count>0;toggle.alpha=toggle.enabled?1:.45;toggle.accessibilityLabel=expanded?@"轻点收纳，长按关闭全部备忘录设置":@"展开全部备忘录窗口";if(expanded){UILongPressGestureRecognizer *longPress=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(closeAllMemoSettings:)];[toggle addGestureRecognizer:longPress];}
    for(UIButton *b in @[select,del,create,toggle]){b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];b.titleLabel.minimumScaleFactor=.75;b.layer.cornerRadius=11;b.layer.borderWidth=.65;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.8].CGColor;}
    UIStackView *toolbar=[[UIStackView alloc]initWithArrangedSubviews:@[select,del,create,toggle]];toolbar.axis=UILayoutConstraintAxisHorizontal;toolbar.spacing=4;toolbar.distribution=UIStackViewDistributionFillEqually;[self.stack addArrangedSubview:toolbar];
   }else if(items.count<150){[self addButton:@"＋ 新建备忘录" block:^{[ws beginMemo:nil];}];}
@@ -527,11 +549,11 @@ static NSString *MangoMemoManagerSummary(void){
   [self switchRow:@"启用此条" on:![self.draft[@"off"] boolValue] block:^(BOOL on){ws.draft[@"off"]=@(!on);}];
   NSArray *previewNames=[@[@"随机风景"] arrayByAddingObjectsFromArray:MangoMemoPhotoNames()];
   NSInteger im=MangoMemoImageMode(self.draft);
-  UILabel *imageTitle=[self caption:@"图片样式"];[self.stack addArrangedSubview:imageTitle];
-  UISegmentedControl *seg=[[UISegmentedControl alloc]initWithItems:@[@"不显示",@"背景图",@"预览图"]];seg.selectedSegmentIndex=im;seg.selectedSegmentTintColor=[UIColor colorWithRed:.98 green:.69 blue:.81 alpha:1];[seg setTitleTextAttributes:@{NSForegroundColorAttributeName:[self ink],NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
+  UILabel *imageTitle=[self caption:@"媒体样式"];[self.stack addArrangedSubview:imageTitle];
+  UISegmentedControl *seg=[[UISegmentedControl alloc]initWithItems:@[@"不显示",@"背景媒体",@"预览媒体"]];seg.selectedSegmentIndex=im;seg.selectedSegmentTintColor=[UIColor colorWithRed:.98 green:.69 blue:.81 alpha:1];[seg setTitleTextAttributes:@{NSForegroundColorAttributeName:[self ink],NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
   [seg addAction:[UIAction actionWithHandler:^(UIAction *act){[ws captureDraft];NSInteger value=((UISegmentedControl *)act.sender).selectedSegmentIndex;ws.draft[@"imageMode"]=@(value);ws.draft[@"backgroundOn"]=@(value==1);ws.draft[@"contentPhotoOn"]=@(value==2);[ws render];}] forControlEvents:UIControlEventValueChanged];[self.stack addArrangedSubview:seg];
-  if(im){NSString *pk=im==1?@"previewPhoto":@"contentPhoto",*ak=im==1?@"previewAttachmentID":@"contentAttachmentID";NSInteger idx=[self.draft[pk] integerValue];NSString *name=self.draft[ak]?@"相册照片":idx>=0&&idx<=(NSInteger)MangoMemoPhotoCount?previewNames[idx]:@"随机";
-   [self addButton:[NSString stringWithFormat:@"▧  选择图片 · %@  ›",name] block:^{[ws captureDraft];ws.selectingBackground=im==1;[ws go:12];}];}
+  if(im){NSString *pk=im==1?@"previewPhoto":@"contentPhoto",*ak=im==1?@"previewAttachmentID":@"contentAttachmentID";NSInteger idx=[self.draft[pk] integerValue];NSString *name=self.draft[ak]?@"相册媒体":idx>=0&&idx<=(NSInteger)MangoMemoPhotoCount?previewNames[idx]:@"随机";
+   [self addButton:[NSString stringWithFormat:@"▧  选择媒体 · %@  ›",name] block:^{[ws captureDraft];ws.selectingBackground=im==1;[ws go:12];}];}
   NSTimeInterval remind=[self.draft[@"remindAt"] doubleValue];NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"yyyy-MM-dd HH:mm";
   [self addButton:remind>0?[NSString stringWithFormat:@"独立提醒 · %@  ›",[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:remind]]]:@"◷  独立提醒时间  ›" block:^{[ws captureDraft];[ws go:11];}];
   if(remind>0)[self addButton:@"取消独立提醒" block:^{[ws captureDraft];[ws.draft removeObjectForKey:@"remindAt"];[ws render];}];
@@ -546,7 +568,7 @@ static NSString *MangoMemoManagerSummary(void){
   }
   for(NSUInteger i=0;i<attachments.count;i++){
    NSDictionary *a=attachments[i];UIImage *thumb=MangoMemoThumbnail(a,160);UIImage *rowImage=thumb?:MangoMemoFileCard(a,self.draft);
-   UIButton *open=[self button:MangoMemoFileText(a) selected:NO block:^{if(thumb){[ws captureDraft];[ws.view endEditing:YES];if(!MangoMemoOpenImage(ws.view.window?:ws.targetWindow,a))[ws error:@"图片无法预览。"];}else [ws shareAttachment:a];}];
+   UIButton *open=[self button:MangoMemoFileText(a) selected:NO block:^{if(MangoMemoIsVideo(a)){[ws captureDraft];if(!MangoMemoOpenVideo(ws.view.window?:ws.targetWindow,a))[ws error:@"视频无法预览。"];}else if(thumb){[ws captureDraft];[ws.view endEditing:YES];if(!MangoMemoOpenImage(ws.view.window?:ws.targetWindow,a))[ws error:@"图片无法预览。"];}else [ws shareAttachment:a];}];
    if(rowImage){[open setTitle:@"" forState:UIControlStateNormal];UIImageView *iv=[[UIImageView alloc]initWithImage:rowImage];iv.translatesAutoresizingMaskIntoConstraints=NO;iv.contentMode=UIViewContentModeScaleAspectFit;iv.layer.cornerRadius=7;iv.clipsToBounds=YES;iv.userInteractionEnabled=NO;[open addSubview:iv];
     UILabel *name=[self caption:MangoMemoFileText(a)];name.translatesAutoresizingMaskIntoConstraints=NO;name.numberOfLines=1;name.lineBreakMode=NSLineBreakByTruncatingMiddle;name.userInteractionEnabled=NO;[open addSubview:name];
     [NSLayoutConstraint activateConstraints:@[[iv.leadingAnchor constraintEqualToAnchor:open.leadingAnchor constant:8],[iv.centerYAnchor constraintEqualToAnchor:open.centerYAnchor],[iv.widthAnchor constraintEqualToConstant:35],[iv.heightAnchor constraintEqualToConstant:30],[name.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:7],[name.trailingAnchor constraintEqualToAnchor:open.trailingAnchor constant:-7],[name.centerYAnchor constraintEqualToAnchor:open.centerYAnchor]]];}
@@ -565,8 +587,8 @@ static NSString *MangoMemoManagerSummary(void){
   if(self.photoCategory<0||self.photoCategory>3)self.photoCategory=0;
   NSString *photoKey=self.selectingBackground?@"previewPhoto":@"contentPhoto",*albumKey=self.selectingBackground?@"previewAttachmentID":@"contentAttachmentID",*onKey=self.selectingBackground?@"backgroundOn":@"contentPhotoOn";
   NSInteger chosen=self.draft[albumKey]?-2:[self.draft[photoKey] integerValue];
-  [self addButton:@"从相册选择照片  ＋" block:^{[ws pickPhotos];}];
-  for(NSDictionary *att in MangoMemoAttachments(self.draft)){if(!MangoMemoThumbnail(att,80))continue;[self addButton:[NSString stringWithFormat:@"%@%@",[att[@"id"] isEqual:self.draft[albumKey]]?@"✓ ":@"",MangoMemoFileText(att)] block:^{ws.draft[albumKey]=att[@"id"];ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}];}
+  [self addButton:@"从相册选择照片或视频  ＋" block:^{[ws pickPhotos];}];
+  for(NSDictionary *att in MangoMemoAttachments(self.draft)){if(!MangoMemoIsVideo(att)&&!MangoMemoThumbnail(att,80))continue;[self addButton:[NSString stringWithFormat:@"%@%@",[att[@"id"] isEqual:self.draft[albumKey]]?@"✓ ":@"",MangoMemoFileText(att)] block:^{ws.draft[albumKey]=att[@"id"];ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}];}
   [self row:@[[self button:@"随机风景" selected:chosen==0 block:^{[ws.draft removeObjectForKey:albumKey];ws.draft[photoKey]=@0;ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}],[self button:@"不使用" selected:ws.draft[onKey]&&![ws.draft[onKey] boolValue] block:^{ws.draft[onKey]=@NO;ws.draft[@"imageMode"]=@0;ws.draft[@"backgroundOn"]=@NO;ws.draft[@"contentPhotoOn"]=@NO;[ws go:6];}]]];
   NSArray *catNames=@[@"自然风景",@"唯美人像",@"治愈天空",@"乡村风景"];
   for(NSInteger c=0;c<4;c+=2){NSMutableArray *buttons=[NSMutableArray array];for(NSInteger k=c;k<c+2;k++){NSInteger category=k;[buttons addObject:[self button:catNames[k] selected:self.photoCategory==k block:^{ws.photoCategory=category;[ws render];}]];}[self row:buttons];}
@@ -628,10 +650,11 @@ static NSString *MangoMemoManagerSummary(void){
 }
 - (void)pickPhotos{
  if(self.imports)return;[self captureDraft];[self.view endEditing:YES];
- PHPickerConfiguration *c=[PHPickerConfiguration new];c.filter=PHPickerFilter.imagesFilter;c.selectionLimit=self.page==12?1:0;c.preferredAssetRepresentationMode=PHPickerConfigurationAssetRepresentationModeCurrent;
+ PHPickerConfiguration *c=[PHPickerConfiguration new];c.filter=[PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter,PHPickerFilter.videosFilter]];c.selectionLimit=(self.page==12||self.page==13)?1:0;c.preferredAssetRepresentationMode=PHPickerConfigurationAssetRepresentationModeCurrent;
  PHPickerViewController *p=[[PHPickerViewController alloc]initWithConfiguration:c];p.delegate=self;[self presentViewController:p animated:YES completion:nil];
 }
 - (void)finishImport:(NSDictionary *)a{
+ if(self.page==13){if(a){MangoCareStore *d=[MangoCareStore shared];NSDictionary *old=[d objectForKey:@"MangoCareMedia"];[d setObject:a forKey:@"MangoCareMedia"];if([[d objectForKey:@"MangoCareMedia"] isEqual:a]){[d removeObjectForKey:@"MangoCarePhoto"];if(old)MangoMemoRemoveAttachment(old);}else MangoMemoRemoveAttachment(a);}if(self.imports)self.imports--;[self render];return;}
  if(self.draft&&a){[self captureDraft];NSMutableArray *list=[MangoMemoAttachments(self.draft) mutableCopy];if(self.page==12){NSMutableDictionary *image=[a mutableCopy];image[@"imageOnly"]=@YES;[list addObject:image];self.draft[@"attachments"]=list;self.draft[self.selectingBackground?@"previewAttachmentID":@"contentAttachmentID"]=a[@"id"];self.draft[@"imageMode"]=@(self.selectingBackground?1:2);self.draft[@"backgroundOn"]=@(self.selectingBackground);self.draft[@"contentPhotoOn"]=@(!self.selectingBackground);[self go:6];}else{[list addObject:a];self.draft[@"attachments"]=list;}}else if(a)MangoMemoRemoveAttachment(a);
  if(self.imports)self.imports--;if(self.page==6)[self render];
 }
@@ -640,9 +663,9 @@ static NSString *MangoMemoManagerSummary(void){
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{for(NSURL *u in urls){NSError *err=nil;NSDictionary *a=MangoMemoImport(u,nil,&err);dispatch_async(dispatch_get_main_queue(),^{if(ws)[ws finishImport:a];else if(a)MangoMemoRemoveAttachment(a);if(!a&&ws&&!ws.imports)[ws error:@"部分附件导入失败，请检查文件是否已下载。"];});}});
 }
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results{
- [picker dismissViewControllerAnimated:YES completion:nil];if(!self.draft||!results.count)return;self.imports+=results.count;[self render];__weak typeof(self) ws=self;
- for(PHPickerResult *r in results){NSItemProvider *p=r.itemProvider;NSString *type=nil;for(NSString *candidate in p.registeredTypeIdentifiers){if([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]){type=candidate;break;}}if(!type){[self finishImport:nil];continue;}
-  [p loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url,NSError *error){NSError *err=nil;NSDictionary *a=url?MangoMemoImport(url,p.suggestedName,&err):nil;dispatch_async(dispatch_get_main_queue(),^{if(ws)[ws finishImport:a];else if(a)MangoMemoRemoveAttachment(a);if(!a&&ws&&!ws.imports)[ws error:@"部分图片导入失败。"];});}];
+ [picker dismissViewControllerAnimated:YES completion:nil];if((!self.draft&&self.page!=13)||!results.count)return;self.imports+=results.count;[self render];__weak typeof(self) ws=self;
+ for(PHPickerResult *r in results){NSItemProvider *p=r.itemProvider;NSString *type=nil;for(NSString *candidate in p.registeredTypeIdentifiers){if([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]||[[UTType typeWithIdentifier:candidate] conformsToType:UTTypeMovie]){type=candidate;break;}}if(!type){[self finishImport:nil];continue;}
+  [p loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url,NSError *error){NSError *err=nil;NSDictionary *a=url?MangoMemoImport(url,p.suggestedName,&err):nil;if(a&&[[UTType typeWithIdentifier:type] conformsToType:UTTypeMovie]){NSMutableDictionary *video=[a mutableCopy];video[@"video"]=@YES;a=video;}dispatch_async(dispatch_get_main_queue(),^{if(ws)[ws finishImport:a];else if(a)MangoMemoRemoveAttachment(a);if(!a&&ws&&!ws.imports)[ws error:@"部分媒体导入失败。"];});}];
  }
 }
 @end

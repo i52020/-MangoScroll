@@ -15,11 +15,16 @@ static NSString *MangoDiagID(id object){
 }
 static void MangoDiagEvent(NSString *module,NSString *event){
  if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{MangoDiagEvent(module,event);});return;}
+ static NSMutableDictionary<NSString *,NSNumber *> *last; if(!last)last=[NSMutableDictionary new];
+ BOOL noisy=[module isEqualToString:@"芒果悬浮"]||[module isEqualToString:@"状态栏观察"];
+ CFTimeInterval now=CACurrentMediaTime();NSString *key=[NSString stringWithFormat:@"%@:%@",module,event];
+ if(noisy&&last[key]&&now-last[key].doubleValue<1.5)return;
+ if(noisy){if(last.count>160)[last removeAllObjects];last[key]=@(now);}
  static NSDateFormatter *fmt;
  if(!fmt){fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"HH:mm:ss.SSS";}
  if(!mangoDiagEvents)mangoDiagEvents=[NSMutableArray arrayWithCapacity:100];
  NSString *line=[NSString stringWithFormat:@"#%lu %@ [%@] %@",(unsigned long)++mangoDiagSequence,[fmt stringFromDate:NSDate.date],module?:@"运行",event?:@""];
- [mangoDiagEvents addObject:line];if(mangoDiagEvents.count>100)[mangoDiagEvents removeObjectAtIndex:0];
+ [mangoDiagEvents addObject:line];if(mangoDiagEvents.count>100){NSUInteger idx=[mangoDiagEvents indexOfObjectPassingTest:^BOOL(NSString *v,NSUInteger i,BOOL *stop){return [v containsString:@"[芒果悬浮]"]||[v containsString:@"[状态栏观察]"];}];[mangoDiagEvents removeObjectAtIndex:idx==NSNotFound?0:idx];}
 }
 static NSString *MangoDiagWindow(UIWindow *w){
  if(!w)return @"窗口未知";

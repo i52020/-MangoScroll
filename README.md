@@ -1,4 +1,4 @@
-# MangoScroll 1.1beta12.59
+# MangoScroll 1.1beta12.60
 
 Beta12.56: original eight offline photographs retained; expansion deferred, stable card position counters, four-row independent memo list and fixed expand/collapse control, return rail from center to bottom, and foreground direct type-0 video-ad model fallback when a player is visible. Device validation pending.
 

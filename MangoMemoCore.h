@@ -4,9 +4,9 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "MangoMemoPhotos.generated.h"
-static const NSUInteger MangoMemoPhotoCount=8;
-static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海"];}
-static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2};return i<MangoMemoPhotoCount?categories[i]:-1;}
+static const NSUInteger MangoMemoPhotoCount=13;
+static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色"];}
+static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0};return i<MangoMemoPhotoCount?categories[i]:-1;}
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
@@ -47,8 +47,74 @@ static NSDictionary *MangoMemoImport(NSURL *url,NSString *suggested,NSError **er
  NSDictionary *attrs=[fm attributesOfItemAtPath:dest error:nil];
  return @{@"id":ident,@"name":name,@"size":attrs[NSFileSize]?:@0};
 }
+static BOOL MangoMemoIsVideo(NSDictionary *a){
+ if(![a isKindOfClass:NSDictionary.class])return NO;
+ UTType *type=[UTType typeWithFilenameExtension:[a[@"name"] pathExtension]];
+ return [a[@"video"] boolValue]||[type conformsToType:UTTypeMovie];
+}
+// Owned media only. No hooks or audio-session mutations.
+@interface MangoLocalVideoView : UIView
+@property(nonatomic,strong) AVQueuePlayer *player;
+@property(nonatomic,strong) AVPlayerLooper *looper;
+@property(nonatomic,strong) NSURL *url;
+@property(nonatomic) BOOL active;
+- (void)stopVideo;
+@end
+static __weak MangoLocalVideoView *mangoLocalVideo;
+@implementation MangoLocalVideoView
++ (Class)layerClass{return AVPlayerLayer.class;}
+- (void)didMoveToWindow{
+ [super didMoveToWindow];
+ if(!self.window){[self stopVideo];return;}
+ if(self.active||!self.url)return;
+ if(mangoLocalVideo&&mangoLocalVideo!=self)return;
+ mangoLocalVideo=self;self.active=YES;
+ self.player=[AVQueuePlayer queuePlayerWithItems:@[]];self.player.muted=YES;self.player.volume=0;
+ self.looper=[AVPlayerLooper playerLooperWithPlayer:self.player templateItem:[AVPlayerItem playerItemWithURL:self.url]];
+ ((AVPlayerLayer *)self.layer).player=self.player;((AVPlayerLayer *)self.layer).videoGravity=AVLayerVideoGravityResizeAspectFill;
+ [self.player play];MangoDiagEvent(@"本地媒体",@"视频背景开始");
+}
+- (void)stopVideo{
+ if(!self.active)return;self.active=NO;[self.player pause];[self.looper disableLooping];((AVPlayerLayer *)self.layer).player=nil;self.looper=nil;self.player=nil;
+ if(mangoLocalVideo==self)mangoLocalVideo=nil;MangoDiagEvent(@"本地媒体",@"视频背景释放");
+}
+- (void)dealloc{[self.player pause];}
+@end
+static void MangoMemoVideoIn(UIView *host,NSDictionary *a){
+ if(!MangoMemoIsVideo(a)||!host)return;NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return;
+ MangoLocalVideoView *v=[[MangoLocalVideoView alloc]initWithFrame:host.bounds];v.url=u;v.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;v.userInteractionEnabled=NO;[host addSubview:v];
+}
+@interface MangoLocalVideoPreview : UIViewController
+@property(nonatomic,strong) AVPlayer *player;
+@property(nonatomic,strong) UIView *screen;
+@property(nonatomic,strong) AVPlayerLayer *videoLayer;
+@property(nonatomic,strong) UISlider *slider;
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic,strong) UIButton *playButton;
+@property(nonatomic,strong) UIButton *closeButton;
+@end
+@implementation MangoLocalVideoPreview
+- (void)viewDidLoad{
+ [super viewDidLoad];self.view.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1];self.screen=[UIView new];self.screen.backgroundColor=UIColor.blackColor;[self.view addSubview:self.screen];self.videoLayer=[AVPlayerLayer playerLayerWithPlayer:self.player];self.videoLayer.videoGravity=AVLayerVideoGravityResizeAspect;[self.screen.layer addSublayer:self.videoLayer];
+ self.slider=[UISlider new];self.slider.tintColor=[UIColor colorWithRed:.85 green:.36 blue:.55 alpha:1];[self.slider addTarget:self action:@selector(seek:) forControlEvents:UIControlEventValueChanged];[self.view addSubview:self.slider];
+ self.playButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.playButton setTitle:@"播放 / 暂停" forState:UIControlStateNormal];[self.playButton addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:self.playButton];
+ self.closeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];[self.closeButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:self.closeButton];
+ self.timer=[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(update) userInfo:nil repeats:YES];[self.player play];MangoDiagEvent(@"本地媒体",@"打开视频预览");
+}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGRect r=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);self.screen.frame=CGRectMake(r.origin.x,r.origin.y,r.size.width,MAX(1,r.size.height-100));self.videoLayer.frame=self.screen.bounds;self.slider.frame=CGRectMake(r.origin.x+20,CGRectGetMaxY(self.screen.frame)+8,r.size.width-40,32);self.playButton.frame=CGRectMake(r.origin.x+20,CGRectGetMaxY(self.slider.frame),130,44);self.closeButton.frame=CGRectMake(CGRectGetMaxX(r)-90,CGRectGetMaxY(self.slider.frame),70,44);}
+- (void)update{double d=CMTimeGetSeconds(self.player.currentItem.duration),t=CMTimeGetSeconds(self.player.currentTime);if(isfinite(d)&&d>0&&isfinite(t)&&!self.slider.tracking)self.slider.value=MAX(0,MIN(1,t/d));}
+- (void)seek:(UISlider *)s{double d=CMTimeGetSeconds(self.player.currentItem.duration);if(isfinite(d)&&d>0)[self.player seekToTime:CMTimeMakeWithSeconds(d*s.value,600)];}
+- (void)toggle{if(self.player.rate>0)[self.player pause];else{if(self.slider.value>=.999)[self.player seekToTime:kCMTimeZero];[self.player play];}}
+- (void)close{[self.player pause];[self dismissViewControllerAnimated:YES completion:^{mangoMemoPreviewOpen=NO;}];}
+- (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];[self.timer invalidate];self.timer=nil;[self.player pause];self.videoLayer.player=nil;mangoMemoPreviewOpen=NO;MangoDiagEvent(@"本地媒体",@"视频预览释放");}
+@end
+static BOOL MangoMemoOpenVideo(UIWindow *w,NSDictionary *a){
+ if(!w||mangoMemoPreviewOpen||!MangoMemoIsVideo(a))return NO;NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return NO;
+ UIViewController *vc=w.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;if(!vc||vc.isBeingDismissed||vc.presentedViewController)return NO;
+ [mangoLocalVideo stopVideo];if(mangoDisplayLink)stop();MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.player=[AVPlayer playerWithURL:u];p.player.muted=YES;p.player.volume=0;p.modalPresentationStyle=UIModalPresentationFullScreen;mangoMemoPreviewOpen=YES;[vc presentViewController:p animated:YES completion:nil];return YES;
+}
 static UIImage *MangoMemoThumbnail(NSDictionary *a,NSUInteger maxPixel){
- NSURL *u=MangoMemoURL(a);if(!u)return nil;
+ NSURL *u=MangoMemoURL(a);if(!u||MangoMemoIsVideo(a))return nil;
  CGImageSourceRef s=CGImageSourceCreateWithURL((__bridge CFURLRef)u,(__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache:@NO});
  if(!s)return nil;
  CFStringRef sourceType=CGImageSourceGetType(s);
@@ -66,6 +132,7 @@ static NSString *MangoMemoFileCaption(NSDictionary *m){
  id raw=m[@"filePreviewText"];return [raw isKindOfClass:NSString.class]?raw:@"";
 }
 static NSString *MangoMemoFileKind(NSDictionary *a){
+ if(MangoMemoIsVideo(a))return @"视频";
  NSString *ext=[a[@"name"] pathExtension].lowercaseString;
  if([@[@"deb",@"ipa",@"tipa",@"pkg",@"apk"] containsObject:ext])return @"安装包";
  if([@[@"zip",@"rar",@"7z",@"tar",@"gz",@"xz",@"bz2"] containsObject:ext])return @"压缩文件";
@@ -74,6 +141,7 @@ static NSString *MangoMemoFileKind(NSDictionary *a){
 }
 static NSString *MangoMemoFileSymbol(NSDictionary *a){
  NSString *kind=MangoMemoFileKind(a);
+ if([kind isEqualToString:@"视频"])return @"play.rectangle.fill";
  if([kind isEqualToString:@"安装包"])return @"shippingbox.fill";
  if([kind isEqualToString:@"压缩文件"])return @"archivebox.fill";
  if([kind isEqualToString:@"文档"])return @"doc.text.fill";
@@ -441,6 +509,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=.76;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
  __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?MangoMemoThumbnail(album,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
+ if(MangoMemoIsVideo(album))MangoMemoVideoIn(bg,album);
  UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:.38];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
  }
  if(!attachments.count&&!contentOn){
@@ -461,11 +530,12 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
   UIImageView *iv=[[UIImageView alloc]initWithFrame:CGRectMake((inner-iw)/2,0,iw,h)];iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.layer.cornerRadius=12;[files addSubview:iv];
   NSUInteger pick=contentChoice>=1&&contentChoice<=(NSInteger)MangoMemoPhotoCount?(NSUInteger)(contentChoice-1):arc4random_uniform((uint32_t)MangoMemoPhotoCount);
   __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?MangoMemoThumbnail(contentAlbum,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
+  if(MangoMemoIsVideo(contentAlbum)){MangoMemoVideoIn(iv,contentAlbum);UIButton *video=[UIButton buttonWithType:UIButtonTypeSystem];video.frame=iv.frame;[video setImage:[UIImage systemImageNamed:@"play.circle.fill"] forState:UIControlStateNormal];video.tintColor=UIColor.whiteColor;__weak UIWindow *vw=w;[video addAction:[UIAction actionWithHandler:^(UIAction *a){MangoMemoOpenVideo(vw,contentAlbum);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:video];}
   fy=h+4;
  }
  for(NSDictionary *att in attachments){UIImage *im=MangoMemoThumbnail(att,700);BOOL photo=im!=nil;if(!im)im=MangoMemoFileCard(att,m);CGFloat h=MIN(120,avail),iw=photo?h:inner;UIButton *hit=[UIButton buttonWithType:UIButtonTypeCustom];hit.frame=CGRectMake((inner-iw)/2,fy,iw,h);UIImageView *iv=[[UIImageView alloc]initWithImage:im];iv.frame=hit.bounds;iv.contentMode=photo?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;iv.clipsToBounds=YES;iv.layer.cornerRadius=12;iv.userInteractionEnabled=NO;[hit addSubview:iv];
  if(photo){__weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{UIImage *square=MangoMemoSquare(im);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=square;});});}
- __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+4;}
+ __weak UIWindow *ww=w;[hit addAction:[UIAction actionWithHandler:^(UIAction *action){if(MangoMemoIsVideo(att))MangoMemoOpenVideo(ww,att);else if(photo)MangoMemoOpenImage(ww,att);else MangoMemoOpenFile(ww,att,nil);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:hit];fy+=h+4;}
  files.contentSize=CGSizeMake(inner,fy);
  }
  UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu/%lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.accessibilityIdentifier=@"MangoMemoCounter";counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];

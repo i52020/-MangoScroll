@@ -32,10 +32,10 @@ static inline void MangoUpdateSideReturnForViewport(UIButton *button,UIScrollVie
  if(scroll.scrollEnabled&&range>1&&isfinite(range)&&isfinite(scroll.contentOffset.y))
   progress=MAX(0,MIN(1,(scroll.contentOffset.y-minimum)/range));
  CGFloat h=MIN(44,MAX(1,visible.size.height-4)),w=MIN(34,MangoReturnRailWidth-4);
- CGFloat travel=MAX(0,visible.size.height-h-8);
+ CGFloat travel=MAX(0,MIN(CGRectGetMaxY(visible)-h*.5-12,CGRectGetMaxY(host.bounds)-72)-CGRectGetMidY(visible));
  CGFloat x=CGRectGetMaxX(frame)+(MangoReturnRailWidth-w)*.5;
  // The first scroll position is centered; scrolling can only move downward.
- CGFloat y=CGRectGetMidY(visible)-h*.5+travel*.5*progress;
+ CGFloat y=CGRectGetMidY(visible)-h*.5+travel*progress;
  CGRect target=CGRectMake(x,y,w,h);
  if(!CGRectEqualToRect(button.frame,target))[UIView performWithoutAnimation:^{button.frame=target;}];
 }

@@ -28,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.59"
+#define MANGO_INSTALL_VERSION @"1.1beta12.60"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1697,18 +1697,22 @@ static void MangoFindAtPoint(UIView *view,UIWindow *w,CGPoint p,BOOL axisX,NSUIn
  for(UIView *child in view.subviews.reverseObjectEnumerator)MangoFindAtPoint(child,w,p,axisX,depth+1,count,best,score);
 }
 static void MangoTGScan(UIView *root, NSUInteger depth, NSUInteger *count, NSMutableArray<NSString *> *rows, UIScrollView *__strong *best, CGFloat *score){
- if(!root||depth>45||(*count)++>4500||!root.window)return;
+ if(!root||depth>45||(*count)++>4500||(![root isKindOfClass:UIWindow.class]&&!root.window))return;
  if([root isKindOfClass:UIScrollView.class]){
   UIScrollView *v=(UIScrollView *)root;UIView *host=MangoScrollHost(v);BOOL ok=usable(v,NO);
-  if(rows.count<35)[rows addObject:[NSString stringWithFormat:@"%@ host=%@ hidden=%d enabled=%d range=%.1f offset=%.1f valid=%d",NSStringFromClass(v.class),NSStringFromClass(host.class),v.hidden,v.scrollEnabled,v.contentSize.height-v.bounds.size.height,v.contentOffset.y,ok]];
+  if(rows.count<35)[rows addObject:[NSString stringWithFormat:@"%@ host=%@ depth=%lu hidden=%d enabled=%d range=%.1f offset=%.1f valid=%d",NSStringFromClass(v.class),NSStringFromClass(host.class),(unsigned long)depth,v.hidden,v.scrollEnabled,v.contentSize.height-v.bounds.size.height,v.contentOffset.y,ok]];
   if(ok){CGRect r=CGRectIntersection([host convertRect:host.bounds toView:v.window],v.window.bounds);CGFloat area=r.size.width*r.size.height*(MangoTelegramScroller(v)?8:1);if(isfinite(area)&&area>*score){*score=area;*best=v;}}
  }
  for(UIView *child in root.subviews)MangoTGScan(child,depth+1,count,rows,best,score);
 }
 static UIScrollView *MangoTGFind(UIWindow *w){
  if(!w)return nil;NSUInteger count=0;CGFloat score=0;UIScrollView *best=nil;NSMutableArray *rows=[NSMutableArray array];
- MangoTGScan(w,0,&count,rows,&best,&score);
- mangoTGProbe=[NSString stringWithFormat:@"扫描 %lu 个视图 · 选中 %@\n%@",(unsigned long)count,best?NSStringFromClass(best.class):@"无",[rows componentsJoinedByString:@"\n"]];
+ BOOL wx=[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.tencent.xin"];
+ UIView *page=MangoPageView(w);
+ if(wx&&page&&page!=w&&!MangoQuickPanelView(page))MangoTGScan(page,0,&count,rows,&best,&score);
+ if(!best)MangoTGScan(w,0,&count,rows,&best,&score);
+ if(wx&&!best){for(UIWindow *other in w.windowScene.windows){if(other==w||other.hidden||other.alpha<.01||other.windowLevel!=UIWindowLevelNormal)continue;UIView *front=MangoPageView(other);if(!front||MangoQuickPanelView(front))continue;MangoTGScan(front,0,&count,rows,&best,&score);}}
+ mangoTGProbe=[NSString stringWithFormat:@"页面 %@ · 扫描 %lu 个视图 · 选中 %@\n%@",NSStringFromClass(page.class),(unsigned long)count,best?NSStringFromClass(best.class):@"无",[rows componentsJoinedByString:@"\n"]];
  return best;
 }
 static UIScrollView *MangoResolveTouch(UIView *touched,UIWindow *w,UIView *page,CGPoint p,BOOL axisX){
@@ -3189,6 +3193,23 @@ static NSArray<NSString *> *MangoCareMessages(void){
  id raw=[[MangoCareStore shared] objectForKey:@"MangoCareMessages"];NSMutableArray *out=[NSMutableArray array];
  if([raw isKindOfClass:NSArray.class])for(id t in raw)if([t isKindOfClass:NSString.class]&&[t length])[out addObject:t];return out;
 }
+static NSArray *MangoCareDefaultBuiltins(void){return @[@"宝宝，看了好久啦，记得休息一下眼睛哦～",@"喝口水吧，今天也要水灵灵的。",@"伸个懒腰，给自己放个小假。",@"手机可以慢慢看，身体要好好照顾。",@"今天也要记得好好爱自己呀。",@"揉揉肩膀，别让自己太累啦。",@"快乐很重要，休息也很重要。",@"给眼睛一点时间，看看远方吧。",@"小芒提醒你，记得补充水分哦。",@"放松一下眉头，今天也要开开心心。",@"视频不会跑掉，休息一下也没关系。",@"偷偷给努力生活的你送一朵小花。",@"今天的你，也值得被温柔对待。",@"别忘了眨眨眼睛哦，小可爱。",@"抬抬头，让脖子也休息一会儿。",@"慢一点也没关系，舒服最重要。",@"给自己留一点发呆的时间吧。",@"记得吃饭，记得喝水，记得开心。",@"手机里的世界很精彩，窗外也是。",@"换个舒服的姿势，别一直低着头啦。",@"愿你今天的小烦恼都悄悄溜走。",@"休息几分钟，再继续收集快乐吧。",@"小芒送你一颗甜甜的糖，开心一点呀。",@"照顾好自己，是每天都要做的小事。",@"别只顾着看屏幕，也看看身边的美好。",@"今天有没有给自己一个甜甜的微笑？",@"如果有点累，就把手机放下一会儿吧。",@"愿你的生活像芒果一样甜甜的。",@"给疲惫的眼睛放个迷你假期吧。",@"世界很热闹，也别忘了享受自己的安静时光。"];}
+static NSArray *MangoCareBuiltins(void){
+ id raw=[[MangoCareStore shared] objectForKey:@"MangoCareBuiltins"];if(![raw isKindOfClass:NSArray.class])return MangoCareDefaultBuiltins();
+ NSMutableArray *a=[NSMutableArray array];for(id x in raw)if([x isKindOfClass:NSString.class]&&[x length])[a addObject:x];return a;
+}
+static NSInteger MangoCareStyle(void){return MAX(0,MIN(2,[[MangoCareStore shared] integerForKey:@"MangoCareStyle"]));}
+static CGRect MangoCareSafe(UIWindow *w){
+ CGRect r=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);
+ if(MangoKeyboardVisibleIn(w)&&mangoKeyboardEndKnown){CGRect k=CGRectIntersection(r,[w convertRect:mangoKeyboardEndFrame fromCoordinateSpace:w.screen.coordinateSpace]);if(!CGRectIsNull(k)&&!CGRectIsEmpty(k))r.size.height=MAX(0,CGRectGetMinY(k)-CGRectGetMinY(r)-20);}
+ return r;
+}
+static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
+ NSInteger p=MAX(0,MIN(2,[[MangoCareStore shared] integerForKey:@"MangoCarePosition"]));
+ CGFloat half=size.height*factor*.5+8;
+ CGFloat y=CGRectGetMinY(safe)+safe.size.height*(p==0?.25:p==1?.50:.78);
+ return CGPointMake(CGRectGetMidX(safe),MAX(CGRectGetMinY(safe)+half,MIN(CGRectGetMaxY(safe)-half,y)));
+}
 @interface MangoCareBanner : UIVisualEffectView
 @property(nonatomic,strong) UIButton *closeButton;
 @property(nonatomic,strong) UILabel *clock;
@@ -3202,12 +3223,12 @@ static NSArray<NSString *> *MangoCareMessages(void){
  return [self.closeButton hitTest:[self convertPoint:point toView:self.closeButton] withEvent:event];
 }
 - (void)close{
- if(self.closing)return;self.closing=YES;[self.timer invalidate];self.timer=nil;
+ if(self.closing)return;self.closing=YES;[self.timer invalidate];self.timer=nil;[mangoLocalVideo stopVideo];MangoDiagEvent(@"关心提醒",@"关闭");
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{self.alpha=0;if(!reduce)self.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[self removeFromSuperview];}];
 }
 - (void)tick:(NSTimer *)timer{
- if(self.superview){CGRect safe=UIEdgeInsetsInsetRect(self.superview.bounds,self.superview.safeAreaInsets);CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,self.bounds.size.width),(safe.size.height-16)/MAX(1,self.bounds.size.height)));if(factor>0){self.center=CGPointMake(CGRectGetMidX(safe),CGRectGetMidY(safe));if(!self.closing)self.transform=CGAffineTransformMakeScale(factor,factor);}}
+ if(self.superview){CGRect safe=MangoCareSafe(self.window);CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,self.bounds.size.width),(safe.size.height-16)/MAX(1,self.bounds.size.height)));if(factor>0){self.hidden=NO;self.center=MangoCareCenter(safe,self.bounds.size,factor);if(!self.closing)self.transform=CGAffineTransformMakeScale(factor,factor);}else self.hidden=YES;}
  NSInteger remaining=(NSInteger)MAX(0,ceil(self.deadline-CACurrentMediaTime()));
  self.clock.text=[NSString stringWithFormat:@"%lds",(long)remaining];
  if(remaining<=0)[self close];
@@ -3226,23 +3247,31 @@ static BOOL MangoCareCloseTouch(UITouch *touch){
 static void MangoCareShow(UIWindow *w){
  if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
  if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen)return;
- static NSMutableArray *bag; if(!bag.count)bag=[@[@"宝宝，看了好久啦，记得休息一下眼睛哦～",@"喝口水吧，今天也要水灵灵的。",@"伸个懒腰，给自己放个小假。",@"手机可以慢慢看，身体要好好照顾。",@"今天也要记得好好爱自己呀。",@"揉揉肩膀，别让自己太累啦。",@"快乐很重要，休息也很重要。",@"给眼睛一点时间，看看远方吧。",@"小芒提醒你，记得补充水分哦。",@"放松一下眉头，今天也要开开心心。",@"视频不会跑掉，休息一下也没关系。",@"偷偷给努力生活的你送一朵小花。",@"今天的你，也值得被温柔对待。",@"别忘了眨眨眼睛哦，小可爱。",@"抬抬头，让脖子也休息一会儿。",@"慢一点也没关系，舒服最重要。",@"给自己留一点发呆的时间吧。",@"记得吃饭，记得喝水，记得开心。",@"手机里的世界很精彩，窗外也是。",@"换个舒服的姿势，别一直低着头啦。",@"愿你今天的小烦恼都悄悄溜走。",@"休息几分钟，再继续收集快乐吧。",@"小芒送你一颗甜甜的糖，开心一点呀。",@"照顾好自己，是每天都要做的小事。",@"别只顾着看屏幕，也看看身边的美好。",@"今天有没有给自己一个甜甜的微笑？",@"如果有点累，就把手机放下一会儿吧。",@"愿你的生活像芒果一样甜甜的。",@"给疲惫的眼睛放个迷你假期吧。",@"世界很热闹，也别忘了享受自己的安静时光。"] mutableCopy];
+ static NSMutableArray *bag;static NSArray *prior;
+ NSArray *builtins=MangoCareBuiltins();if(![prior isEqual:builtins]||!bag.count){prior=[builtins copy];bag=[builtins mutableCopy];}
+ if(!bag.count)bag=[@[@"记得好好照顾自己呀。"] mutableCopy];
  MangoCareStore *d=[MangoCareStore shared];NSArray *custom=MangoCareMessages();NSInteger source=[d integerForKey:@"MangoCareSource"];
  NSString *message=nil;
  if(custom.count&&(source==1||(source==2&&arc4random_uniform(2)==0)))message=custom[arc4random_uniform((uint32_t)custom.count)];
  else{NSUInteger idx=arc4random_uniform((uint32_t)bag.count);message=bag[idx];[bag removeObjectAtIndex:idx];}
  NSString *heading=[d stringForKey:@"MangoCareTitle"];if(!heading.length)heading=@"小芒关心你";
- CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat width=MIN(safe.size.width-32,286),limit=safe.size.height-24;if(width<100||limit<100)return;
+ NSInteger style=MangoCareStyle();CGRect safe=MangoCareSafe(w);CGFloat width=MIN(safe.size.width-32,style==2?310:286),limit=safe.size.height-24;if(width<100||limit<100)return;
  UILabel *title=[UILabel new];title.text=heading;title.numberOfLines=0;title.textAlignment=NSTextAlignmentCenter;title.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];title.textColor=[UIColor colorWithRed:.45 green:.18 blue:.32 alpha:1];
  UILabel *label=[UILabel new];label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;label.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];label.textColor=[UIColor colorWithRed:.38 green:.22 blue:.32 alpha:1];label.text=message;
- CGFloat th=ceil([title sizeThatFits:CGSizeMake(width-36,CGFLOAT_MAX)].height),mh=ceil([label sizeThatFits:CGSizeMake(width-36,CGFLOAT_MAX)].height);
+ CGFloat textWidth=width-(style==2?100:36);CGFloat th=ceil([title sizeThatFits:CGSizeMake(textWidth,CGFLOAT_MAX)].height),mh=ceil([label sizeThatFits:CGSizeMake(textWidth,CGFLOAT_MAX)].height);
  th=MIN(th,MAX(20,limit*.30));CGFloat height=MIN(limit,MAX(112,64+th+mh));CGFloat available=MAX(18,height-64-th);
  MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:nil];banner.contentView.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];
- banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.layer.cornerRadius=28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
+ banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.center=MangoCareCenter(safe,banner.bounds.size,1);banner.layer.cornerRadius=style==2?24:28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=banner.bounds;gradient.colors=@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[banner.contentView.layer insertSublayer:gradient atIndex:0];
- UILabel *heart=[[UILabel alloc]initWithFrame:CGRectMake((width-44)/2,8,44,34)];heart.text=@"♡";heart.textAlignment=NSTextAlignmentCenter;heart.font=[UIFont systemFontOfSize:31 weight:UIFontWeightMedium];heart.textColor=[UIColor colorWithRed:.79 green:.30 blue:.49 alpha:1];[banner.contentView addSubview:heart];
- title.frame=CGRectMake(18,43,width-36,th);title.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:title];
- label.frame=CGRectMake(18,49+th,width-36,MIN(mh,available));label.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:label];
+ NSDictionary *media=[d objectForKey:@"MangoCareMedia"];NSInteger photo=[d integerForKey:@"MangoCarePhoto"];
+ if([media isKindOfClass:NSDictionary.class]||photo>0){
+  UIImageView *bg=[[UIImageView alloc]initWithFrame:banner.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.userInteractionEnabled=NO;[banner.contentView addSubview:bg];
+  if(MangoMemoIsVideo(media))MangoMemoVideoIn(bg,media);else{__weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=media?MangoMemoThumbnail(media,800):MangoMemoBuiltinPhoto((NSUInteger)photo-1);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=im;});});}
+  UIView *veil=[[UIView alloc]initWithFrame:banner.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:.58];veil.userInteractionEnabled=NO;[banner.contentView addSubview:veil];
+ }
+ UILabel *heart=[[UILabel alloc]initWithFrame:style==2?CGRectMake(12,(height-56)/2,56,56):CGRectMake((width-44)/2,8,44,34)];heart.text=style==1?@"❀":style==2?@"♥":@"♡";if(style){heart.backgroundColor=[UIColor colorWithWhite:1 alpha:.70];heart.layer.cornerRadius=style==2?28:17;heart.clipsToBounds=YES;}heart.textAlignment=NSTextAlignmentCenter;heart.font=[UIFont systemFontOfSize:31 weight:UIFontWeightMedium];heart.textColor=[UIColor colorWithRed:.79 green:.30 blue:.49 alpha:1];[banner.contentView addSubview:heart];
+ title.frame=CGRectMake(style==2?78:18,43,textWidth,th);if(style==2)title.textAlignment=NSTextAlignmentLeft;title.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:title];
+ label.frame=CGRectMake(style==2?78:18,49+th,textWidth,MIN(mh,available));if(style==2)label.textAlignment=NSTextAlignmentLeft;label.lineBreakMode=NSLineBreakByTruncatingTail;[banner.contentView addSubview:label];
  UIColor *accent=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];
  banner.clock=[[UILabel alloc]initWithFrame:CGRectMake(width-82,9,35,28)];
  banner.clock.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold];banner.clock.textColor=accent;banner.clock.textAlignment=NSTextAlignmentCenter;banner.clock.text=@"5s";[banner.contentView addSubview:banner.clock];
@@ -3253,7 +3282,7 @@ static void MangoCareShow(UIWindow *w){
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{banner.alpha=1;banner.transform=CGAffineTransformIdentity;} completion:nil];
  if(!reduce){CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pulse.values=@[@1,@1.07,@1.12,@1.07,@1];pulse.duration=2.0;pulse.repeatCount=HUGE_VALF;pulse.calculationMode=kCAAnimationLinear;pulse.timingFunctions=@[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];[heart.layer addAnimation:pulse forKey:@"mangoCarePulse"];}
- banner.deadline=CACurrentMediaTime()+5;banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
+ MangoDiagEvent(@"关心提醒",[NSString stringWithFormat:@"样式=%ld 位置=%ld 来源=%ld 媒体=%@",(long)style,(long)[d integerForKey:@"MangoCarePosition"],(long)source,MangoMemoIsVideo(media)?@"视频":media||photo?@"图片":@"无"]);banner.deadline=CACurrentMediaTime()+5;banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
 }
 static void MangoCareTick(CFTimeInterval now,UIWindow *w){
  CFTimeInterval dt=mangoCareLast?now-mangoCareLast:0;mangoCareLast=now;
@@ -3363,7 +3392,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
  }
  if(!candidate){CGFloat score=0;axisX=YES;findSurface(page,YES,YES,0,&candidate,&score);}
  BOOL ok=[self startIn:candidate axisX:axisX direction:sign velocity:150];
- if(!MangoDouyin()&&!ok)mangoGestureStatus=candidate?[NSString stringWithFormat:@"Telegram 容器 %@ 启动失败",NSStringFromClass(candidate.class)]:@"未找到有效滚动容器";
+ if(!MangoDouyin()){MangoDiagEvent(@"通用滚动", [NSString stringWithFormat:@"启动 %@ 容器=%@ offset=%.1f",ok?@"成功":@"失败",candidate?NSStringFromClass(candidate.class):@"无",candidate.contentOffset.y]);if(!ok)mangoGestureStatus=candidate?[NSString stringWithFormat:@"通用容器 %@ 启动失败",NSStringFromClass(candidate.class)]:@"未找到有效滚动容器";}
  if(MangoDouyin()&&!ok)mangoAWELastStart=candidate?[NSString stringWithFormat:@"已找到 %@，启动失败",NSStringFromClass(candidate.class)]:@"启动失败：未找到滚动容器";
  return ok;
 }
@@ -4958,7 +4987,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.59 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.60 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\
