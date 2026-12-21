@@ -6,7 +6,7 @@
 #import "MangoMemoPhotos.generated.h"
 static const NSUInteger MangoMemoPhotoCount=43;
 static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔",@"樱花少女",@"海边舞影",@"花冠女孩",@"窗边时光",@"星灯少女",@"和服花语",@"花间微笑",@"荷花清影",@"花环时光",@"金色晨光",@"山湖清镜",@"冰川碧湖",@"春日暮光",@"冬日山影",@"优胜美地",@"威尔伯山湖",@"双药湖",@"幽静石英湖",@"雪崩湖",@"优胜美地瀑布",@"乡舍夕阳",@"花间小院",@"田野暮光",@"山村晨雾",@"春日牧野"];}
-static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1,0,0,2,2,0,0,0,0,0,0,0,0,2,0,0};return i<MangoMemoPhotoCount?categories[i]:-1;}
+static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1,0,0,2,2,0,0,0,0,0,0,3,3,3,3,3};return i<sizeof(categories)/sizeof(categories[0])?categories[i]:-1;}
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
@@ -634,7 +634,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  UILabel *counter=MangoMemoLabel([NSString stringWithFormat:@"%lu/%lu",(unsigned long)i+1,(unsigned long)items.count],10,YES);counter.accessibilityIdentifier=@"MangoMemoCounter";counter.frame=CGRectMake(0,height-21,width,17);[card.contentView addSubview:counter];
 }
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
- if(!w||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
+ if(!w||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||MangoControlSettingsBlocks()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat extra=items.count>1?40:0;NSInteger theme=MangoMemoTheme();CGFloat width=MIN(theme==1?244:theme==2?232:218,safe.size.width-85),height=MIN(theme==1?190:theme==2?258:220,safe.size.height-35-extra);if(width<130||height<130)return NO;
  NSMutableArray *resolved=[NSMutableArray arrayWithCapacity:items.count];for(NSDictionary *m in items){NSMutableDictionary *copy=[m mutableCopy];if(MangoMemoRandomMode(m))copy[@"MangoResolvedPhoto"]=@(MangoMemoRandomPhoto(m,YES));[resolved addObject:copy];}items=resolved;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
@@ -687,7 +687,7 @@ static void MangoMemoRollbackClaim(NSDictionary *claimed,NSString *root){
  flock(fd,LOCK_UN);close(fd);
 }
 static void MangoMemoTick(UIWindow *w){
- if(!w||w.hidden||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoReminderBanner.superview||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)||MangoKeyboardVisibleIn(w))return;
+ if(!w||w.hidden||MangoControlSettingsBlocks()||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoReminderBanner.superview||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||(w.windowScene&&w.windowScene.activationState!=UISceneActivationStateForegroundActive)||MangoKeyboardVisibleIn(w))return;
  CFTimeInterval now=CACurrentMediaTime();if(now<mangoMemoNextCheck)return;mangoMemoNextCheck=now+.5;
  if(!MangoMemoOn()){[mangoMemoTestQueue removeAllObjects];return;}
  NSArray *items=MangoMemoEnabled();if(!items.count){[mangoMemoTestQueue removeAllObjects];return;}

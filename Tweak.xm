@@ -28,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.67"
+#define MANGO_INSTALL_VERSION @"1.1beta12.68"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -429,6 +429,16 @@ static BOOL MangoHasVideo(AVPlayerItem *item){
 static CFTimeInterval mangoVideoCooldown;
 static NSString *mangoVideoStatus=@"尚未读取视频时长";
 static UIView *MangoPageView(UIWindow *w);
+static __weak UIWindow *mangoVideoControlWindow;
+static __weak UIWindow *mangoVideoControlSource;
+static BOOL MangoVideoControlOwns(UIWindow *w){return w&&w==mangoVideoControlWindow;}
+static BOOL MangoVideoControlVisible(void){return mangoVideoControlWindow&&!mangoVideoControlWindow.hidden;}
+static BOOL MangoControlEvent(UIEvent *event){
+ if(event.type!=UIEventTypeTouches||!MangoVideoControlVisible()||!event.allTouches.count)return NO;
+ for(UITouch *t in event.allTouches)if(!MangoVideoControlOwns(t.window)&&!MangoVideoControlOwns(t.view.window))return NO;
+ return YES;
+}
+static BOOL MangoControlSettingsBlocks(void);
 static BOOL MangoVisibleOnPage(UIView *v);
 static BOOL MangoDouyin(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.ss.iphone.ugc.Aweme"];}
 static BOOL MangoKuaishou(void){return [@[@"com.smile.gifmaker",@"com.jiangjia.gif",@"com.kuaishou.nebula"] containsObject:NSBundle.mainBundle.bundleIdentifier?:@""];}
@@ -3610,7 +3620,7 @@ static UIView *MangoCareArtwork(NSInteger style,CGRect f){
 static UIView *MangoCareVisualSample(NSInteger style,BOOL tiny){MangoCareSampleView *v=[MangoCareSampleView new];v.style=style;v.tiny=tiny;return v;}
 static void MangoCareShow(UIWindow *w){
  if(!w||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
- if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen)return;
+ if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||MangoControlSettingsBlocks())return;
  static NSMutableArray *bag;static NSArray *prior;
  NSArray *builtins=MangoCareBuiltins();if(![prior isEqual:builtins]||!bag.count){prior=[builtins copy];bag=[builtins mutableCopy];}
  if(!bag.count)bag=[@[@"记得好好照顾自己呀。"] mutableCopy];
@@ -3669,7 +3679,7 @@ static void MangoCareShow(UIWindow *w){
 }
 static void MangoCareTick(CFTimeInterval now,UIWindow *w){
  CFTimeInterval dt=mangoCareLast?now-mangoCareLast:0;mangoCareLast=now;
- if(mangoHUDPaused||!w||dt<=0||dt>.25||mangoMemoSettingsOpen||MangoQuickPanelView(MangoPageView(w))||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+ if(mangoHUDPaused||!w||dt<=0||dt>.25||MangoControlSettingsBlocks()||MangoQuickPanelView(MangoPageView(w))||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
  if(![[MangoCareStore shared] boolForKey:@"MangoCareOff"]&&!(mangoCareSent&&[[MangoCareStore shared] boolForKey:@"MangoCareRepeatOff"])){mangoCareElapsed+=dt;if(mangoCareElapsed>=(mangoCareSent?600:MangoCareMinutes()*60)&&!mangoReminderBanner.superview){MangoCareShow(w);if([mangoReminderBanner isKindOfClass:MangoCareBanner.class]&&mangoReminderBanner.superview){mangoCareElapsed=0;mangoCareSent=YES;}}}
 
 }
@@ -3798,7 +3808,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
   mangoShareAvailability=@"分享入口未确认，已结束本次检查";
  }
  if(MangoProtectedMediaWindow(active.window)||MangoWechatSelectionWindow(active.window)){stop();mangoGestureStatus=@"图片/视频预览或编辑保护：已停止";MangoDiagEvent(@"媒体保护",@"进入预览/编辑，停止自动滑动");return;}
- if(MangoMemoInteractionActive()||MangoEditingWindow(active.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){last=0;nextPage=s.timestamp+interval;MangoHUDHide();return;}
+ if(MangoMemoInteractionActive()||MangoEditingWindow(active.window)||MangoControlSettingsBlocks()||mangoMemoPreviewOpen||mangoMemoFileShareOpen){last=0;nextPage=s.timestamp+interval;MangoHUDHide();return;}
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
  UIScrollView *v=active;
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))){
@@ -4313,7 +4323,7 @@ static UIWindow *MangoContentWindow(void){
  for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
   if(![scene isKindOfClass:UIWindowScene.class]||(scene.activationState!=UISceneActivationStateForegroundActive&&![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]))continue;
   for(UIWindow *w in ((UIWindowScene *)scene).windows){
-   if([w isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(w)||w.hidden||w.alpha<.01||!w.rootViewController)continue;
+   if([w isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(w)||MangoVideoControlOwns(w)||w.hidden||w.alpha<.01||!w.rootViewController)continue;
    BOOL desktop=[NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"];
    if(w.windowLevel!=UIWindowLevelNormal&&!desktop)continue;
    if(desktop&&w.windowLevel>UIWindowLevelNormal+1)continue;
@@ -4543,6 +4553,29 @@ static UIView *MangoCredits(void){
 @end
 
 #import "MangoCareMemoUI.h"
+// The video feed is never a presenter of Mango controls. The independent
+// scene window stays non-key; native player appearance and focus stay intact.
+@interface MangoVideoControlWindow : UIWindow
+@end
+@implementation MangoVideoControlWindow
+- (BOOL)canBecomeKeyWindow{return NO;}
+@end
+static MangoVideoControlWindow *mangoVideoControlHost;
+static BOOL MangoControlSettingsBlocks(void){
+ if(!MangoVideoControlVisible())return mangoMemoSettingsOpen;
+ // Only actual media editors, pickers and share surfaces are protected.
+ UIViewController *vc=mangoVideoControlHost.rootViewController;
+ while(vc){if(MangoImageEditClass(vc)||MangoProtectedMediaClass(vc,NSBundle.mainBundle.bundleIdentifier))return YES;vc=vc.presentedViewController;}
+ return NO;
+}
+static void MangoCloseVideoControl(void){
+ if(!mangoVideoControlHost)return;
+ MangoVideoControlWindow *host=mangoVideoControlHost;
+ mangoVideoControlHost=nil;mangoVideoControlWindow=nil;mangoVideoControlSource=nil;
+ [host endEditing:YES];host.hidden=YES;host.rootViewController=nil;
+ mangoMemoSettingsOpen=NO;
+ MangoDiagEvent(@"控制面板",[NSString stringWithFormat:@"独立面板关闭 · 滑动=%@ · 不重置时钟",mangoDisplayLink?@"运行":@"停止"]);
+}
 @interface MangoQuickPanel : UIViewController
 @property(nonatomic) NSInteger chosenMode;
 @property(nonatomic) double seconds;
@@ -4571,6 +4604,7 @@ static UIView *MangoCredits(void){
 @end
 @implementation MangoQuickPanel
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{
+ if(MangoVideoControlVisible()&&mangoVideoControlHost.rootViewController==self&&!self.presentedViewController){MangoCloseVideoControl();if(completion)completion();return;}
  [super dismissViewControllerAnimated:animated completion:completion];
 }
 - (UILabel *)label:(NSString *)text size:(CGFloat)size bold:(BOOL)bold{
@@ -4825,9 +4859,9 @@ static UIView *MangoCredits(void){
  [page setCustomSpacing:2 afterView:symbol];[page setCustomSpacing:12 afterView:description];[page setCustomSpacing:12 afterView:self.timerValue];
  return page;
 }
-- (void)testCare{UIWindow *w=self.view.window;[self dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}
+- (void)testCare{UIWindow *w=mangoVideoControlSource?:self.view.window;[self dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}
 - (void)openCareMemoPage:(NSInteger)page{
- MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=page;p.targetWindow=self.view.window;p.parentCard=self.glassCard;self.glassCard.hidden=YES;[self presentViewController:p animated:YES completion:nil];
+ MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=page;p.targetWindow=mangoVideoControlSource?:self.view.window;p.parentCard=self.glassCard;self.glassCard.hidden=YES;[self presentViewController:p animated:YES completion:nil];
 }
 - (void)showCare{[self openCareMemoPage:0];}
 - (void)showMemo{[self openCareMemoPage:5];}
@@ -4966,7 +5000,7 @@ static UIView *MangoCredits(void){
  NSString *info=[(self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];
  UIPasteboard.generalPasteboard.string=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
  MangoCareMemoPanel *report=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
- report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=self.view.window;report.parentCard=self.glassCard;
+ report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=mangoVideoControlSource?:self.view.window;report.parentCard=self.glassCard;
  self.glassCard.hidden=YES;[self presentViewController:report animated:YES completion:nil];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
@@ -5285,12 +5319,15 @@ static BOOL MangoRectValid(CGRect r){
  }
  if(desktop&&content&&MangoDesktopVisible()&&!MangoQuickPanelView(MangoPageView(content)))MangoMemoTick(content);
  if(!allowed){
+  if(MangoVideoControlVisible())MangoCloseVideoControl();
   MangoHUDHide();
   if(!desktop&&(mangoForegroundSession||((MangoDouyin()||MangoNovelApp())&&mangoDisplayLink))&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&![[config() objectForKey:@"enabled"] boolValue])stop();
   if(self.eligible){self.eligible=NO;self.desktopExpanded=NO;self.collapseToken++;[self hideOverlay];MangoRelinquishOwner();}
   else [self hideOverlay];
   return;
  }
+ if(MangoVideoControlVisible()&&mangoVideoControlSource!=content)MangoCloseVideoControl();
+ if(MangoVideoControlVisible()&&content.windowScene){CGRect f=content.windowScene.coordinateSpace.bounds;if(!CGRectEqualToRect(mangoVideoControlHost.frame,f))mangoVideoControlHost.frame=f;}
  if(!desktop&&!MangoQuickPanelView(MangoPageView(content)))MangoMemoTick(content);
  if(!desktop&&MangoDouyin()&&mangoDMReturnScroll){
  UIView *front=MangoPageView(content);UIScrollView *saved=mangoDMReturnScroll;UIView *savedPage=mangoDMReturnPage;
@@ -5314,7 +5351,7 @@ static BOOL MangoRectValid(CGRect r){
  if(MangoReadOwner()!=(uint64_t)getpid()||CACurrentMediaTime()-mangoOwnerClaimTime<.12||!MangoLockOverlay()){
   [self hideOverlay];return;
  }
- if(mangoMemoSettingsOpen||MangoQuickPanelView(MangoPageView(content))||self.ownedPanel.presentingViewController){self.desktopExpanded=NO;}
+ if(mangoMemoSettingsOpen||MangoVideoControlVisible()||MangoQuickPanelView(MangoPageView(content))||self.ownedPanel.presentingViewController){self.desktopExpanded=NO;}
  [self ensureButton];
  UIWindow *target=content;
  UIView *parent=content.rootViewController.viewIfLoaded;
@@ -5424,7 +5461,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.67 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.68 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
@@ -5453,7 +5490,16 @@ static BOOL MangoRectValid(CGRect r){
   if(MangoDouyin()&&mangoShareAutoRun&&(!mangoDisplayLink||mode!=4))MangoShareAutoPause(@"智能滑动未成功启动，分享暂停，授权保留");
  };
  self.desktopExpanded=NO;[UIView animateWithDuration:.18 animations:^{[self place:self.button.window];}];
- self.ownedPanel=panel;[vc presentViewController:panel animated:NO completion:nil];
+ self.ownedPanel=panel;
+ if((MangoDouyin()||MangoKuaishou())&&window.windowScene){
+  if(MangoVideoControlVisible())return;
+  MangoVideoControlWindow *host=[[MangoVideoControlWindow alloc]initWithWindowScene:window.windowScene];
+  host.frame=window.windowScene.coordinateSpace.bounds;host.backgroundColor=UIColor.clearColor;
+  host.windowLevel=MIN(UIWindowLevelAlert-2,MAX(UIWindowLevelNormal,window.windowLevel)+3);
+  mangoVideoControlHost=host;mangoVideoControlWindow=host;mangoVideoControlSource=window;
+  host.rootViewController=panel;host.hidden=NO;
+  MangoDiagEvent(@"控制面板",[NSString stringWithFormat:@"独立非模态打开 · 滑动=%@ · 原窗口 %@ · 面板 %@",wasRunning?@"运行":@"停止",MangoDiagWindow(window),MangoDiagWindow(host)]);
+ }else [vc presentViewController:panel animated:NO completion:nil];
 }
 
 @end
@@ -5570,6 +5616,7 @@ static void MangoManualSchedule(void){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{MangoManualCheck(record);});
 }
 static void MangoBeginTouch(UITouch *t){
+ if(MangoVideoControlOwns(t.window)||MangoVideoControlOwns(t.view.window))return;
  if(MangoProtectedMediaView(t.view)||MangoProtectedMediaWindow(t.window)||MangoWechatSelectionWindow(t.window)){if(mangoDisplayLink)stop();mangoGestureStatus=@"媒体保护：禁止自动滑动";MangoDiagEvent(@"媒体保护",@"拦截预览/编辑手势");gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoEditingSurface(t.view)||MangoEditingWindow(t.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
@@ -5645,7 +5692,7 @@ static void MangoYieldNativeMenu(void){
 }
 static MangoTouchResult MangoObserve(UIEvent *event){
  MangoTouchResult result={0};
- if(event.type!=UIEventTypeTouches)return result;
+ if(event.type!=UIEventTypeTouches||MangoControlEvent(event))return result;
  if(MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return result;}
  if(MangoMemoTouchEvent(event)){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return result;}
  NSSet<UITouch *> *touches=event.allTouches;
@@ -5686,6 +5733,7 @@ static MangoTouchResult MangoObserve(UIEvent *event){
  return result;
 }
 static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
+ if(MangoControlEvent(event))return;
  if(MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}
  if(MangoMemoTouchEvent(event)){gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(result.hudEnded){mangoHUDTouchPending=NO;mangoHUDTouch=nil;}
@@ -5853,11 +5901,12 @@ static void MangoInstallTT(void){
   [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
   for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIApplicationDidEnterBackgroundNotification,UIApplicationWillEnterForegroundNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-    if([n.object isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(n.object))return;
+    if([n.object isKindOfClass:MangoOverlayWindow.class]||MangoMemoPreviewWindowIsOwned(n.object)||([n.object isKindOfClass:UIWindow.class]&&MangoVideoControlOwns(n.object)))return;
     BOOL appLeaving=[n.name isEqualToString:UIApplicationWillResignActiveNotification]||[n.name isEqualToString:UIApplicationDidEnterBackgroundNotification];
     BOOL sceneLeaving=[n.name isEqualToString:UISceneWillDeactivateNotification]&&
      (n.object==mangoRunningSession.scene||n.object==mangoInterruptedSession.scene||n.object==mangoForegroundSession.scene);
     if(appLeaving&&mangoMemoPreviewWindow)MangoMemoEndPreview();
+    if((appLeaving||sceneLeaving)&&MangoVideoControlVisible())MangoCloseVideoControl();
     if(!MangoDesktopProcess()&&(appLeaving||sceneLeaving)){
      MangoSuspendForeground();
      edge.applicationSuspended=YES;edge.keyboardReported=NO;edge.keyboardFrameKnown=NO;mangoHUDKeyboard=NO;mangoKeyboardEndKnown=NO;mangoKeyboardGraceUntil=0;MangoHUDHide();

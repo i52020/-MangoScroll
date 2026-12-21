@@ -92,6 +92,7 @@ static NSString *MangoMemoManagerSummary(void){
 @property(nonatomic,weak) UIView *parentCard;
 @property(nonatomic,strong) UIDatePicker *memoDatePicker;
 @end
+static char MangoMemoMediaPreviewKey;
 @implementation MangoCareMemoPanel
 - (UIColor *)ink{return [UIColor colorWithRed:.38 green:.16 blue:.30 alpha:1];}
 - (UIColor *)pink{return [UIColor colorWithRed:1 green:.87 blue:.93 alpha:.94];}
@@ -137,7 +138,7 @@ static NSString *MangoMemoManagerSummary(void){
 - (UITextField *)field:(NSString *)s placeholder:(NSString *)placeholder{
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
-- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
+- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=mangoVideoControlSource?:self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
 - (void)go:(NSInteger)p{if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
 - (void)finishMemoManager:(NSString *)reason{
  if(!self.memoManager||self.managerFinished)return;
@@ -193,7 +194,7 @@ static NSString *MangoMemoManagerSummary(void){
  }
  self.presentingMemoManager=YES;
  MangoCareMemoPanel *manager=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
- manager.memoManager=YES;manager.managerParent=self;manager.page=5;manager.targetWindow=self.view.window?:self.targetWindow;
+ manager.memoManager=YES;manager.managerParent=self;manager.page=5;manager.targetWindow=mangoVideoControlSource?:self.view.window?:self.targetWindow;
  manager.managerSerial=++mangoManagerSerial;manager.managerDiagnosticID=MangoDiagID(manager);
  mangoManagerActive=manager;mangoManagerPhase=1;mangoManagerCreated++;
  MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 创建 parent#%@ · %@",manager.managerDiagnosticID,MangoDiagID(self),MangoDiagWindow(self.view.window)]);
@@ -307,6 +308,7 @@ static NSString *MangoMemoManagerSummary(void){
  [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act){NSString *s=wa.textFields.firstObject.text;NSInteger n=s.integerValue;if(s.length&&[s rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location==NSNotFound&&n>=1&&n<=max){done(n);}}]];
  MangoAttachTapPulse(a.view);[self presentViewController:a animated:YES completion:nil];
 }
+- (void)previewImportedMemoMedia:(UILongPressGestureRecognizer *)g{if(g.state!=UIGestureRecognizerStateBegan)return;NSDictionary *a=objc_getAssociatedObject(g.view,&MangoMemoMediaPreviewKey);if(!a)return;UIWindow *w=self.view.window?:self.targetWindow;if(MangoMemoIsVideo(a))MangoMemoOpenVideo(w,a);else MangoMemoOpenImage(w,a);}
 - (void)previewMemoPhoto:(UILongPressGestureRecognizer *)g{if(g.state!=UIGestureRecognizerStateBegan)return;UIImage *im=MangoMemoBuiltinPhoto((NSUInteger)g.view.tag);if(!im)return;MangoMemoOpenPicture(self.view.window?:self.targetWindow,im);}
 - (void)updateMemoFooter{
  if(!self.memoScrollBottom){for(NSLayoutConstraint *c in self.card.contentView.constraints){if([c.firstItem isKindOfClass:UIScrollView.class]&&c.firstAttribute==NSLayoutAttributeBottom&&c.secondItem==self.card.contentView){self.memoScrollBottom=c;break;}}}
@@ -508,7 +510,7 @@ static NSString *MangoMemoManagerSummary(void){
   UIButton *mediaRow=[self memoTile:@"卡片背景图/视频" subtitle:mediaName symbol:nil block:^{[ws go:13];}];mediaRow.backgroundColor=[UIColor colorWithWhite:1 alpha:.64];[self.stack addArrangedSubview:mediaRow];
   [self attachMemoThumbnail:mediaRow media:media photo:photo];
   UIButton *content=[self memoTile:@"提醒内容" subtitle:@[@"内置文案",@"自定义",@"混合随机"][MAX(0,MIN(2,[d integerForKey:@"MangoCareSource"]))] symbol:@"text.bubble" block:^{[ws go:1];}];content.backgroundColor=[UIColor colorWithWhite:1 alpha:.64];[self.stack addArrangedSubview:content];
-  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];}];
+  [self addButton:@"♡ 立即测试关心提醒" block:^{UIWindow *w=mangoVideoControlSource?:ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];}];
  
  }else if(self.page==1){
   [self header:@"提醒内容" sub:nil];
@@ -594,7 +596,7 @@ static NSString *MangoMemoManagerSummary(void){
   if(!self.memoManager)
   [self addButton:[NSString stringWithFormat:@"立即测试已选备忘录（%lu）",(unsigned long)selected] block:^{
    if(!MangoMemoEnabled().count){[ws error:@"请先勾选至少一条备忘录。"];return;}
-   UIWindow *w=ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;
+   UIWindow *w=mangoVideoControlSource?:ws.view.window?:ws.targetWindow;UIViewController *parent=ws.presentingViewController;
    MangoMemoStartTest();BOOL direct=ws.settingsEntry||!ws.parentCard;[ws dismissViewControllerAnimated:YES completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoMemoTick(w);else [parent dismissViewControllerAnimated:YES completion:^{MangoMemoTick(w);}];}];
   }];
  
@@ -646,7 +648,28 @@ static NSString *MangoMemoManagerSummary(void){
   NSString *photoKey=self.selectingBackground?@"previewPhoto":@"contentPhoto",*albumKey=self.selectingBackground?@"previewAttachmentID":@"contentAttachmentID",*onKey=self.selectingBackground?@"backgroundOn":@"contentPhotoOn";
   NSInteger chosen=self.draft[albumKey]?-2:[self.draft[photoKey] integerValue];
   [self row:@[[self button:@"相册照片" selected:NO block:^{[ws openMediaPicker:NO];}],[self button:@"相册视频" selected:NO block:^{[ws openMediaPicker:YES];}]]];[self addButton:@"从文件导入视频" block:^{[ws pickVideoFiles];}];
-  for(NSDictionary *att in MangoMemoAttachments(self.draft)){if(!MangoMemoIsVideo(att)&&!MangoMemoThumbnail(att,80))continue;[self addButton:[NSString stringWithFormat:@"%@%@",[att[@"id"] isEqual:self.draft[albumKey]]?@"✓ ":@"",MangoMemoFileText(att)] block:^{ws.draft[albumKey]=att[@"id"];ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}];}
+  NSMutableArray<NSDictionary *> *mediaItems=[NSMutableArray array];
+  for(NSDictionary *att in MangoMemoAttachments(self.draft))if(MangoMemoIsVideo(att)||MangoMemoThumbnail(att,80))[mediaItems addObject:att];
+  if(mediaItems.count)[self.stack addArrangedSubview:[self caption:@"已导入媒体 · 长按预览"]];
+  for(NSUInteger i=0;i<mediaItems.count;i+=2){
+   NSMutableArray *row=[NSMutableArray array];
+   for(NSUInteger j=i;j<MIN(i+2,mediaItems.count);j++){
+    NSDictionary *att=mediaItems[j];BOOL video=MangoMemoIsVideo(att),selected=[att[@"id"] isEqual:self.draft[albumKey]];
+    UIButton *tile=[UIButton buttonWithType:UIButtonTypeCustom];tile.backgroundColor=[self pink];tile.clipsToBounds=YES;tile.layer.cornerRadius=14;tile.layer.borderWidth=selected?2.5:.6;tile.layer.borderColor=(selected?[UIColor colorWithRed:.82 green:.32 blue:.55 alpha:1]:UIColor.whiteColor).CGColor;tile.tag=j;
+    tile.accessibilityLabel=video?@"已导入视频":@"已导入照片";tile.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
+    [tile.heightAnchor constraintEqualToConstant:86].active=YES;
+    UIImageView *iv=[UIImageView new];iv.translatesAutoresizingMaskIntoConstraints=NO;iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.userInteractionEnabled=NO;[tile addSubview:iv];
+    [NSLayoutConstraint activateConstraints:@[[iv.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor],[iv.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor],[iv.topAnchor constraintEqualToAnchor:tile.topAnchor],[iv.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor]]];
+    if(video){UIImageView *play=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"play.circle.fill"]];play.tintColor=UIColor.whiteColor;play.backgroundColor=[UIColor colorWithWhite:0 alpha:.28];play.layer.cornerRadius=15;play.translatesAutoresizingMaskIntoConstraints=NO;play.userInteractionEnabled=NO;[tile addSubview:play];[NSLayoutConstraint activateConstraints:@[[play.centerXAnchor constraintEqualToAnchor:tile.centerXAnchor],[play.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],[play.widthAnchor constraintEqualToConstant:30],[play.heightAnchor constraintEqualToConstant:30]]];}
+    if(selected){UIImageView *mark=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];mark.tintColor=[UIColor colorWithRed:.82 green:.32 blue:.55 alpha:1];mark.backgroundColor=UIColor.whiteColor;mark.layer.cornerRadius=10;mark.translatesAutoresizingMaskIntoConstraints=NO;mark.userInteractionEnabled=NO;[tile addSubview:mark];[NSLayoutConstraint activateConstraints:@[[mark.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-5],[mark.topAnchor constraintEqualToAnchor:tile.topAnchor constant:5],[mark.widthAnchor constraintEqualToConstant:20],[mark.heightAnchor constraintEqualToConstant:20]]];}
+    __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=MangoMemoMediaThumb(att,0);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im?:[UIImage systemImageNamed:video?@"play.rectangle":@"photo"];});});
+    objc_setAssociatedObject(tile,&MangoMemoMediaPreviewKey,att,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [tile addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(previewImportedMemoMedia:)]];
+    [tile addAction:[UIAction actionWithHandler:^(UIAction *x){ws.draft[albumKey]=att[@"id"];ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}] forControlEvents:UIControlEventTouchUpInside];
+    [row addObject:tile];
+   }
+   if(row.count==1)[row addObject:[UIView new]];[self row:row];
+  }
   [self row:@[[self button:@"随机风景" selected:chosen==0 block:^{[ws.draft removeObjectForKey:albumKey];ws.draft[photoKey]=@0;ws.draft[@"randomToken"]=NSUUID.UUID.UUIDString;ws.draft[@"randomPick"]=@(MangoRandomPick([ws.draft[@"randomPick"] integerValue]));ws.draft[onKey]=@YES;ws.draft[@"imageMode"]=@(ws.selectingBackground?1:2);ws.draft[@"backgroundOn"]=@(ws.selectingBackground);ws.draft[@"contentPhotoOn"]=@(!ws.selectingBackground);[ws go:6];}],[self button:@"不使用" selected:ws.draft[onKey]&&![ws.draft[onKey] boolValue] block:^{ws.draft[onKey]=@NO;ws.draft[@"imageMode"]=@0;ws.draft[@"backgroundOn"]=@NO;ws.draft[@"contentPhotoOn"]=@NO;[ws go:6];}]]];
   NSArray *catNames=@[@"自然风景",@"唯美人像",@"治愈天空",@"乡村风景"];
   for(NSInteger c=0;c<4;c+=2){NSMutableArray *buttons=[NSMutableArray array];for(NSInteger k=c;k<c+2;k++){NSInteger category=k;[buttons addObject:[self button:catNames[k] selected:self.photoCategory==k block:^{ws.photoCategory=category;[ws render];}]];}[self row:buttons];}
