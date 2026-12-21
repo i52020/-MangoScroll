@@ -1,4 +1,8 @@
-# MangoScroll 2.0.1
+# MangoScroll 2.0.2
+
+### 2.0.2
+
+- Foreground list/comment routing, Kuaishou ad and moment detection, per-expanded-card randomized offline previews, memo attachment aspect-fit, shared slide gate disabled UI and hint.
 
 ### 2.0.1
 - 滑动总控与当前 App 的普通滑动允许条件覆盖启动、手势、连续滚动、计时与恢复；已运行广告路径独立保留。
