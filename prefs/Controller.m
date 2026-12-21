@@ -126,7 +126,7 @@ static BOOL MangoVideoApp(NSString *bid){
  return [@[@"com.ss.iphone.ugc.Aweme",@"com.xingin.discover",@"com.zhiliaoapp.musically",@"com.jiangjia.gif",@"com.kuaishou.nebula",@"com.smile.gifmaker",@"com.tencent.weishi"] containsObject:bid?:@""];
 }
 static NSDictionary *MangoSettings(NSString *bid){
- NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(MangoVideoApp(bid)?4:0),@"modeExplicit":@NO,@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
+ NSMutableDictionary *d=[@{@"enabled":@([MangoRead(@"AllApps") boolValue]),@"mode":@(MangoVideoApp(bid)?4:0),@"modeExplicit":@NO,@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
  id saved=bid.length?MangoStoredApps()[bid]:nil;
  if([saved isKindOfClass:NSDictionary.class]){
   if(!saved[@"enabled"])d[@"enabled"]=@YES;
@@ -259,19 +259,22 @@ static BOOL MangoBlankIcon(UIImage *image){
  self.mangoApps=[[byID allValues] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedStandardCompare:)]]];
 }
 - (NSUInteger)mangoEnabledCount{
- NSDictionary *stored=MangoStoredApps();NSUInteger n=0;
- for(NSDictionary *entry in self.mangoApps){id d=stored[entry[@"id"]];if([d isKindOfClass:NSDictionary.class]&&(!d[@"enabled"]||[d[@"enabled"] boolValue]))n++;}
+ NSUInteger n=0;
+ for(NSDictionary *entry in self.mangoApps)if([MangoSettings(entry[@"id"])[@"enabled"] boolValue])n++;
  return n;
 }
 - (void)mangoSetAll:(BOOL)enabled{
- if(!self.mangoApps.count)return;
+ NSMutableDictionary *snapshot=[MangoSharedSnapshot(MangoDomain) mutableCopy]?:[@{@"Enabled":@YES,@"Apps":@{}} mutableCopy];
  NSMutableDictionary *all=[MangoStoredApps() mutableCopy];
- for(NSDictionary *entry in self.mangoApps){
-  NSString *bid=entry[@"id"];if(!bid.length)continue;
-  id stored=all[bid];NSMutableDictionary *d=[stored isKindOfClass:NSDictionary.class]?[stored mutableCopy]:[NSMutableDictionary dictionary];
-  d[@"enabled"]=@(enabled);all[bid]=d;
+ // AllApps is the default for every foreground bundle, including unlisted/new apps.
+ for(NSString *bid in [all.allKeys copy]){
+  id stored=all[bid];if(![stored isKindOfClass:NSDictionary.class])continue;
+  NSMutableDictionary *d=[stored mutableCopy];[d removeObjectForKey:@"enabled"];
+  if(enabled)d[@"enabled"]=@YES;else d[@"enabled"]=@NO;all[bid]=d;
  }
- MangoWrite(@"Apps",all);
+ snapshot[@"Apps"]=all;snapshot[@"AllApps"]=@(enabled);
+ snapshot[@"Revision"]=@([[NSDate date] timeIntervalSince1970]);
+ MangoPersistSnapshot(snapshot);
  [self.mangoTable reloadData];
 }
 - (void)mangoAppToggle:(MangoAppSwitch *)sender{
@@ -299,7 +302,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.64", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  1.1beta12.65", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -392,7 +395,7 @@ static BOOL MangoBlankIcon(UIImage *image){
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section{
  if(self.mangoBid.length&&section==1)return @"轻滑或使用侧边按钮启动，触摸停止。看完再滑仅在识别到播放结束时翻页；无法识别时保持等待，不提前跳过。";
  if(!self.mangoBid.length&&section==0)return @"关闭总开关后，不再启动自动滚动（以应用成功读取配置为准）。若已勾选却未生效，请打开应用侧边按钮复制诊断信息。";
- if(!self.mangoBid.length&&section==1)return @"全选或取消全选作用于全部已显示的合规应用（不受搜索条件限制），保留各应用的滚动参数。隐藏系统应用和白色占位图标不进入列表；手机设置为正常系统应用。";
+ if(!self.mangoBid.length&&section==1)return @"全选启用全部前台 App，包括未列出和新安装的应用；应用列表仅用于单独管理。保留各应用的滚动参数。";
  if(!self.mangoBid.length&&section==3)return @"独立运行 · 无需联网授权。智能视频模式仍需实机验证。";
  return nil;
 }
@@ -406,12 +409,12 @@ static BOOL MangoBlankIcon(UIImage *image){
   else if(p.section==0&&p.row==2){c.textLabel.text=@"小芒备忘录本机共享";c.detailTextLabel.text=@"开启共用，关闭独立保存";c.imageView.image=[UIImage systemImageNamed:@"square.stack"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();id v=MangoRead(@"MemoShared");sw.on=!v||[v boolValue];[sw addTarget:self action:@selector(mangoMemoShareToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==0){c.textLabel.text=@"启用自动滚动";c.detailTextLabel.text=@"全局开关";c.imageView.image=[UIImage systemImageNamed:@"power"];UISwitch *sw=[UISwitch new];sw.onTintColor=MangoAccent();id enabled=MangoRead(@"Enabled");sw.on=[enabled isKindOfClass:NSNumber.class]?[enabled boolValue]:YES;[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==1){
-   NSUInteger total=self.mangoApps.count,selected=[self mangoEnabledCount];BOOL all=total>0&&selected==total;
+   NSUInteger total=self.mangoApps.count,selected=[self mangoEnabledCount];BOOL all=[MangoRead(@"AllApps") boolValue];
    c.textLabel.text=@[all?@"取消全选":@"全选应用",@"加入 QQ 群 · 推荐",@"添加 Mango 微信",@"手动添加应用"][p.row];
-   c.detailTextLabel.text=@[[NSString stringWithFormat:@"已启用 %lu/%lu 个 · %@",(unsigned long)selected,(unsigned long)total,all?@"点击关闭全部":@"点击启用全部"],@"获取更新 · 交流与反馈",@"查看微信二维码",@"输入 Bundle ID"][p.row];
+   c.detailTextLabel.text=@[[NSString stringWithFormat:@"已启用 %lu/%lu 个 · %@",(unsigned long)selected,(unsigned long)total,all?@"全局启用 · 含未列出应用":@"点击启用全部前台 App"],@"获取更新 · 交流与反馈",@"查看微信二维码",@"输入 Bundle ID"][p.row];
    c.imageView.image=[UIImage systemImageNamed:@[all?@"minus.circle.fill":@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"plus.circle.fill"][p.row]];
   }
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.64",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：1.1beta12.65",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==2&&p.row==0){NSUInteger enabled=[self mangoEnabledCount];c.textLabel.text=self.mangoAppsExpanded?@"收起应用列表":@"展开应用列表";c.detailTextLabel.text=[NSString stringWithFormat:@"共 %lu 个 · 已启用 %lu 个",(unsigned long)self.mangoApps.count,(unsigned long)enabled];c.imageView.image=[UIImage systemImageNamed:self.mangoAppsExpanded?@"chevron.up.circle.fill":@"chevron.down.circle.fill"];c.accessoryType=UITableViewCellAccessoryNone;}
   else if(p.section==2&&p.row>0&&p.row-1<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row-1];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
@@ -552,7 +555,7 @@ static BOOL MangoBlankIcon(UIImage *image){
   if(p.section==0||p.section==3)return;
   if(p.section==2){if(p.row==0){self.mangoAppsExpanded=!self.mangoAppsExpanded;[table reloadSections:[NSIndexSet indexSetWithIndex:2] withRowAnimation:UITableViewRowAnimationAutomatic];return;}if(p.row-1<(NSInteger)self.mangoResults.count){NSDictionary *app=self.mangoResults[p.row-1];[self mangoOpen:app[@"id"] name:app[@"name"]];}return;}
   if(p.section==1){
-   if(p.row==0){[self mangoSetAll:[self mangoEnabledCount]!=self.mangoApps.count];return;}
+   if(p.row==0){[self mangoSetAll:![MangoRead(@"AllApps") boolValue]];return;}
    if(p.row==1){[self joinQQ];return;}
    if(p.row==2){[self showWeChat];return;}
    if(p.row!=3)return;

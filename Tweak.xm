@@ -28,7 +28,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"1.1beta12.64"
+#define MANGO_INSTALL_VERSION @"1.1beta12.65"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -1465,7 +1465,9 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  if(!reached&&!looped)MangoHUDReport(1,MAX(0,duration-progress));
  return reached||looped;
 }
+static void MangoCustomEnd(void);
 static void stop(void){
+ MangoCustomEnd();
  mangoCustomHost=nil;mangoCustomEngine=nil;mangoCustomAX=nil;mangoCustomSteps=0;mangoCustomNext=0;mangoCustomLast=0;mangoCustomPaged=NO;
  MangoClearShareResume();
  if(mangoSharePendingToken){mangoSharePendingToken=0;mangoSharePendingUntil=0;mangoShareProbeGeneration++;}
@@ -1484,12 +1486,13 @@ static NSDictionary *config(void){
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
  NSDictionary *apps=[snapshot[@"Apps"] isKindOfClass:NSDictionary.class]?snapshot[@"Apps"]:nil;
  id stored=bid.length?apps[bid]:nil;
- if(![stored isKindOfClass:NSDictionary.class]&&[legacyApps isKindOfClass:NSDictionary.class]&&bid.length)stored=legacyApps[bid];
+ if(!snapshot&&![stored isKindOfClass:NSDictionary.class]&&[legacyApps isKindOfClass:NSDictionary.class]&&bid.length)stored=legacyApps[bid];
+ BOOL allApps=[snapshot[@"AllApps"] boolValue];
  id enabled=snapshot[@"Enabled"]?:legacyEnabled;
  BOOL video=[@[@"com.ss.iphone.ugc.Aweme",@"com.xingin.discover",@"com.zhiliaoapp.musically",@"com.jiangjia.gif",@"com.kuaishou.nebula",@"com.smile.gifmaker",@"com.tencent.weishi"] containsObject:bid?:@""];
  BOOL hasSelection=[stored isKindOfClass:NSDictionary.class];
  BOOL knownConfig=snapshot!=nil||[legacyApps isKindOfClass:NSDictionary.class]||[legacyEnabled isKindOfClass:NSNumber.class];
- NSMutableDictionary *d=[@{@"enabled":@NO,@"mode":@(video?4:0),@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
+ NSMutableDictionary *d=[@{@"enabled":@(allApps),@"mode":@(video?4:0),@"speed":@65,@"interval":@10,@"sensitivity":@3.0} mutableCopy];
  if(hasSelection){
   if(!stored[@"enabled"])d[@"enabled"]=@YES;
   for(NSString *key in d.allKeys){id value=stored[key];if([value isKindOfClass:NSNumber.class]&&isfinite([value doubleValue]))d[key]=value;}
@@ -1501,9 +1504,9 @@ static NSDictionary *config(void){
  if(!hasSelection&&mangoSessionOptIn&&!globalOff)d[@"enabled"]=@YES;
  if(globalOff)d[@"enabled"]=@NO;
  if([d[@"sensitivity"] doubleValue]==1.0||[d[@"sensitivity"] doubleValue]==1.8)d[@"sensitivity"]=@3.0;
- d[@"floatSelected"]=@(hasSelection&&(!stored[@"enabled"]||[stored[@"enabled"] boolValue]));
- d[@"selectionMissing"]=@(!hasSelection&&!globalOff);
- d[@"configStatus"]=globalOff?@"总开关关闭":hasSelection?([d[@"enabled"] boolValue]?@"已读取应用启用配置":@"已读取应用关闭配置"):knownConfig?@"未读到当前应用的勾选记录":@"未读到共享配置";
+ d[@"floatSelected"]=@(hasSelection?(!stored[@"enabled"]||[stored[@"enabled"] boolValue]):allApps);
+ d[@"selectionMissing"]=@(!allApps&&!hasSelection&&!globalOff);
+ d[@"configStatus"]=globalOff?@"总开关关闭":hasSelection?([d[@"enabled"] boolValue]?@"已读取应用启用配置":@"已读取应用关闭配置"):allApps?@"全局全选 · 未列出应用默认启用":knownConfig?@"未读到当前应用的勾选记录":@"未读到共享配置";
  // Discard persisted local overrides left by experimental versions. Use only current-session adjustments.
  if(mangoSessionMode>=0)d[@"mode"]=@(mangoSessionMode);
  if(MangoKuaishou()){id selected=[NSUserDefaults.standardUserDefaults objectForKey:@"MangoKSMode"];if([selected isKindOfClass:NSNumber.class]&&[@[@0,@1,@4] containsObject:selected])d[@"mode"]=selected;}
@@ -1684,6 +1687,7 @@ static BOOL MangoBlockedTouch(UIView *v){
  return NO;
 }
 // Restrict selection to visible native scrolling surfaces, including read-only UITextView and WKWebView scroll views.
+static BOOL MangoHostFrontPoint(UIView *host,CGPoint *point);
 static BOOL usable(UIScrollView *v, BOOL axisX){
  if(!v||!v.window||MangoQuickPanelView(v))return NO;
  BOOL tg=MangoTelegramScroller(v);
@@ -1698,7 +1702,7 @@ static BOOL usable(UIScrollView *v, BOOL axisX){
  if([v isKindOfClass:UITextView.class]&&(((UITextView *)v).editable||v.isFirstResponder))return NO;
  UIEdgeInsets i=v.adjustedContentInset;
  CGFloat range=axisX?v.contentSize.width+i.left+i.right-v.bounds.size.width:v.contentSize.height+i.top+i.bottom-v.bounds.size.height;
- return isfinite(range)&&range>2;
+ return isfinite(range)&&range>2&&(!MangoWechatProcess()||MangoHostFrontPoint(host,NULL));
 }
 static UIScrollView *scrollAncestor(UIView *view, BOOL axisX, BOOL allowPaging){
  for(UIView *v=view;v;v=v.superview){
@@ -1762,13 +1766,27 @@ static BOOL MangoCustomHostClass(UIView *v){
  if(MangoWechatProcess())return [n isEqualToString:@"flutterview"]||[n hasSuffix:@".flutterview"];
  return NO;
 }
+// A geometrically visible view may still be underneath WeChat's retained navigation pages.
+static BOOL MangoHostFrontPoint(UIView *host,CGPoint *point){
+ UIWindow *w=host.window;if(!w||!MangoVisibleOnPage(host))return NO;
+ CGRect r=CGRectIntersection([host convertRect:host.bounds toView:w],w.bounds);if(CGRectIsEmpty(r)||CGRectIsNull(r))return NO;
+ const CGFloat ys[]={.50,.65,.35},xs[]={.50,.35,.65};
+ for(NSUInteger y=0;y<3;y++)for(NSUInteger x=0;x<3;x++){
+  CGPoint p=CGPointMake(CGRectGetMinX(r)+r.size.width*xs[x],CGRectGetMinY(r)+r.size.height*ys[y]);
+  UIView *hit=[w hitTest:p withEvent:nil];if(hit&&(hit==host||[hit isDescendantOfView:host])&&!MangoBlockedTouch(hit)){
+   if(point)*point=[host convertPoint:p fromView:w];return YES;
+  }
+ }return NO;
+}
 static UIView *MangoCustomFind(UIWindow *w,UIView *hit){
  if(!w||(!MangoWechatProcess()&&!MangoTelegramProcess())||MangoEditingWindow(w))return nil;
- for(UIView *p=hit;p;p=p.superview)if(MangoCustomHostClass(p)&&MangoVisibleOnPage(p)&&p.bounds.size.height>=100)return p;
- // Only foreground hosts covering the swipe point, or centre for explicit panel start.
  CGPoint point=hit&&hit.window==w?[hit convertPoint:CGPointMake(CGRectGetMidX(hit.bounds),CGRectGetMidY(hit.bounds)) toView:w]:CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMidY(w.bounds));
- NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:w];NSUInteger count=0;UIView *best=nil;CGFloat score=0;
- while(q.count&&count++<2200){UIView *p=q.lastObject;[q removeLastObject];if(p.hidden||p.alpha<.01)continue;if(MangoCustomHostClass(p)&&MangoVisibleOnPage(p)){CGRect r=[p convertRect:p.bounds toView:w];CGFloat area=r.size.width*r.size.height;if(CGRectContainsPoint(r,point)&&area>score){best=p;score=area;}}[q addObjectsFromArray:p.subviews];}return best;
+ UIView *front=[w hitTest:point withEvent:nil];
+ for(UIView *p=front;p;p=p.superview)if(MangoCustomHostClass(p)&&p.bounds.size.height>=100&&MangoHostFrontPoint(p,NULL))return p;
+ // Some Flutter views have sibling native overlays. Only accept hosts with their own live hit-test evidence.
+ UIView *page=MangoPageView(w);NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:page?:w];NSUInteger count=0;
+ while(q.count&&count++<1600){UIView *p=q.lastObject;[q removeLastObject];if(p.hidden||p.alpha<.01)continue;if(MangoCustomHostClass(p)&&MangoHostFrontPoint(p,NULL))return p;[q addObjectsFromArray:p.subviews];}
+ return nil;
 }
 static id MangoCoreEngine(UIView *host){
  if(!MangoTelegramProcess()||!host)return nil;NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:host];NSUInteger n=0;
@@ -1780,12 +1798,143 @@ static BOOL MangoCGFloatMethod(id obj,SEL sel,const char *ret){
 static BOOL MangoEngineOffset(id engine,CGFloat *out){
  SEL sel=NSSelectorFromString(@"offset");NSMethodSignature *sig=[engine methodSignatureForSelector:sel];if(!sig||![engine respondsToSelector:sel]||sig.numberOfArguments!=2||strcmp(sig.methodReturnType,@encode(CGFloat)))return NO;NSInvocation *c=[NSInvocation invocationWithMethodSignature:sig];c.target=engine;c.selector=sel;[c invoke];[c getReturnValue:out];return isfinite(*out);
 }
+// The upstream CoreList handlePan: receives a UIPanGestureRecognizer and reads its
+// state, translation and velocity. Supply a private, unattached proxy rather than
+// mutating the live recognizer or interfering with native message selection.
+@interface MangoCorePanProxy : UIPanGestureRecognizer
+@property(nonatomic) UIGestureRecognizerState mangoState;
+@property(nonatomic,weak) UIView *mangoHost;
+@property(nonatomic) CGPoint mangoAnchor;
+@property(nonatomic) CGFloat mangoTranslation;
+@end
+@implementation MangoCorePanProxy
+- (UIGestureRecognizerState)state{return self.mangoState;}
+- (UIView *)view{return self.mangoHost;}
+- (NSUInteger)numberOfTouches{return self.mangoState==UIGestureRecognizerStateEnded||self.mangoState==UIGestureRecognizerStateCancelled?0:1;}
+- (CGPoint)translationInView:(UIView *)view{
+ UIView *host=self.mangoHost;UIWindow *w=host.window;if(!w)return CGPointZero;
+ CGPoint a=[host convertPoint:self.mangoAnchor toView:w],b=CGPointMake(a.x,a.y+self.mangoTranslation);
+ if(view){a=[view convertPoint:a fromView:w];b=[view convertPoint:b fromView:w];}
+ return CGPointMake(b.x-a.x,b.y-a.y);
+}
+- (CGPoint)velocityInView:(UIView *)view{return CGPointZero;}
+- (CGPoint)locationInView:(UIView *)view{return [self.mangoHost convertPoint:self.mangoAnchor toView:view];}
+- (CGPoint)locationOfTouch:(NSUInteger)index inView:(UIView *)view{return [self locationInView:view];}
+@end
+// Flutter's iOS embedder converts touch properties to pointer data. A process-local
+// input sample is delivered only to a verified foreground Flutter controller,
+// never UIApplication/sendEvent or system HID. No hidden buttons are clicked.
+@interface MangoFlutterTouchSample : NSObject
+@property(nonatomic,weak) UIView *host;
+@property(nonatomic) CGPoint point,previous;
+@property(nonatomic) UITouchPhase phase;
+@property(nonatomic) NSTimeInterval timestamp;
+@end
+@implementation MangoFlutterTouchSample
+- (UIView *)view{return self.host;}
+- (UIWindow *)window{return self.host.window;}
+- (CGPoint)locationInView:(UIView *)v{return [self.host convertPoint:self.point toView:v];}
+- (CGPoint)previousLocationInView:(UIView *)v{return [self.host convertPoint:self.previous toView:v];}
+- (CGPoint)preciseLocationInView:(UIView *)v{return [self locationInView:v];}
+- (CGPoint)precisePreviousLocationInView:(UIView *)v{return [self previousLocationInView:v];}
+- (UITouchType)type{return UITouchTypeDirect;}
+- (NSUInteger)tapCount{return 1;}
+- (CGFloat)force{return 1;}
+- (CGFloat)maximumPossibleForce{return 1;}
+- (CGFloat)majorRadius{return 4;}
+- (CGFloat)majorRadiusTolerance{return 1;}
+- (CGFloat)altitudeAngle{return M_PI_2;}
+- (CGFloat)azimuthAngleInView:(UIView *)v{return 0;}
+- (CGVector)azimuthUnitVectorInView:(UIView *)v{return CGVectorMake(1,0);}
+- (NSArray *)gestureRecognizers{return @[];}
+@end
+static MangoCorePanProxy *mangoCoreProxy;
+static MangoFlutterTouchSample *mangoFlutterSample;
+static __weak UIViewController *mangoFlutterController;
+static __weak id mangoPanEngine;
+static __weak UIView *mangoMotionAnchor;
+static CGFloat mangoMotionY;
+static CFTimeInterval mangoMotionCheck,mangoFrontCheck;
+static BOOL MangoVoidObjectMethod(id obj,SEL sel){
+ NSMethodSignature *sig=[obj methodSignatureForSelector:sel];return sig&&[obj respondsToSelector:sel]&&sig.numberOfArguments==3&&sig.methodReturnType[0]=='v'&&[sig getArgumentTypeAtIndex:2][0]=='@';
+}
+static UIViewController *MangoFlutterOwner(UIView *host){
+ for(UIResponder *r=host;r;r=r.nextResponder)if([r isKindOfClass:UIViewController.class]){
+  UIViewController *c=(UIViewController *)r;Class base=NSClassFromString(@"FlutterViewController");
+  BOOL named=(base&&[c isKindOfClass:base])||[NSStringFromClass(c.class) containsString:@"FlutterViewController"];
+  UIView *root=c.viewIfLoaded;if(named&&root.window==host.window&&(root==host||[host isDescendantOfView:root]))return c;
+ }return nil;
+}
+static SEL MangoFlutterDispatchSelector(UIViewController *c){
+ SEL sel=NSSelectorFromString(@"dispatchTouches:pointerPhaseOverride:event:");NSMethodSignature *sig=[c methodSignatureForSelector:sel];
+ if(!sig||![c respondsToSelector:sel]||sig.numberOfArguments!=5||sig.methodReturnType[0]!='v'||[sig getArgumentTypeAtIndex:2][0]!='@'||[sig getArgumentTypeAtIndex:3][0]!='^'||[sig getArgumentTypeAtIndex:4][0]!='@')return NULL;
+ return sel;
+}
+static BOOL MangoFlutterDeliver(UIViewController *c,MangoFlutterTouchSample *sample,UITouchPhase phase){
+ SEL sel=MangoFlutterDispatchSelector(c);if(!sel||!sample)return NO;sample.phase=phase;sample.timestamp=CACurrentMediaTime();
+ @try{((void(*)(id,SEL,NSSet *,void *,UIEvent *))objc_msgSend)(c,sel,[NSSet setWithObject:sample],NULL,nil);return YES;}
+ @catch(NSException *e){MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"Flutter 指针接口异常 %@",e.name]);return NO;}
+}
+static BOOL MangoCoreSend(id engine,MangoCorePanProxy *p,UIGestureRecognizerState state){
+ SEL sel=NSSelectorFromString(@"handlePan:");if(!MangoVoidObjectMethod(engine,sel)||!p)return NO;p.mangoState=state;
+ @try{((void(*)(id,SEL,id))objc_msgSend)(engine,sel,p);return YES;}
+ @catch(NSException *e){MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"CoreList 手势接口异常 %@",e.name]);return NO;}
+}
+static void MangoCustomEnd(void){
+ MangoCorePanProxy *pan=mangoCoreProxy;id engine=mangoPanEngine;mangoCoreProxy=nil;mangoPanEngine=nil;
+ MangoFlutterTouchSample *sample=mangoFlutterSample;UIViewController *c=mangoFlutterController;mangoFlutterSample=nil;mangoFlutterController=nil;
+ if(pan&&engine)MangoCoreSend(engine,pan,UIGestureRecognizerStateCancelled);
+ if(sample&&c)MangoFlutterDeliver(c,sample,UITouchPhaseCancelled);
+ mangoMotionAnchor=nil;mangoMotionCheck=0;mangoFrontCheck=0;
+}
+static UIView *MangoCoreMotionAnchor(UIView *host){
+ NSMutableArray *q=[NSMutableArray arrayWithObject:host];NSUInteger count=0;
+ while(q.count&&count++<650){UIView *v=q.lastObject;[q removeLastObject];if([NSStringFromClass(v.class) isEqualToString:@"CoreList.AttachmentContainerView"])return v;[q addObjectsFromArray:v.subviews];}return nil;
+}
+static BOOL MangoCorePanStep(UIView *host,id engine,CGFloat delta){
+ if(!MangoVoidObjectMethod(engine,NSSelectorFromString(@"handlePan:")))return NO;
+ if(!mangoCoreProxy){
+  CGPoint p;if(!MangoHostFrontPoint(host,&p))return NO;
+  MangoCorePanProxy *proxy=[[MangoCorePanProxy alloc]initWithTarget:nil action:NULL];proxy.mangoHost=host;proxy.mangoAnchor=p;
+  mangoCoreProxy=proxy;mangoPanEngine=engine;mangoMotionAnchor=MangoCoreMotionAnchor(host);mangoMotionY=mangoMotionAnchor?[mangoMotionAnchor convertPoint:CGPointZero toView:host.window].y:0;mangoMotionCheck=CACurrentMediaTime()+.9;
+  if(!MangoCoreSend(engine,proxy,UIGestureRecognizerStateBegan))return NO;
+  MangoDiagEvent(@"通用滚动",@"CoreList handlePan: 已发送 began（独立手势代理）");
+ }
+ mangoCoreProxy.mangoTranslation-=delta;
+ if(!MangoCoreSend(engine,mangoCoreProxy,UIGestureRecognizerStateChanged))return NO;
+ CFTimeInterval now=CACurrentMediaTime();if(now>=mangoMotionCheck){
+  UIView *anchor=mangoMotionAnchor;if(anchor&&anchor.window==host.window){
+   CGFloat y=[anchor convertPoint:CGPointZero toView:host.window].y;CGFloat dy=y-mangoMotionY;MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"CoreList 容器位移观测 %.2f pt（指令 %.2f pt）",dy,mangoCoreProxy.mangoTranslation]);mangoMotionY=y;
+   // The virtual list can rebase its attachment container. Report observations
+   // instead of treating a stable container as definitive proof of no motion.
+  }else MangoDiagEvent(@"通用滚动",@"CoreList 已发送手势，未找到稳定几何锚点");
+  mangoMotionCheck=now+1.5;
+ }return YES;
+}
+static BOOL MangoFlutterStep(UIView *host,CGFloat delta){
+ UIViewController *c=MangoFlutterOwner(host);if(!MangoFlutterDispatchSelector(c))return NO;
+ if(mangoFlutterSample&&mangoFlutterController!=c){MangoCustomEnd();return NO;}
+ CGFloat dy=-delta;
+ if(!mangoFlutterSample){
+  CGPoint p;if(!MangoHostFrontPoint(host,&p))return NO;
+  MangoFlutterTouchSample *sample=[MangoFlutterTouchSample new];sample.host=host;sample.point=p;sample.previous=p;mangoFlutterSample=sample;mangoFlutterController=c;
+  if(!MangoFlutterDeliver(c,sample,UITouchPhaseBegan))return NO;
+  // Cross the framework's drag threshold promptly; subsequent motion uses the configured speed.
+  dy=dy<0?MIN(dy,-24):MAX(dy,24);
+  MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"Flutter %@ 指针起始（实际页面位移待验证）",NSStringFromClass(c.class)]);
+ }
+ MangoFlutterTouchSample *sample=mangoFlutterSample;sample.previous=sample.point;sample.point=CGPointMake(sample.point.x,sample.point.y+dy);
+ if(sample.point.y<CGRectGetMinY(host.bounds)+25||sample.point.y>CGRectGetMaxY(host.bounds)-25){
+  BOOL ok=MangoFlutterDeliver(c,sample,UITouchPhaseCancelled);mangoFlutterSample=nil;mangoFlutterController=nil;return ok;
+ }
+ return MangoFlutterDeliver(c,sample,UITouchPhaseMoved);
+}
 static BOOL MangoCustomCanStep(UIView *v){
  if(MangoCGFloatMethod(v,NSSelectorFromString(@"scrollBy:"),@encode(BOOL)))return YES;
- id e=MangoCoreEngine(v);CGFloat offset=0;return MangoEngineOffset(e,&offset)&&MangoCGFloatMethod(e,NSSelectorFromString(@"setOffset:"),@encode(void));
+ id e=MangoCoreEngine(v);CGFloat offset=0;return (MangoEngineOffset(e,&offset)&&MangoCGFloatMethod(e,NSSelectorFromString(@"setOffset:"),@encode(void)))||MangoVoidObjectMethod(e,NSSelectorFromString(@"handlePan:"))||MangoFlutterDispatchSelector(MangoFlutterOwner(v))!=NULL;
 }
 static NSString *MangoCustomMethodReport(id obj){
- if(!obj)return @"无";NSMutableArray *a=[NSMutableArray array];for(Class c=[obj class];c&&c!=NSObject.class;c=class_getSuperclass(c)){unsigned int n=0;Method *methods=class_copyMethodList(c,&n);for(unsigned int j=0;j<n&&a.count<20;j++){NSString *name=NSStringFromSelector(method_getName(methods[j]));NSString *low=name.lowercaseString;if([low containsString:@"scroll"]||[low containsString:@"offset"]||[low containsString:@"accessibility"]||[low containsString:@"pan"])[a addObject:name];}free(methods);if(c==UIView.class)break;}return [NSString stringWithFormat:@"%@: %@",NSStringFromClass([obj class]),[a componentsJoinedByString:@","]];
+ if(!obj)return @"无";NSMutableArray *a=[NSMutableArray array];for(Class c=[obj class];c&&c!=NSObject.class;c=class_getSuperclass(c)){unsigned int n=0;Method *methods=class_copyMethodList(c,&n);for(unsigned int j=0;j<n&&a.count<20;j++){NSString *name=NSStringFromSelector(method_getName(methods[j]));NSString *low=name.lowercaseString;if([low containsString:@"scroll"]||[low containsString:@"offset"]||[low containsString:@"accessibility"]||[low containsString:@"pan"]||[low containsString:@"touch"])[a addObject:name];}free(methods);if(c==UIView.class)break;}return [NSString stringWithFormat:@"%@: %@",NSStringFromClass([obj class]),[a componentsJoinedByString:@","]];
 }
 static NSArray *MangoCustomAXNodes(UIView *host){
  NSMutableArray *q=[NSMutableArray arrayWithObject:host],*nodes=[NSMutableArray array];NSHashTable *seen=[NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];NSUInteger n=0;
@@ -1800,7 +1949,7 @@ static BOOL MangoCustomStep(UIView *v,CGFloat delta,BOOL paged){
  if(!v||!MangoVisibleOnPage(v)||MangoEditingSurface(v))return NO;
  @try{
  if(!paged&&MangoCGFloatMethod(v,NSSelectorFromString(@"scrollBy:"),@encode(BOOL))){SEL sel=NSSelectorFromString(@"scrollBy:");NSInvocation *call=[NSInvocation invocationWithMethodSignature:[v methodSignatureForSelector:sel]];call.target=v;call.selector=sel;[call setArgument:&delta atIndex:2];[call invoke];BOOL ok=NO;[call getReturnValue:&ok];if(mangoCustomSteps++==0||!ok)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"CoreList scrollBy delta=%.2f accepted=%d",delta,ok]);return ok;}
- if(!paged){id e=mangoCustomEngine?:MangoCoreEngine(v);CGFloat before=0,after=0;SEL sel=NSSelectorFromString(@"setOffset:");if(!MangoEngineOffset(e,&before)||!MangoCGFloatMethod(e,sel,@encode(void)))return NO;CGFloat target=before+delta;NSInvocation *call=[NSInvocation invocationWithMethodSignature:[e methodSignatureForSelector:sel]];call.target=e;call.selector=sel;[call setArgument:&target atIndex:2];[call invoke];BOOL read=MangoEngineOffset(e,&after);BOOL moved=read&&fabs(after-before)>.01;if(mangoCustomSteps++==0||!moved)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"CoreList offset %.2f → %.2f target %.2f moved=%d",before,after,target,moved]);return moved;}
+ if(!paged){id e=mangoCustomEngine?:MangoCoreEngine(v);CGFloat before=0,after=0;SEL sel=NSSelectorFromString(@"setOffset:");if(!MangoEngineOffset(e,&before)||!MangoCGFloatMethod(e,sel,@encode(void))){if(MangoVoidObjectMethod(e,NSSelectorFromString(@"handlePan:")))return MangoCorePanStep(v,e,delta);return MangoFlutterStep(v,delta);}CGFloat target=before+delta;NSInvocation *call=[NSInvocation invocationWithMethodSignature:[e methodSignatureForSelector:sel]];call.target=e;call.selector=sel;[call setArgument:&target atIndex:2];[call invoke];BOOL read=MangoEngineOffset(e,&after);BOOL moved=read&&fabs(after-before)>.01;if(mangoCustomSteps++==0||!moved)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"CoreList offset %.2f → %.2f target %.2f moved=%d",before,after,target,moved]);return moved;}
  UIAccessibilityScrollDirection dir=delta>0?UIAccessibilityScrollDirectionDown:UIAccessibilityScrollDirectionUp;
  id lastAX=mangoCustomAX;BOOL ok=NO;NSString *which=nil;
  if(lastAX){ok=[lastAX accessibilityScroll:dir];if(ok)which=NSStringFromClass([lastAX class]);}
@@ -1812,9 +1961,9 @@ static UIScrollView *MangoTGFind(UIWindow *w){
  if(!w)return nil;NSUInteger count=0;CGFloat score=0;UIScrollView *best=nil;NSMutableArray *rows=[NSMutableArray array];
  BOOL wx=[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.tencent.xin"];
  UIView *page=MangoPageView(w);
- if(wx&&page&&page!=w&&!MangoQuickPanelView(page))MangoTGScan(page,0,&count,rows,&best,&score);
- if(!best)MangoTGScan(w,0,&count,rows,&best,&score);
- if((wx||MangoTelegramProcess())&&!best){for(UIWindow *other in w.windowScene.windows){if(other==w||other.hidden||other.alpha<.01||other.windowLevel!=UIWindowLevelNormal)continue;UIView *front=MangoPageView(other);if(!front||MangoQuickPanelView(front))continue;MangoTGScan(front,0,&count,rows,&best,&score);}}
+ if(wx&&page&&!MangoQuickPanelView(page))MangoTGScan(page,0,&count,rows,&best,&score);
+ if(!best&&!wx)MangoTGScan(w,0,&count,rows,&best,&score);
+ if(MangoTelegramProcess()&&!best){for(UIWindow *other in w.windowScene.windows){if(other==w||other.hidden||other.alpha<.01||other.windowLevel!=UIWindowLevelNormal)continue;UIView *front=MangoPageView(other);if(!front||MangoQuickPanelView(front))continue;MangoTGScan(front,0,&count,rows,&best,&score);}}
  mangoTGProbe=[NSString stringWithFormat:@"页面 %@ · 扫描 %lu 个视图 · 选中 %@\n%@",NSStringFromClass(page.class),(unsigned long)count,best?NSStringFromClass(best.class):@"无",[rows componentsJoinedByString:@"\n"]];
  return best;
 }
@@ -3389,7 +3538,7 @@ static void MangoCareShow(UIWindow *w){
  MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:nil];banner.contentView.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];
  banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.center=MangoCareCenter(safe,banner.bounds.size,1);banner.layer.cornerRadius=style==2?35:style==1?30:28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=banner.bounds;gradient.colors=style==1?@[(id)[UIColor colorWithRed:1 green:.99 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.98 green:.78 blue:.93 alpha:.75].CGColor]:style==2?@[(id)UIColor.whiteColor.CGColor,(id)[UIColor colorWithRed:1 green:.85 blue:.92 alpha:.65].CGColor]:@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[banner.contentView.layer insertSublayer:gradient atIndex:0];
- NSDictionary *media=[d objectForKey:@"MangoCareMedia"];NSInteger photo=[d integerForKey:@"MangoCarePhoto"];
+ NSDictionary *media=[d objectForKey:@"MangoCareMedia"];NSInteger photo=MangoCareResolvedPhoto(YES);
  if([media isKindOfClass:NSDictionary.class]||photo>0){
   UIImageView *bg=[[UIImageView alloc]initWithFrame:banner.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.userInteractionEnabled=NO;[banner.contentView addSubview:bg];
   if(MangoMemoIsVideo(media))MangoMemoVideoIn(bg,media);else{__weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=media?MangoMemoThumbnail(media,800):MangoMemoBuiltinPhoto((NSUInteger)photo-1);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=im;});});}
@@ -3458,9 +3607,9 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
 - (BOOL)startCustom:(UIView *)host direction:(CGFloat)sign{
  if(!host||!host.window||MangoEditingWindow(host.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];if(![c[@"enabled"] boolValue]||m<0||m==3||m>4)return NO;
- BOOL paged=!MangoCustomCanStep(host);stop();mangoCustomHost=host;mangoCustomPaged=paged;direction=sign;speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));mode=paged?1:0;startedAt=CACurrentMediaTime();mangoCustomLast=startedAt;mangoCustomNext=startedAt+.12;mangoCustomEngine=MangoCoreEngine(host);MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(host));if(mangoCustomEngine)MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(mangoCustomEngine));
+ BOOL paged=!MangoCustomCanStep(host);stop();mangoCustomHost=host;mangoCustomPaged=paged;direction=sign;speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));interval=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));mode=paged?1:0;startedAt=CACurrentMediaTime();mangoCustomLast=startedAt;mangoCustomNext=startedAt+.12;mangoCustomEngine=MangoCoreEngine(host);MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(host));if(mangoCustomEngine)MangoDiagEvent(@"通用滚动",MangoCustomMethodReport(mangoCustomEngine));UIViewController *flutter=MangoFlutterOwner(host);if(MangoWechatProcess())MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"Flutter owner=%@ pointerDispatch=%d · %@",flutter?NSStringFromClass(flutter.class):@"无",MangoFlutterDispatchSelector(flutter)!=NULL,MangoCustomMethodReport(flutter)]);
  mangoDisplayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];[mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
- mangoGestureStatus=[NSString stringWithFormat:@"自定义容器 %@ · %@",NSStringFromClass(host.class),paged?@"辅助滚动首步待执行":@"连续接口签名匹配，待位移验证"];MangoDiagEvent(@"通用滚动",mangoGestureStatus);return YES;
+ mangoGestureStatus=[NSString stringWithFormat:@"自定义容器 %@ · %@",NSStringFromClass(host.class),paged?@"辅助滚动首步待执行":@"连续接口签名匹配，实际位移待验证"];MangoDiagEvent(@"通用滚动",mangoGestureStatus);return YES;
 }
 - (BOOL)startIn:(UIScrollView *)v axisX:(BOOL)axisX direction:(CGFloat)sign velocity:(CGFloat)velocity{
  if(MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
@@ -3532,7 +3681,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
 }
 - (void)tick:(CADisplayLink *)s{
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){MangoSuspendForeground();return;}
- if(mangoCustomHost){UIView *host=mangoCustomHost;UIWindow *w=host.window;if(!w||!MangoVisibleOnPage(host)||MangoEditingWindow(w)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){stop();mangoGestureStatus=@"自定义页面离开或原生菜单保护";return;}MangoCareTick(s.timestamp,w);if(s.timestamp<mangoCustomNext)return;CGFloat dt=MIN(.1,MAX(.01,s.timestamp-mangoCustomLast));mangoCustomLast=s.timestamp;mangoCustomNext=s.timestamp+(mangoCustomPaged?interval:0);if(!MangoCustomStep(host,direction*(mangoCustomPaged?1:speed*dt),mangoCustomPaged)){mangoGestureStatus=@"自定义滚动接口不可用或已到边界";MangoDiagEvent(@"通用滚动",mangoGestureStatus);stop();}return;}
+ if(mangoCustomHost){UIView *host=mangoCustomHost;UIWindow *w=host.window;if(!w||!MangoVisibleOnPage(host)||MangoEditingWindow(w)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){stop();mangoGestureStatus=@"自定义页面离开或原生菜单保护";return;}if(s.timestamp>=mangoFrontCheck){mangoFrontCheck=s.timestamp+.25;if(!MangoHostFrontPoint(host,NULL)){stop();mangoGestureStatus=@"自定义容器已被其他页面覆盖";return;}}MangoCareTick(s.timestamp,w);if(s.timestamp<mangoCustomNext)return;CGFloat dt=MIN(.1,MAX(.01,s.timestamp-mangoCustomLast));mangoCustomLast=s.timestamp;mangoCustomNext=s.timestamp+(mangoCustomPaged?interval:0);if(!MangoCustomStep(host,direction*(mangoCustomPaged?1:speed*dt),mangoCustomPaged)){mangoGestureStatus=@"自定义滚动接口不可用或已到边界";MangoDiagEvent(@"通用滚动",mangoGestureStatus);stop();}return;}
  if(mangoSharePendingToken){
   if(mangoSharePendingToken==mangoShareProbeGeneration&&MangoShareReady()&&CACurrentMediaTime()<mangoSharePendingUntil)return;
   mangoSharePendingToken=0;mangoSharePendingUntil=0;mangoShareProbeGeneration++;
@@ -5158,7 +5307,7 @@ static BOOL MangoRectValid(CGRect r){
  panel.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.64 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"1.1beta12.65 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
@@ -5536,7 +5685,7 @@ static void MangoInstallTT(void){
 %end
 %ctor{
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
- if(!bid||(!MangoDesktopProcess()&&![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]))return;
+ if(!bid||(!MangoDesktopProcess()&&(![NSBundle.mainBundle.bundlePath.pathExtension.lowercaseString isEqualToString:@"app"]||!NSClassFromString(@"UIApplication"))))return;
  if(MangoDesktopProcess()){MangoInstallNoticeStart();%init(MangoDesktopPulse);}
  if(!MangoDesktopProcess()){
   driver=[MangoScrollDriver new]; %init; if(MangoShareFeatureEnabled&&MangoDouyin()){ %init(MangoShareGesture); } MangoInstallTT();MangoInstallAWE();

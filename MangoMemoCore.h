@@ -4,9 +4,9 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "MangoMemoPhotos.generated.h"
-static const NSUInteger MangoMemoPhotoCount=28;
-static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔",@"樱花少女",@"海边舞影",@"花冠女孩",@"窗边时光",@"星灯少女",@"和服花语",@"花间微笑",@"荷花清影",@"花环时光",@"金色晨光"];}
-static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1};return i<MangoMemoPhotoCount?categories[i]:-1;}
+static const NSUInteger MangoMemoPhotoCount=33;
+static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔",@"樱花少女",@"海边舞影",@"花冠女孩",@"窗边时光",@"星灯少女",@"和服花语",@"花间微笑",@"荷花清影",@"花环时光",@"金色晨光",@"山湖清镜",@"冰川碧湖",@"春日暮光",@"冬日山影",@"优胜美地"];}
+static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1,0,0,2,2,0};return i<MangoMemoPhotoCount?categories[i]:-1;}
 static __weak UIView *mangoReminderBanner;
 static NSMutableArray<NSString *> *mangoMemoTestQueue;
 static BOOL mangoMemoPreviewOpen=NO,mangoMemoSettingsOpen=NO,mangoMemoFileShareOpen=NO;
@@ -231,7 +231,7 @@ static BOOL MangoMemoDeleteIDs(NSSet<NSString *> *ids,NSString *expectedRoot){
  NSMutableArray *keep=[NSMutableArray array],*removed=[NSMutableArray array];
  NSMutableSet *keepAttachments=[NSMutableSet set];
  for(id raw in items){
-  if([raw isKindOfClass:NSDictionary.class]&&[ids containsObject:raw[@"id"]]){[removed addObject:raw];[data removeObjectForKey:[@"MangoMemoDelivered." stringByAppendingString:raw[@"id"]]];}
+  if([raw isKindOfClass:NSDictionary.class]&&[ids containsObject:raw[@"id"]]){[removed addObject:raw];[data removeObjectForKey:[@"MangoMemoDelivered." stringByAppendingString:raw[@"id"]]];[data removeObjectForKey:[@"MangoMemoRandom." stringByAppendingString:raw[@"id"]]];}
   else{[keep addObject:raw];if([raw isKindOfClass:NSDictionary.class])for(NSDictionary *a in MangoMemoAttachments(raw))if([a[@"id"] isKindOfClass:NSString.class])[keepAttachments addObject:a[@"id"]];}
  }
  data[@"MangoMemoItems"]=keep;
@@ -319,7 +319,38 @@ static NSArray *MangoMemoThemeColors(NSInteger theme){
 static NSDictionary *MangoMemoSelectedMedia(NSDictionary *m){
  NSInteger im=MangoMemoImageMode(m);if(!im)return nil;id ident=m[im==1?@"previewAttachmentID":@"contentAttachmentID"];for(NSDictionary *a in MangoMemoAttachments(m))if(ident&&[a[@"id"] isEqual:ident])return a;return nil;
 }
-static NSInteger MangoMemoSelectedPhoto(NSDictionary *m){NSInteger im=MangoMemoImageMode(m);return im?[m[im==1?@"previewPhoto":@"contentPhoto"] integerValue]:-1;}
+static NSInteger MangoRandomPick(NSInteger previous){
+ NSInteger n=(NSInteger)MangoMemoPhotoCount;if(n<=1)return 1;
+ if(previous>=1&&previous<=n){NSInteger p=1+(NSInteger)arc4random_uniform((uint32_t)(n-1));return p>=previous?p+1:p;}
+ return 1+(NSInteger)arc4random_uniform((uint32_t)n);
+}
+static BOOL MangoValidPhoto(NSInteger p){return p>=1&&p<=(NSInteger)MangoMemoPhotoCount;}
+static BOOL MangoMemoRandomMode(NSDictionary *m){NSInteger im=MangoMemoImageMode(m);return im&&!MangoMemoSelectedMedia(m)&&[m[im==1?@"previewPhoto":@"contentPhoto"] integerValue]<=0;}
+static NSInteger MangoMemoRandomPhoto(NSDictionary *m,BOOL show){
+ NSInteger resolved=[m[@"MangoResolvedPhoto"] integerValue];if(MangoValidPhoto(resolved))return resolved;
+ NSString *ident=m[@"id"];if(!ident.length)return -1;
+ NSString *key=[@"MangoMemoRandom." stringByAppendingString:ident],*token=m[@"randomToken"]?:@"legacy";
+ MangoCareStore *d=[MangoCareStore shared];id raw=[d objectForKey:key];NSDictionary *record=[raw isKindOfClass:NSDictionary.class]&&[raw[@"token"] isEqual:token]?raw:nil;
+ NSInteger photo=[record[@"photo"] integerValue];BOOL shown=[record[@"shown"] boolValue];
+ if(!MangoValidPhoto(photo)){photo=[m[@"randomPick"] integerValue];if(!MangoValidPhoto(photo))photo=MangoRandomPick(0);shown=NO;}
+ if(show&&shown)photo=MangoRandomPick(photo);
+ // Draft selections carry a token and a pick; rendering a draft never replaces an existing saved selection.
+ if(show||(!record&&!m[@"randomPick"]))[d setObject:@{@"token":token,@"photo":@(photo),@"shown":@(show||shown)} forKey:key];
+ return photo;
+}
+static NSInteger MangoMemoSelectedPhoto(NSDictionary *m){
+ NSInteger im=MangoMemoImageMode(m);if(!im||MangoMemoSelectedMedia(m))return -1;
+ NSInteger p=[m[im==1?@"previewPhoto":@"contentPhoto"] integerValue];return MangoValidPhoto(p)?p:MangoMemoRandomPhoto(m,NO);
+}
+static BOOL MangoCareRandomMode(void){MangoCareStore *d=[MangoCareStore shared];id p=[d objectForKey:@"MangoCarePhoto"];return p&&[p integerValue]==0&&![d objectForKey:@"MangoCareMedia"];}
+static NSInteger MangoCareResolvedPhoto(BOOL show){
+ MangoCareStore *d=[MangoCareStore shared];if(!MangoCareRandomMode())return [d integerForKey:@"MangoCarePhoto"];
+ NSInteger p=[d integerForKey:@"MangoCareRandomPick"];BOOL shown=[d boolForKey:@"MangoCareRandomShown"];
+ if(!MangoValidPhoto(p)){p=MangoRandomPick(0);shown=NO;}
+ else if(show&&shown)p=MangoRandomPick(p);
+ if(show||!MangoValidPhoto([d integerForKey:@"MangoCareRandomPick"])){[d setInteger:p forKey:@"MangoCareRandomPick"];[d setBool:show||shown forKey:@"MangoCareRandomShown"];}
+ return p;
+}
 static UIImage *MangoMemoMediaThumb(NSDictionary *a,NSInteger photo){
  if(MangoMemoIsVideo(a)){NSURL *u=MangoMemoURL(a);if(!u)return nil;AVURLAsset *asset=[AVURLAsset URLAssetWithURL:u options:nil];AVAssetImageGenerator *gen=[AVAssetImageGenerator assetImageGeneratorWithAsset:asset];gen.appliesPreferredTrackTransform=YES;gen.maximumSize=CGSizeMake(200,200);CGImageRef cg=[gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:nil];UIImage *im=cg?[UIImage imageWithCGImage:cg]:nil;if(cg)CGImageRelease(cg);return im;}
  if(a)return MangoMemoThumbnail(a,200);return photo>0&&photo<=(NSInteger)MangoMemoPhotoCount?MangoMemoBuiltinPhoto((NSUInteger)photo-1):nil;
@@ -513,15 +544,15 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem];close.frame=CGRectMake(width-35,3,32,30);[close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];close.tintColor=[UIColor colorWithRed:.65 green:.29 blue:.43 alpha:1];close.tag=i;close.accessibilityIdentifier=@"MangoMemoClose";[close addTarget:banner action:@selector(closeCard:) forControlEvents:UIControlEventTouchUpInside];[card.contentView addSubview:close];
  CGFloat y=banner.theme==1?44:31,inner=width-20;
  NSArray *allAttachments=MangoMemoAttachments(m);
- id preference=m[@"previewPhoto"];NSInteger selected=[preference integerValue];
+ 
  NSDictionary *album=nil,*contentAlbum=nil;NSMutableArray *visibleAttachments=[NSMutableArray array];
  for(NSDictionary *att in allAttachments){if([att[@"id"] isEqual:m[@"previewAttachmentID"]])album=att;if([att[@"id"] isEqual:m[@"contentAttachmentID"]])contentAlbum=att;if(![att[@"imageOnly"] boolValue]) [visibleAttachments addObject:att];}
- NSInteger imageMode=MangoMemoImageMode(m);BOOL contentOn=imageMode==2;NSInteger contentChoice=[m[@"contentPhoto"] integerValue];
+ NSInteger imageMode=MangoMemoImageMode(m);BOOL contentOn=imageMode==2;
  if(contentOn&&contentAlbum)[visibleAttachments removeObject:contentAlbum];
  NSArray *attachments=visibleAttachments;
  BOOL backgroundOn=imageMode==1;
  if(backgroundOn){
- NSUInteger pick=selected>=1&&selected<=(NSInteger)MangoMemoPhotoCount?(NSUInteger)(selected-1):arc4random_uniform((uint32_t)MangoMemoPhotoCount);
+ NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
  UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=banner.theme==2?1:.76;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
  __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?MangoMemoThumbnail(album,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
@@ -544,7 +575,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  if(contentOn){
   CGFloat h=MIN(banner.theme==2?150:120,avail),iw=(MangoMemoIsVideo(contentAlbum)||banner.theme==2)?inner:MIN(inner,h);
   UIImageView *iv=[[UIImageView alloc]initWithFrame:CGRectMake((inner-iw)/2,0,iw,h)];iv.contentMode=UIViewContentModeScaleAspectFill;iv.clipsToBounds=YES;iv.layer.cornerRadius=banner.theme==1?4:12;if(banner.theme==1){iv.layer.borderColor=UIColor.whiteColor.CGColor;iv.layer.borderWidth=4;}[files addSubview:iv];
-  NSUInteger pick=contentChoice>=1&&contentChoice<=(NSInteger)MangoMemoPhotoCount?(NSUInteger)(contentChoice-1):arc4random_uniform((uint32_t)MangoMemoPhotoCount);
+  NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
   __weak UIImageView *weakIV=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=contentAlbum?MangoMemoThumbnail(contentAlbum,800):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakIV.image=im;});});
   if(MangoMemoIsVideo(contentAlbum)){iv.contentMode=UIViewContentModeScaleAspectFit;iv.backgroundColor=[UIColor colorWithWhite:1 alpha:.20];MangoMemoVideoIn(iv,contentAlbum);UIButton *video=[UIButton buttonWithType:UIButtonTypeSystem];video.frame=iv.frame;[video setImage:[UIImage systemImageNamed:@"play.circle.fill"] forState:UIControlStateNormal];video.tintColor=UIColor.whiteColor;__weak UIWindow *vw=w;[video addAction:[UIAction actionWithHandler:^(UIAction *a){MangoMemoOpenVideo(vw,contentAlbum);}] forControlEvents:UIControlEventTouchUpInside];[files addSubview:video];}
   fy=h+4;
@@ -560,6 +591,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  if(!w||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||mangoMemoSettingsOpen||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat extra=items.count>1?40:0;NSInteger theme=MangoMemoTheme();CGFloat width=MIN(theme==1?244:theme==2?232:218,safe.size.width-85),height=MIN(theme==1?190:theme==2?258:220,safe.size.height-35-extra);if(width<130||height<130)return NO;
+ NSMutableArray *resolved=[NSMutableArray arrayWithCapacity:items.count];for(NSDictionary *m in items){NSMutableDictionary *copy=[m mutableCopy];if(MangoMemoRandomMode(m))copy[@"MangoResolvedPhoto"]=@(MangoMemoRandomPhoto(m,YES));[resolved addObject:copy];}items=resolved;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
  MangoMemoBanner *banner=[MangoMemoBanner new];banner.heldTouches=[NSHashTable weakObjectsHashTable];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;banner.theme=theme;
  CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-extra-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height+extra);
