@@ -398,7 +398,7 @@ static char MangoMemoMediaPreviewKey;
 - (void)layoutReminderPinned{
  if(!self.reminderPinned)return;CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
  CGFloat width=MAX(1,MIN(350,safe.size.width-24)-36-MangoReturnRailWidth);
- CGFloat h=[self.reminderPinned systemLayoutSizeFittingSize:CGSizeMake(width,UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutFittingSizeLevel].height;
+ CGFloat h=[self.reminderPinned systemLayoutSizeFittingSize:CGSizeMake(width,UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
  CGFloat top=58+h+4;if(fabs(self.reminderScrollTop.constant-top)>.5)self.reminderScrollTop.constant=top;self.fixedHeaderHeight=top;
 }
 - (void)styleTestButton:(UIButton *)b{
