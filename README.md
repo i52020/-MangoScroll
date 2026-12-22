@@ -1,4 +1,4 @@
-# MangoScroll 2.0.13
+# MangoScroll 2.0.14
 
 ### 2.0.6
 
@@ -426,3 +426,9 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - Added home-only panel auto-close timer, presets and custom duration.
 - Task video preview uses its existing presenter when available; records missing files and AVPlayer failures. Added local contrast backing for reminder text.
 - Full system-wide control-panel migration, quick return and full ten-theme/scroll acceptance remain pending; this build does not claim device validation.
+
+
+## 2.0.14
+- SpringBoard owns the floating launcher and both desktop and app control panel roots; app-specific settings and explicit actions target the app captured on opening, with expiring local commands and acknowledgement. No local App control panel is created. Actual cross-process overlay visibility and keyboard behavior need device tests.
+- Added independent native back button for supported injected foreground apps, with safe refusal at root or ambiguous controls, drag and local position. Non-injected apps cannot receive commands; no bypass.
+- Added page request/show logs and recovery of parent on failed child presentation, native input key handling, modest card enlargement, stronger waves/halo/burst, and overshoot safety guard. Existing preview, shared diagnostics and panel close timer retained. Full theme visual quality, native navigation coverage and scrolling behavior require device validation.

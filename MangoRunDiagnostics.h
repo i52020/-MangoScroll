@@ -64,6 +64,7 @@ static void MangoDiagEvent(NSString *module,NSString *event){
  if(!event.length)return;
  BOOL edge=[module isEqualToString:@"芒果悬浮"];
  if([module isEqualToString:@"状态栏观察"]||[module isEqualToString:@"列表布局"]||[module isEqualToString:@"列表手势"])return;
+ if([module isEqualToString:@"通用滚动"]&&([event hasPrefix:@"CoreList 有效位移"]||[event hasPrefix:@"Flutter moved=1"]))return;
  // Keep state transitions, not individual keyboard/animation coordinates.
  if(edge&&[event hasPrefix:@"按钮#"]){
   NSRange frame=[event rangeOfString:@" frame="],window=[event rangeOfString:@" · 窗口" options:NSBackwardsSearch];
@@ -71,7 +72,7 @@ static void MangoDiagEvent(NSString *module,NSString *event){
  }
  static NSMutableDictionary<NSString *,NSNumber *> *last; if(!last)last=[NSMutableDictionary new];
  CFTimeInterval now=CACurrentMediaTime();NSString *key=[NSString stringWithFormat:@"%@:%@",module,event];
- if(last[key]&&now-last[key].doubleValue<(edge?3.0:1.0))return;
+ if(last[key]&&now-last[key].doubleValue<(edge?6.0:2.0))return;
  if(last.count>240)[last removeAllObjects];last[key]=@(now);
  static NSDateFormatter *fmt;if(!fmt){fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"yyyy-MM-dd HH:mm:ss.SSS";}
  NSString *safe=[[event componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];if(safe.length>1000)safe=[safe substringToIndex:1000];

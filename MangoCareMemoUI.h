@@ -154,7 +154,7 @@ static char MangoMemoMediaPreviewKey;
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
 - (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=mangoVideoControlSource?:self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
-- (void)go:(NSInteger)p{if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
+- (void)go:(NSInteger)p{MangoDiagEvent(@"页面跳转",[NSString stringWithFormat:@"页面 %ld → %ld",(long)self.page,(long)p]);if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
 - (void)finishMemoManager:(NSString *)reason{
  if(!self.memoManager||self.managerFinished)return;
  self.managerFinished=YES;
@@ -169,7 +169,7 @@ static char MangoMemoMediaPreviewKey;
  if(parent&&parent.page==5&&!parent.closing)[parent render];
 }
 - (void)viewDidAppear:(BOOL)animated{
- [super viewDidAppear:animated];
+ [super viewDidAppear:animated];MangoDiagEvent(@"页面跳转",[NSString stringWithFormat:@"页面 %ld 已显示 · %@",(long)self.page,MangoDiagWindow(self.view.window)]);
  if(self.memoManager&&mangoManagerActive==self&&mangoManagerPhase==1){
   mangoManagerPhase=2;MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 已显示 · %@",self.managerDiagnosticID,MangoDiagWindow(self.view.window)]);
  }
@@ -189,6 +189,7 @@ static char MangoMemoMediaPreviewKey;
 - (void)dealloc{
  if(self.memoManager)MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 销毁",self.managerDiagnosticID?:@"—"]);
 }
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{if(self.independentClose&&!self.presentedViewController&&!self.presentingViewController){self.independentClose();if(completion)completion();return;}[super dismissViewControllerAnimated:animated completion:completion];}
 - (void)closePanel{
  if(self.closing){if(self.memoManager)MangoDiagEvent(@"防重入",@"拦截重复关闭");return;}
  if(!self.memoManager&&mangoManagerActive&&mangoManagerActive.managerParent==self){MangoDiagEvent(@"防重入",@"管理窗口活动时拦截父窗口关闭");return;}
@@ -237,7 +238,7 @@ static char MangoMemoMediaPreviewKey;
 - (void)navReturn{
  if(self.imports){[self error:@"附件正在导入，请稍后返回。"];return;}
  switch(self.page){
-  case 0:case 5:if(self.memoManager){[self closePanel];break;}if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
+  case 0:case 5:if(self.memoManager||self.parentCard){[self closePanel];break;}if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
   case 1:[self go:0];break;case 2:case 3:[self go:1];break;case 4:[self go:2];break;
   case 6:[self cancelMemo];break;case 7:[self go:5];break;case 8:case 11:case 12:[self go:6];break;
   case 13:[self go:0];break;case 10:if(self.diagnosticText.length)[self closePanel];else [self go:self.settingsEntry?20:9];break;case 21:[self go:20];break;case 22:[self go:21];break;
@@ -412,8 +413,8 @@ static char MangoMemoMediaPreviewKey;
  CGFloat top=58+h+4;if(fabs(self.reminderScrollTop.constant-top)>.5)self.reminderScrollTop.constant=top;self.fixedHeaderHeight=top;
 }
 - (void)styleTestButton:(UIButton *)b{
- b.backgroundColor=[UIColor colorWithRed:.76 green:.23 blue:.47 alpha:1];b.layer.cornerRadius=14;b.layer.borderWidth=.8;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.9].CGColor;[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];[b setTitle:@"测试" forState:UIControlStateNormal];
- b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];[b setImage:[UIImage systemImageNamed:@"play.circle" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;[b.widthAnchor constraintEqualToConstant:self.page==0?72:88].active=YES;
+ b.backgroundColor=[UIColor colorWithRed:.76 green:.23 blue:.47 alpha:1];b.layer.cornerRadius=14;b.layer.borderWidth=.8;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.9].CGColor;[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];[b setTitle:@"立即测试" forState:UIControlStateNormal];
+ b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];[b setImage:[UIImage systemImageNamed:@"play.circle" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;[b.widthAnchor constraintEqualToConstant:self.page==0?88:94].active=YES;
  [b addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *v=(UIButton *)a.sender;if(!UIAccessibilityIsReduceMotionEnabled())[UIView animateWithDuration:.10 animations:^{v.transform=CGAffineTransformMakeScale(.95,.95);}];}] forControlEvents:UIControlEventTouchDown];
  [b addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *v=(UIButton *)a.sender;[[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleSoft] impactOccurred];[UIView animateWithDuration:.23 delay:0 usingSpringWithDamping:.7 initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState animations:^{v.transform=CGAffineTransformIdentity;} completion:nil];}] forControlEvents:UIControlEventTouchUpInside];
  [b addAction:[UIAction actionWithHandler:^(UIAction *a){((UIButton *)a.sender).transform=CGAffineTransformIdentity;}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
@@ -467,7 +468,7 @@ static char MangoMemoMediaPreviewKey;
  MangoCareStore *d=[MangoCareStore shared];__weak typeof(self) ws=self;
  if(self.page==9){
   [self header:@"" sub:nil];for(UIView *v in self.stack.arrangedSubviews.copy){[self.stack removeArrangedSubview:v];[v removeFromSuperview];}
-  self.stack.spacing=12;
+  self.stack.spacing=10;
   UIColor *accent=[UIColor colorWithRed:.77 green:.27 blue:.48 alpha:1];
   UILabel *brand=[self caption:@"🥭"];brand.font=[UIFont systemFontOfSize:30];brand.textAlignment=NSTextAlignmentCenter;[brand.widthAnchor constraintEqualToConstant:46].active=YES;
   UILabel *title=[self caption:@"芒果自动滑动"];title.font=[UIFont systemFontOfSize:19 weight:UIFontWeightBold];
@@ -487,7 +488,7 @@ static char MangoMemoMediaPreviewKey;
    [tile addAction:[UIAction actionWithHandler:^(UIAction *a){[ws go:page];}] forControlEvents:UIControlEventTouchUpInside];[tiles addObject:tile];
   }
   [self row:tiles];MangoOrdinaryCapsule *ordinary=[MangoOrdinaryCapsule new];[ordinary refreshState];
-  UIView *ordinaryRow=MangoOrdinaryCapsuleRow(ordinary);[ordinaryRow.widthAnchor constraintEqualToConstant:128].active=YES;UIView *spacer=top.arrangedSubviews.lastObject;[top removeArrangedSubview:spacer];[spacer removeFromSuperview];[titles setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[top addArrangedSubview:ordinaryRow];UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[[UIImage systemImageNamed:@"waveform.path.ecg"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];diagnostic.tintColor=accent;diagnostic.backgroundColor=[UIColor colorWithWhite:1 alpha:.56];[self.stack addArrangedSubview:diagnostic];
+  UIView *ordinaryRow=MangoOrdinaryCapsuleRow(ordinary);[ordinaryRow.widthAnchor constraintEqualToConstant:128].active=YES;UIView *spacer=top.arrangedSubviews.lastObject;[top removeArrangedSubview:spacer];[spacer removeFromSuperview];[titles setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];[top addArrangedSubview:ordinaryRow];UIButton *diagnostic=[self button:@"诊断信息  ›" selected:NO block:^{[ws go:10];}];[diagnostic setImage:[[UIImage systemImageNamed:@"waveform.path.ecg"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];diagnostic.tintColor=accent;diagnostic.backgroundColor=[UIColor colorWithWhite:1 alpha:.56];[self.stack addArrangedSubview:diagnostic];[self switchRow:@"全局快捷返回" on:![d boolForKey:@"MangoGlobalBackOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoGlobalBackOff"];}];
  }else if(self.page==20){
   [self header:@"芒果悬浮功能" sub:@"MANGO · 与悬浮面板共用设置"];
   BOOL edgeLeft=[d boolForKey:@"MangoEdgeLeft"];UILabel *sideLabel=[self caption:edgeLeft?@"‹ 芒果悬浮 · 左侧":@"芒果悬浮 · 右侧 ›"];sideLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];UISwitch *sideSwitch=[MangoGlassToggle new];sideSwitch.on=edgeLeft;[sideSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];sideSwitch.accessibilityLabel=@"悬浮位置";sideSwitch.accessibilityValue=edgeLeft?@"左侧":@"右侧";__weak UILabel *weakSideLabel=sideLabel;
@@ -519,7 +520,7 @@ static char MangoMemoMediaPreviewKey;
   [self.stack addArrangedSubview:[self caption:@"滚动模式、手势灵敏度与应用勾选仍可在系统设置的应用管理中调整。"]];
  
  }else if(self.page==10){
-  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"2.0.13 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];
+  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"2.0.14 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];
   info=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
   [self header:@"运行诊断" sub:@"仅显示运行状态，不包含备忘录正文"];
   UIButton *copy=[UIButton buttonWithType:UIButtonTypeCustom];copy.backgroundColor=[UIColor colorWithRed:.98 green:.61 blue:.77 alpha:1];copy.layer.cornerRadius=13;copy.layer.cornerCurve=kCACornerCurveContinuous;[copy.heightAnchor constraintEqualToConstant:38].active=YES;copy.accessibilityLabel=@"复制诊断";
@@ -528,7 +529,7 @@ static char MangoMemoMediaPreviewKey;
   __weak UIButton *weakCopy=copy;__weak UIImageView *weakIcon=copyIcon;__weak UILabel *weakText=copyText;UIColor *base=copy.backgroundColor,*down=[UIColor colorWithRed:.94 green:.48 blue:.68 alpha:1];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.09 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=down;b.transform=CGAffineTransformMakeScale(.96,.96);} completion:nil];}] forControlEvents:UIControlEventTouchDown];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.15 animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;}];}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
-  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"2.0.13 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];NSUInteger generation=++ws.copyGeneration;
+  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"2.0.14 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];NSUInteger generation=++ws.copyGeneration;
   [UIView performWithoutAnimation:^{weakIcon.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];weakText.text=@"复制成功";b.accessibilityLabel=@"复制成功";[b layoutIfNeeded];}];[UIView animateWithDuration:.24 delay:0 usingSpringWithDamping:.67 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;} completion:nil];
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(ws.copyGeneration!=generation)return;weakText.text=@"复制诊断";weakIcon.image=[UIImage systemImageNamed:@"doc.on.doc"];});}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:copy];
   [self addButton:@"详细诊断 · 复制最近240条" block:^{UIPasteboard.generalPasteboard.string=MangoDiagSharedHistory(YES);[ws error:@"详细诊断已复制。"];}];
