@@ -80,6 +80,26 @@ static void MangoDiagEvent(NSString *module,NSString *event){
  if(!mangoDiagEvents)mangoDiagEvents=[NSMutableArray arrayWithCapacity:60];[mangoDiagEvents addObject:line];if(mangoDiagEvents.count>60)[mangoDiagEvents removeObjectAtIndex:0];
  dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(line,NO);});
 }
+
+static NSObject *MangoDiagWatchLock(void){static NSObject *lock;static dispatch_once_t once;dispatch_once(&once,^{lock=[NSObject new];});return lock;}
+static CFTimeInterval mangoDiagPulseTime=0;
+static BOOL mangoDiagPanelVisible=NO,mangoDiagStalled=NO;
+static NSString *mangoDiagPanelIdentity;
+static void MangoDiagWatchPulse(BOOL visible,NSString *identity){
+ BOOL recovered=NO;@synchronized(MangoDiagWatchLock()){recovered=mangoDiagStalled;mangoDiagStalled=NO;mangoDiagPulseTime=CACurrentMediaTime();mangoDiagPanelVisible=visible;mangoDiagPanelIdentity=[identity copy];}
+ if(recovered)MangoDiagEvent(@"性能",@"主线程恢复响应");
+}
+static void MangoDiagWatchStart(void){
+ static dispatch_source_t timer;static dispatch_once_t once;dispatch_once(&once,^{
+  timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),NSEC_PER_SEC,200*NSEC_PER_MSEC);
+  dispatch_source_set_event_handler(timer,^{
+   NSString *identity=nil;double elapsed=0;BOOL report=NO;
+   @synchronized(MangoDiagWatchLock()){elapsed=CACurrentMediaTime()-mangoDiagPulseTime;if(mangoDiagPanelVisible&&mangoDiagPulseTime>0&&elapsed>2.5&&!mangoDiagStalled){mangoDiagStalled=YES;identity=mangoDiagPanelIdentity;report=YES;}}
+   if(report){NSDateFormatter *fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"yyyy-MM-dd HH:mm:ss.SSS";NSString *line=[NSString stringWithFormat:@"%@ com.apple.springboard[%d] [性能] 主线程心跳超时 %.1fs · 面板#%@",[fmt stringFromDate:NSDate.date],getpid(),elapsed,identity?:@"—"];dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(line,NO);});}
+  });dispatch_resume(timer);
+ });
+}
+
 static NSString *MangoDiagWindow(UIWindow *w){
  if(!w)return @"窗口未知";
  UIStatusBarManager *sb=w.windowScene.statusBarManager;
