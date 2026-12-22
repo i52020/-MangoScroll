@@ -1,4 +1,4 @@
-# MangoScroll 2.0.8
+# MangoScroll 2.0.9
 
 ### 2.0.6
 
@@ -389,3 +389,10 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 ### 2.0.8
 - 首轮修复：执行模式显式持久化，手动换页启动诊断，CoreList 可见行无进展保护，Flutter 触摸生命周期调整，卡片布局与拖动、幻雾波浪效果，同场景全局会话及桌面回退优化。
 - 跨进程全局面板持续显示、Flutter 实际位移和全部实机兼容性仍需验证；不将接口调用或 CI 成功视为实机验收。
+
+
+### 2.0.9
+- Generalize native interaction protection, including QQ transient menus.
+- Douyin native swipe diagnostics and current-feed identity recovery.
+- Four-direction native range clamp and stop lock; bounded custom gestures, signed CoreList progress checks; unverifiable custom containers stop conservatively.
+- Preserve local control instance on inactive scenes and elapsed shared reminder timing. Cross-process continuous system overlay rendering remains unimplemented.

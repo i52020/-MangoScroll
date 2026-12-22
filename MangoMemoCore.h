@@ -479,7 +479,7 @@ static BOOL MangoMemoSessionSave(NSDictionary *s){return [s writeToFile:MangoMem
 @property(nonatomic,strong) NSHashTable<UITouch *> *heldTouches;
 @end
 @implementation MangoMemoBanner
-- (NSDictionary *)memoPayload{return @{@"id":self.sessionID?:@"",@"owner":MangoMemoSessionOwner(),@"items":self.items?:@[],@"theme":@(self.theme),@"remaining":@(MAX(0,self.remaining)),@"index":@(self.index),@"expanded":@(self.expanded),@"offset":@(self.expandedScroll.contentOffset.y),@"stamp":@(CACurrentMediaTime())};}
+- (NSDictionary *)memoPayload{return @{@"id":self.sessionID?:@"",@"owner":MangoMemoSessionOwner(),@"items":self.items?:@[],@"theme":@(self.theme),@"remaining":@(MAX(0,self.remaining)),@"index":@(self.index),@"expanded":@(self.expanded),@"hold":@(self.expanded||self.heldTouches.count>0||mangoMemoPreviewOpen||mangoMemoFileShareOpen),@"offset":@(self.expandedScroll.contentOffset.y),@"stamp":@(CACurrentMediaTime())};}
 - (void)publishMemoSession{if(!self.sessionID.length||self.closing)return;int fd=MangoMemoSessionLock();if(fd<0)return;NSDictionary *s=[NSDictionary dictionaryWithContentsOfFile:MangoMemoSessionPath()];if([s[@"id"] isEqual:self.sessionID]&&[s[@"owner"] isEqual:MangoMemoSessionOwner()])MangoMemoSessionSave([self memoPayload]);MangoMemoSessionUnlock(fd);self.sessionWrite=CACurrentMediaTime();}
 - (void)clearMemoSession{if(!self.sessionID.length)return;int fd=MangoMemoSessionLock();if(fd<0)return;NSDictionary *s=[NSDictionary dictionaryWithContentsOfFile:MangoMemoSessionPath()];if([s[@"id"] isEqual:self.sessionID]&&[s[@"owner"] isEqual:MangoMemoSessionOwner()])[NSFileManager.defaultManager removeItemAtPath:MangoMemoSessionPath() error:nil];MangoMemoSessionUnlock(fd);}
 - (void)close{
@@ -747,7 +747,7 @@ static void MangoMemoResumeGlobal(UIWindow *w,BOOL front){
  if(local&&[s[@"id"] isEqual:local.sessionID]&&[s[@"owner"] isEqual:MangoMemoSessionOwner()]&&local.window&&!local.window.hidden&&local.window.windowScene==w.windowScene){MangoMemoSessionUnlock(fd);return;}
  if(local)MangoMemoDetachSession(NO);
  if(mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||MangoControlSettingsBlocks()){MangoMemoSessionUnlock(fd);return;}
- NSMutableDictionary *p=[s mutableCopy];p[@"owner"]=MangoMemoSessionOwner();p[@"stamp"]=@(CACurrentMediaTime());mangoMemoResumeSession=p;BOOL shown=MangoMemoShow(w,p[@"items"]);mangoMemoResumeSession=nil;if(shown){MangoMemoSessionSave(p);MangoDiagEvent(@"备忘录提醒",@"全局会话接续 · 不重新触发提醒");}MangoMemoSessionUnlock(fd);
+ NSMutableDictionary *p=[s mutableCopy];CFTimeInterval now=CACurrentMediaTime(),stamp=[s[@"stamp"] doubleValue];double remaining=[s[@"remaining"] doubleValue];if(![s[@"hold"] boolValue]&&![s[@"expanded"] boolValue]&&stamp>0&&now>=stamp)remaining-=now-stamp;if(remaining<=0){[NSFileManager.defaultManager removeItemAtPath:MangoMemoSessionPath() error:nil];MangoMemoSessionUnlock(fd);return;}p[@"remaining"]=@(remaining);p[@"owner"]=MangoMemoSessionOwner();p[@"stamp"]=@(now);mangoMemoResumeSession=p;BOOL shown=MangoMemoShow(w,p[@"items"]);mangoMemoResumeSession=nil;if(shown){MangoMemoSessionSave(p);MangoDiagEvent(@"备忘录提醒",@"全局会话接续 · 不重新触发提醒");}MangoMemoSessionUnlock(fd);
 }
 static void MangoMemoStartTest(void){mangoMemoTestQueue=[NSMutableArray arrayWithObject:@"all"];mangoMemoNextCheck=0;}
 // Atomically claim due reminders in the same shared store lock used by CRUD.

@@ -98,7 +98,7 @@ static void MangoCareClockDeliver(void){
    if(owns&&[mangoCareClosedID isEqual:sid]){[s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;}
    if(same&&owns&&!local.closing){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;if([a[@"manual"] boolValue])p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);return;}
    if(local.sessionID.length)MangoCareDetachLocal();
-   double stamp=[a[@"stamp"] doubleValue],remaining=[a[@"remaining"] doubleValue];if(![a[@"hold"] boolValue])remaining-=MIN(.5,MAX(0,now-stamp));
+   double stamp=[a[@"stamp"] doubleValue],remaining=[a[@"remaining"] doubleValue];if(![a[@"hold"] boolValue])remaining-=MAX(0,now-stamp);
    if(remaining<=0||stamp>now||(![a[@"hold"] boolValue]&&now-stamp>120)){[s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;}
    if(mangoReminderBanner.superview)return;
    NSMutableDictionary *payload=[a mutableCopy];payload[@"remaining"]=@(remaining);mangoCareResumePayload=payload;mangoCareScheduledShow=YES;
