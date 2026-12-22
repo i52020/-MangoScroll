@@ -87,6 +87,7 @@ jobs:
           SCHEME: ${{ matrix.scheme }}
         run: |
           set -euo pipefail
+          chmod 755 layout/DEBIAN/postinst layout/DEBIAN/postrm
           if [ "$SCHEME" = rootless ]; then
             sed -i '' 's|<string>/var/mobile/Library/Preferences/com.mango.scroll.carememo</string>|<string>/var/jb/var/mobile/Library/Preferences/com.mango.scroll.carememo</string>|' layout/Library/libSandy/com.mango.scroll.carememo.plist
           fi
