@@ -616,7 +616,13 @@ static char MangoMemoMediaPreviewKey;
   UIButton *sourceRow=[self button:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[source]] selected:NO block:^{weakChoices.hidden=!weakChoices.hidden;}];__weak UIButton *weakSource=sourceRow;
   [self.stack addArrangedSubview:sourceRow];[self.stack addArrangedSubview:choices];
   for(NSInteger j=0;j<3;j++){[choices addArrangedSubview:[self button:sources[j] selected:j==source block:^{id saved=[d access:@"MangoCareSource" value:@(j) write:YES];if(![saved isEqual:@(j)]){[ws error:@"文案来源保存失败，请重试。"];return;}[weakSource setTitle:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[j]] forState:UIControlStateNormal];for(NSUInteger k=0;k<weakChoices.arrangedSubviews.count;k++)weakChoices.arrangedSubviews[k].backgroundColor=k==(NSUInteger)j?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[ws pink];weakChoices.hidden=YES;}]];}
-  self.careRows=[UIStackView new];self.careRows.axis=UILayoutConstraintAxisVertical;self.careRows.spacing=5;[self.stack addArrangedSubview:self.careRows];[self refreshCareRows];
+self.careBuiltinsExpanded = NO;
+
+self.careRows = [UIStackView new];
+self.careRows.axis = UILayoutConstraintAxisVertical;
+self.careRows.spacing = 5;
+[self.stack addArrangedSubview:self.careRows];
+[self refreshCareRows];
   [self row:@[[self button:@"恢复默认" selected:NO block:^{[d removeObjectForKey:@"MangoCareTitle"];[d removeObjectForKey:@"MangoCareSource"];[d removeObjectForKey:@"MangoCareBuiltins"];[d removeObjectForKey:@"MangoCareBuiltinsV2"];ws.careTitleField.text=@"小芒关心你";[weakSource setTitle:@"文案来源 · 内置文案  ⌄" forState:UIControlStateNormal];weakChoices.hidden=YES;for(NSUInteger k=0;k<weakChoices.arrangedSubviews.count;k++)weakChoices.arrangedSubviews[k].backgroundColor=k==0?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[ws pink];if(ws.editBuiltins)[ws clearCareEditor];[ws refreshCareRows];}],[self button:@"测试" selected:NO block:^{UIWindow *w=mangoVideoControlSource?:ws.targetWindow?:ws.view.window;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;[ws.view endEditing:YES];if(MangoVideoControlOwns(ws.view.window))[(MangoVideoControlWindow *)ws.view.window restoreInputKey];[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];}]]];
  }else if(self.page==13){
  [self header:@"关心卡片媒体" sub:@"内置照片与备忘录共用 · 相册视频静音"];
