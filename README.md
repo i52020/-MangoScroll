@@ -1,6 +1,15 @@
-# MangoScroll 2.0.17
+# MangoScroll 2.0.18
 
-### 2.0.17
+### 2.0.18 follow-up
+
+- In-place care message and built-in background refresh; preserve actual attachments and care clock.
+- Glass countdown settings with compact choice rows and selected-state feedback.
+- Separate Douyin current-work clock from raw offset boundary; native table next-row path; 1s confirmed instant-ad label without added dwell.
+- Recent app touch for visible XM split host; semantic App Store close and scoped editorial-modal fallback.
+- CoreList stable row motion sampling; Flutter visible native descendant and deeper accessibility geometry. Device validation required; no blind scrolling when motion is unverified.
+
+
+### 2.0.18
 
 - Compact-window geometry and focus diagnostics, explicit top-corner close control, navigation-touch protection. External split-host behavior requires device validation.
 - Douyin transient feed boundary rebind and instant-ad HUD suppression; Flutter screen-space motion sampling, CoreList earlier damping stop, scoped ChatGPT media protection.
@@ -456,7 +465,7 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - 需实机验证首次启动、分屏返回、Flutter 位移、60/120Hz 流畅性以及全部界面。
 
 
-## 2.0.17
+## 2.0.18
 
 - 基于已通过双架构编译的 2.0.15，将快捷返回合并至芒果悬浮：同一 SpringBoard 玻璃外壳，上部打开面板，下部返回上一页；关闭快捷返回后恢复原尺寸与可见规则。
 - 合并时收纳 28×72pt，展开 48×84pt，共用拖动、键盘避让和左右位置记忆，独立触控与颜色反馈，不再创建独立返回窗口。
