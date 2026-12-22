@@ -87,7 +87,7 @@ static void MangoCareClockDeliver(void){
  BOOL desktop=MangoDesktopProcess();
  if(desktop){BOOL home=MangoDesktopVisible()&&[snapshot[@"front"] isEqual:@"home"];BOOL fallback=MangoCareIsApp(snapshot[@"front"])&&[mangoFallbackFront isEqual:snapshot[@"front"]]&&mangoFallbackWindow&&!mangoFallbackWindow.hidden;if(!home&&!fallback){if(MangoCareLocal().sessionID.length)MangoCareClockSuspend();return;}}
  else if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||![snapshot[@"front"] isEqual:NSBundle.mainBundle.bundleIdentifier]){if(MangoCareLocal().sessionID.length)MangoCareClockSuspend();return;}
- UIWindow *w=desktop&&MangoCareIsApp(snapshot[@"front"])?mangoFallbackWindow:MangoContentWindow();if(!w||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return;
+ UIWindow *w=desktop&&mangoFallbackWindow&&!mangoFallbackWindow.hidden?mangoFallbackWindow:MangoContentWindow();if(!w||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return;
  int fd=MangoCareClockLock();if(fd<0)return;
  @try{
   NSMutableDictionary *s=[[NSDictionary dictionaryWithContentsOfFile:MangoCareClockPath()] mutableCopy];NSDictionary *cfg=MangoCareClockSettings();
@@ -118,7 +118,7 @@ static void MangoCareClockDeliver(void){
 static void MangoCareClockPulse(void){
  if(MangoDesktopProcess())MangoCareClockAdvance();
  NSDictionary *state=MangoCareClockState();NSString *front=state[@"front"];BOOL desktop=MangoDesktopProcess(),home=desktop&&MangoDesktopVisible()&&[front isEqual:@"home"];BOOL app=!desktop&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&[front isEqual:NSBundle.mainBundle.bundleIdentifier];BOOL fallback=desktop&&MangoCareIsApp(front)&&[mangoFallbackFront isEqual:front]&&mangoFallbackWindow&&!mangoFallbackWindow.hidden;
- MangoMemoResumeGlobal(fallback?mangoFallbackWindow:MangoContentWindow(),home||app||fallback);
+ MangoMemoResumeGlobal(desktop&&mangoFallbackWindow&&!mangoFallbackWindow.hidden?mangoFallbackWindow:MangoContentWindow(),home||app||fallback);
  MangoCareBanner *local=MangoCareLocal();if(local&&!local.sessionID.length&&!local.closing&&(home||app||fallback)){int fd=MangoCareClockLock();if(fd>=0){NSMutableDictionary *s=[MangoCareClockState() mutableCopy];if(s&&!s[@"activeCard"]){local.sessionID=NSUUID.UUID.UUIDString;NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=MangoCareOwner();p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);}flock(fd,LOCK_UN);close(fd);}}
  MangoCareClockDeliver();
 }

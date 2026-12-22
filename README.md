@@ -1,4 +1,4 @@
-# MangoScroll 2.0.7
+# MangoScroll 2.0.8
 
 ### 2.0.6
 
@@ -384,3 +384,8 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - CoreList 位移衰减保护；相册单张浏览页试验性智能切换，默认关闭。
 - 关心/备忘录卡片预览统一，展开隐藏倒计时，关心卡片循环与按钮布局。
 - 私有页面适配仍需实机验证。
+
+
+### 2.0.8
+- 首轮修复：执行模式显式持久化，手动换页启动诊断，CoreList 可见行无进展保护，Flutter 触摸生命周期调整，卡片布局与拖动、幻雾波浪效果，同场景全局会话及桌面回退优化。
+- 跨进程全局面板持续显示、Flutter 实际位移和全部实机兼容性仍需验证；不将接口调用或 CI 成功视为实机验收。
