@@ -260,7 +260,8 @@ static BOOL MangoBlankIcon(UIImage *image){
  // Settings is a known visible system application, not an internal service.
  if(!byID[@"com.apple.Preferences"])byID[@"com.apple.Preferences"]=@{@"id":@"com.apple.Preferences",@"name":@"设置"};
  // Do not reintroduce filtered or uninstalled apps from saved settings.
- self.mangoApps=[[byID allValues] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedStandardCompare:)]]];
+ if(!byID[@"com.apple.mobileslideshow"])byID[@"com.apple.mobileslideshow"]=@{@"id":@"com.apple.mobileslideshow",@"name":@"照片 · 系统相册"};
+  self.mangoApps=[[byID allValues] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedStandardCompare:)]]];
 }
 - (NSUInteger)mangoEnabledCount{
  NSUInteger n=0;
@@ -306,7 +307,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  2.0.18", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  2.0.19", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -426,7 +427,7 @@ static BOOL MangoBlankIcon(UIImage *image){
    c.imageView.image=[UIImage systemImageNamed:@[all?@"minus.circle.fill":@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"plus.circle.fill"][p.row]];
   }
   else if(p.section==3&&p.row==3){c.textLabel.text=@"运行诊断";c.detailTextLabel.text=@"备用入口 · 复制本机关键事件";c.imageView.image=[UIImage systemImageNamed:@"stethoscope"];}
-   else if(p.section==3){c.textLabel.text=@[@"开发者：果妹",@"当前版本：2.0.18",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+   else if(p.section==3){c.textLabel.text=@[@"开发者：果妹",@"当前版本：2.0.19",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==2&&p.row==0){NSUInteger enabled=[self mangoEnabledCount];c.textLabel.text=self.mangoAppsExpanded?@"收起应用列表":@"展开应用列表";c.detailTextLabel.text=[NSString stringWithFormat:@"共 %lu 个 · 已启用 %lu 个",(unsigned long)self.mangoApps.count,(unsigned long)enabled];c.imageView.image=MangoDisclosureImage(self.mangoAppsExpanded);c.accessoryType=UITableViewCellAccessoryNone;}
   else if(p.section==2&&p.row>0&&p.row-1<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row-1];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
@@ -441,10 +442,11 @@ static BOOL MangoBlankIcon(UIImage *image){
  NSArray *symbols=@[@"power",@"rectangle.stack",@"speedometer",@"timer",@"hand.draw"];
  c.textLabel.text=titles[p.row];c.imageView.image=[UIImage systemImageNamed:symbols[p.row]];
  if(p.row==0){UISwitch *sw=[MangoGlassToggle new];sw.enabled=MangoPrefsPluginOn();sw.on=[d[@"enabled"] boolValue];[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+ else if(p.row==1&&[self.mangoBid isEqualToString:@"com.apple.mobileslideshow"]){c.textLabel.text=@"相册智能翻页";id value=MangoPrefsAppOption(self.mangoBid,@"photoSmart",nil);c.detailTextLabel.text=(!value||[value boolValue])?@"已开启":@"已关闭";}
  else if(p.row==1&&[self.mangoBid isEqualToString:@"com.ss.iphone.ugc.Aweme"]&&[d[@"mode"] integerValue]!=3)c.detailTextLabel.text=@"智能切换（消息 / 视频）";
  else if(p.row==1)c.detailTextLabel.text=@[@"连续滚动",@"定时翻页",@"智能滚动",@"原生模式",@"看完再滑"][MAX(0,MIN(4,[d[@"mode"] integerValue]))];
  else if(p.row==2)c.detailTextLabel.text=[NSString stringWithFormat:@"%@ pt/s",d[@"speed"]];
- else if(p.row==3)c.detailTextLabel.text=[NSString stringWithFormat:@"%@ 秒",d[@"interval"]];
+ else if(p.row==3){id value=[self.mangoBid isEqual:@"com.apple.mobileslideshow"]?(MangoPrefsAppOption(self.mangoBid,@"photoInterval",nil)?:@5):d[@"interval"];c.detailTextLabel.text=[NSString stringWithFormat:@"%@ 秒",value];if([self.mangoBid isEqual:@"com.apple.mobileslideshow"])c.textLabel.text=@"照片停留时间";}
  else c.detailTextLabel.text=[d[@"sensitivity"] description];
  if(!MangoPrefsPluginOn()){c.contentView.alpha=.45;c.selectionStyle=UITableViewCellSelectionStyleNone;}
  return c;
@@ -585,6 +587,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  }
  if(p.section==0){[self mangoBack];return;}if(p.row==0)return;
  NSString *bid=[self.mangoBid copy];__weak typeof(self) weakSelf=self;
+ if([bid isEqual:@"com.apple.mobileslideshow"]&&(p.row==1||p.row==3)){NSMutableDictionary *request=[@{@"apps":self.mangoApps?:@[],@"photoDirect":@YES} mutableCopy];[[NSNotificationCenter defaultCenter] postNotificationName:@"MangoScroll.OpenSettings" object:self userInfo:@{@"request":request}];if([request[@"handled"] boolValue])return;}
  if(p.row==1){
   UIAlertController *a=[UIAlertController alertControllerWithTitle:@"滚动模式" message:nil preferredStyle:UIAlertControllerStyleAlert];
   if([bid isEqualToString:@"com.ss.iphone.ugc.Aweme"]){

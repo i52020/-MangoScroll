@@ -29,7 +29,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"2.0.18"
+#define MANGO_INSTALL_VERSION @"2.0.19"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -454,7 +454,8 @@ static BOOL MangoOrdinaryAllowed(void);
 static BOOL MangoPluginEnabled(void);
 static BOOL MangoAdInstant(void){id v=MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"ad");return !v||[v boolValue];}
 static BOOL MangoPhotosProcess(void){return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];}
-static BOOL MangoPhotosEnabled(void){return MangoPhotosProcess()&&[MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"photoSmart") boolValue];}
+static BOOL MangoPhotoOptionEnabled(NSString *bid){id v=MangoAppOption(bid,@"photoSmart");return !v||[v boolValue];}
+static BOOL MangoPhotosEnabled(void){return MangoPhotosProcess()&&MangoPhotoOptionEnabled(NSBundle.mainBundle.bundleIdentifier);}
 static BOOL MangoWatchEnabled(void){id v=MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"watch");return !v||[v boolValue];}
 // Countdown uses the same verified sample as the automatic paging decision.
 // It never invents a duration from elapsed wall-clock time for ordinary video.
@@ -1787,6 +1788,7 @@ static BOOL MangoProtectedMediaClass(id obj,NSString *bid){
  if(!obj)return NO;NSString *n=NSStringFromClass([obj class]).lowercaseString;
  if([obj isKindOfClass:UIImagePickerController.class]||[n containsString:@"phpickerviewcontroller"]||[n containsString:@"photopicker"]||[n containsString:@"mangolocalvideopreview"]||[n containsString:@"mangomemoimagepreview"])return YES;
  if(MangoImageEditClass(obj))return YES;
+ if([bid isEqualToString:@"com.tencent.xin"])for(NSString *key in @[@"imagecrop",@"photocrop",@"imageadjust",@"photoadjust",@"imagepaint",@"photopaint",@"imagegraffiti",@"photograffiti",@"imagemosaic",@"photomosaic",@"imageclipping",@"photoediting",@"imageediting",@"imagedoodle",@"photodoodle",@"imageedit",@"photoedit",@"imageeditor",@"photoeditor",@"mmediting",@"mmcrop",@"mmgraffiti",@"mmdoodle",@"mmmosaic",@"wccrop",@"wcimageedit",@"wcphotoedit",@"wcpictureedit",@"imageedittool",@"imageeditcanvas"])if([n containsString:key])return YES;
  if([bid isEqualToString:@"com.openai.chat"]){for(NSString *key in @[@"attachmentcarousel",@"attachmentpreview",@"imagecarousel",@"imagegallery",@"imageviewer",@"imagepreview",@"photopreview",@"mediaattachment",@"mediagallery",@"uploadpreview",@"imagezoom",@"quicklook"])if([n containsString:key])return YES;}
  for(NSString *key in @[@"imagepreviewcontroller",@"imagepreviewviewcontroller",@"imagebrowsercontroller",@"imageviewercontroller",@"photopreviewcontroller",@"photopreviewviewcontroller",@"photoviewercontroller",@"photobrowsercontroller",@"picturepreviewcontroller",@"picturebrowsercontroller",@"mediapreviewcontroller",@"mediaeditorcontroller",@"qlpreviewcontroller",@"attachmentpreviewcontroller",@"qqimagepreview",@"qqphotobrowser",@"photoeditingcontroller",@"imagecropcontroller"])if([n containsString:key])return YES;
  if([bid isEqualToString:@"com.apple.mobileslideshow"]){
@@ -1803,6 +1805,12 @@ static BOOL MangoProtectedMediaClass(id obj,NSString *bid){
 }
 static BOOL MangoProtectedMediaView(UIView *v){
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
+ if(MangoPhotosEnabled()){
+  BOOL oneUp=NO,blocked=NO;
+  for(UIResponder *r=v;r;r=r.nextResponder){if(MangoImageEditClass(r)){blocked=YES;break;}if(MangoPhotosOneUp(r))oneUp=YES;if([r isKindOfClass:UIWindow.class])break;}
+  for(UIView *a=v;a;a=a.superview){if(MangoImageEditClass(a)){blocked=YES;break;}if(MangoPhotosOneUp(a))oneUp=YES;if([a isKindOfClass:UIScrollView.class]&&((UIScrollView *)a).zoomScale>1.02)blocked=YES;}
+  if(blocked)return YES;if(oneUp)return NO;
+ }
  for(UIResponder *r=v;r;r=r.nextResponder)if(MangoProtectedMediaClass(r,bid))return YES;
  for(UIView *p=v;p;p=p.superview)if(MangoProtectedMediaClass(p,bid))return YES;
  return NO;
@@ -1810,8 +1818,14 @@ static BOOL MangoProtectedMediaView(UIView *v){
 static BOOL MangoProtectedMediaWindow(UIWindow *w){
  if(!w)return NO;
  UIView *page=MangoPageView(w);
+ if(MangoPhotosEnabled()){
+  BOOL oneUp=NO;for(UIViewController *vc=w.rootViewController;vc;){if(MangoImageEditClass(vc))return YES;if(MangoPhotosOneUp(vc))oneUp=YES;UIViewController *next=vc.presentedViewController?:([vc isKindOfClass:UINavigationController.class]?((UINavigationController *)vc).visibleViewController:([vc isKindOfClass:UITabBarController.class]?((UITabBarController *)vc).selectedViewController:nil));if(next==vc)break;vc=next;}
+  UIView *center=[w hitTest:CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMidY(w.bounds)) withEvent:nil];for(UIResponder *r=center;r;r=r.nextResponder){if(MangoImageEditClass(r))return YES;if(MangoPhotosOneUp(r))oneUp=YES;if([r isKindOfClass:UIWindow.class])break;}
+  if(oneUp&&center&&!MangoProtectedMediaView(center))return NO;
+ }
  if(MangoProtectedMediaView(page))return YES;
  
+ if(MangoWechatProcess()&&page){NSMutableArray *q=[NSMutableArray arrayWithObject:page];NSUInteger count=0;while(q.count&&count++<420){UIView *v=q.firstObject;[q removeObjectAtIndex:0];if(v.hidden||v.alpha<.05||v.window!=w||!CGRectIntersectsRect([v convertRect:v.bounds toView:w],w.bounds))continue;if(MangoProtectedMediaClass(v,NSBundle.mainBundle.bundleIdentifier))return YES;[q addObjectsFromArray:v.subviews];}}
  // Only visible foreground hit paths; no scanning of offscreen feed cells.
  for(NSNumber *x in @[@.2,@.5,@.8])for(NSNumber *y in @[@.25,@.5,@.75]){
  UIView *hit=[w hitTest:CGPointMake(CGRectGetMinX(w.bounds)+w.bounds.size.width*x.doubleValue,CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue) withEvent:nil];if(MangoProtectedMediaView(hit))return YES;
@@ -2278,6 +2292,11 @@ static BOOL MangoPhotosPager(UIScrollView *v){
  if(!v.pagingEnabled&&![n containsString:@"paging"]&&![n containsString:@"oneup"]&&![v isKindOfClass:UICollectionView.class])return NO;
  if([v isKindOfClass:UICollectionView.class]){UIView *cell=MangoPhotosCenterCell(v);if(!cell||cell.bounds.size.width<v.bounds.size.width*.7)return NO;}return MangoPhotosAsset(v)!=nil;
 }
+static UIScrollView *MangoPhotosFindPager(UIWindow *w,UIView *hit){
+ if(!MangoPhotosEnabled()||!w)return nil;
+ for(UIView *v=hit;v&&v!=w;v=v.superview)if([v isKindOfClass:UIScrollView.class]&&MangoPhotosPager((UIScrollView *)v))return (UIScrollView *)v;
+ UIView *page=MangoPageView(w);NSMutableArray *q=[NSMutableArray arrayWithObject:page?:w];NSUInteger count=0;UIScrollView *best=nil;CGFloat area=0;while(q.count&&count++<550){UIView *v=q.firstObject;[q removeObjectAtIndex:0];if(v.hidden||v.alpha<.05||v.window!=w)continue;if([v isKindOfClass:UIScrollView.class]&&MangoPhotosPager((UIScrollView *)v)){CGFloat size=v.bounds.size.width*v.bounds.size.height;if(size>area){best=(UIScrollView *)v;area=size;}}[q addObjectsFromArray:v.subviews];}return best;
+}
 static BOOL MangoCommentSurface(UIScrollView *v){
  if(!v||!v.window)return NO;
  for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;
@@ -2332,7 +2351,6 @@ static BOOL MangoGridSurface(UIScrollView *v){
  if(!v.window||MangoDYWorkFeed(v))return NO;
  if(MangoDouyin()&&[NSStringFromClass(v.class) isEqualToString:@"LynxListContainerView"]&&v.bounds.size.width>=v.window.bounds.size.width*.55&&v.bounds.size.height>=v.window.bounds.size.height*.40){
  for(UIView *p=v.superview;p;p=p.superview){NSString *n=NSStringFromClass(p.class);if([n containsString:@"AWEFeedViewCell"]||[n containsString:@"AWEAwemeDetailTableViewCell"])return NO;}return YES;}
- if(!axisX&&sign>0&&MangoDouyin()&&[v isKindOfClass:UITableView.class]){NSIndexPath *next=MangoDYNextTableRow(v);if(next){@try{[(UITableView *)v scrollToRowAtIndexPath:next atScrollPosition:UITableViewScrollPositionMiddle animated:YES];return YES;}@catch(NSException *e){}}return NO;}
  if(![v isKindOfClass:UICollectionView.class])return NO;
  UICollectionView *cv=(UICollectionView *)v;CGFloat width=cv.bounds.size.width;
  if(width<100)return NO;
@@ -2627,6 +2645,7 @@ static NSIndexPath *MangoDYNextTableRow(UIScrollView *v){
  if(!MangoDouyin()||![v isKindOfClass:UITableView.class]||!MangoDYWorkFeed(v))return nil;UITableView *table=(UITableView *)v;@try{NSIndexPath *ip=[table indexPathForRowAtPoint:CGPointMake(CGRectGetMidX(table.bounds),CGRectGetMidY(table.bounds))];if(!ip)return nil;NSInteger section=ip.section,row=ip.row+1;while(section<table.numberOfSections&&row>=[table numberOfRowsInSection:section]){section++;row=0;}if(section<table.numberOfSections&&row<[table numberOfRowsInSection:section])return [NSIndexPath indexPathForRow:row inSection:section];}@catch(NSException *e){}return nil;
 }
 static BOOL MangoAdvanceCollection(UIScrollView *v, BOOL axisX, CGFloat sign){
+ if(!axisX&&sign>0&&MangoDouyin()&&[v isKindOfClass:UITableView.class]){NSIndexPath *next=MangoDYNextTableRow(v);if(next){@try{[(UITableView *)v scrollToRowAtIndexPath:next atScrollPosition:UITableViewScrollPositionMiddle animated:YES];return YES;}@catch(NSException *e){}}return NO;}
  if(![v isKindOfClass:UICollectionView.class])return NO;
  UICollectionView *cv=(UICollectionView *)v;
  @try{
@@ -4277,6 +4296,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
  if(!MangoOrdinaryAllowed())return NO;
  UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page)||MangoProtectedMediaWindow(window))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
+ if(MangoPhotosProcess()){UIScrollView *pager=MangoPhotosFindPager(window,nil);if(!pager){MangoDiagEvent(@"相册翻页",@"显式启动未识别单张浏览容器");return NO;}return [self startIn:pager axisX:YES direction:1 velocity:150];}
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
  UIScrollView *list=MangoForegroundList(window);if(list&&!MangoDYMediaSurface(candidate))candidate=list;else if(!candidate)candidate=MangoKSForegroundFeed(window);
  if(MangoDouyin()&&MangoShareReady()){
@@ -4348,7 +4368,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
   mangoShareStatus=@"未确认分享面板，继续自动切换";
   mangoShareAvailability=@"分享入口未确认，已结束本次检查";
  }
- if(MangoProtectedMediaWindow(active.window)||MangoWechatSelectionWindow(active.window)){stop();mangoGestureStatus=@"图片/视频预览或编辑保护：已停止";MangoDiagEvent(@"媒体保护",@"进入预览/编辑，停止自动滑动");return;}
+ if(MangoProtectedMediaWindow(active.window)||MangoWechatSelectionWindow(active.window)){MangoSlideCancelPending();mangoManualContinuation=nil;gestureGeneration++;mangoGestureAllowed=NO;stop();mangoGestureStatus=@"图片/视频预览或编辑保护：已停止";MangoDiagEvent(@"媒体保护",@"进入预览/编辑，停止自动滑动");return;}
  if(MangoEditingWindow(active.window)){MangoSlideFreeze();MangoSlideCancelPending();stop();mangoGestureStatus=@"文字/编辑保护 · 已停止";return;}
  if(MangoMemoInteractionActive()||MangoControlSettingsBlocks()||mangoMemoPreviewOpen||mangoMemoFileShareOpen){last=0;nextPage=s.timestamp+interval;MangoHUDHide();return;}
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
@@ -4498,10 +4518,10 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  if((inspect||MangoDouyin()||MangoKuaishou())&&fabs(d.y)>=(inspect?8:18)&&fabs(d.y)>=1.15*fabs(d.x)){axisX=NO;distance=d.y;other=d.x;velocity=vel.y;ultra=YES;} // vertical intent only; do not relax horizontal or tap gestures
  if(ultra){
   if(fabs(distance)<(sensitivity>=4.5?1.5:2.0)||fabs(distance)<fabs(other))return;
- }else if(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity){if(inspect)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"手势阈值未通过 d=%.1f v=%.1f other=%.1f axis=%@ sensitivity=%.1f",distance,velocity,other,axisX?@"横":@"纵",sensitivity]);return;}
+ }else if(!MangoPhotosProcess()&&(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)){if(inspect)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"手势阈值未通过 d=%.1f v=%.1f other=%.1f axis=%@ sensitivity=%.1f",distance,velocity,other,axisX?@"横":@"纵",sensitivity]);return;}
  UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
  if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
- if(axisX&&MangoNavigationCarousel(candidate)){mangoGestureAllowed=NO;stop();mangoGestureStatus=@"横向导航 · 不触发自动滑动";return;}
+ if(axisX&&!MangoPhotosProcess()&&MangoNavigationCarousel(candidate)){mangoGestureAllowed=NO;stop();mangoGestureStatus=@"横向导航 · 不触发自动滑动";return;}
  if(!candidate&&!axisX&&(MangoTelegramProcess()||MangoWechatProcess()))candidate=MangoTGFind(window);
  if(!axisX&&!MangoDYMediaSurface(candidate)){UIScrollView *list=MangoForegroundList(window);UIScrollView *feed=MangoKuaishou()?MangoKSForegroundFeed(window):nil;if(feed&&!MangoCommentSurface(list))candidate=feed;else if(list)candidate=list;}
  if(MangoBlockedComment(candidate)){stop();mangoGestureAllowed=NO;mangoGestureStatus=@"评论区保护";return;}
@@ -4511,7 +4531,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  }
  if(MangoDouyin()&&!MangoDYMediaSurface(candidate)&&!axisX&&(!candidate||(!MangoGridSurface(candidate)&&!MangoDouyinMessageSurface(candidate)))){UIScrollView *owner=MangoWatchFeedOwner(mangoTouchView,window)?:MangoWatchFeedOwner(candidate,window);if(!owner&&(!candidate||MangoDouyinFeedSurface(candidate)))owner=MangoWatchFeedAtCenter(window);if(owner)candidate=owner;}
  if(MangoWechatProcess()&&!axisX&&(!candidate||!usable(candidate,NO))){UIView *custom=MangoCustomFind(window,mangoTouchView);if(custom&&MangoFlutterOwner(custom)&&[self startCustom:custom direction:distance<0?1:-1]){mangoStartedGeneration=generation;return;}}
- if(MangoPhotosProcess()&&(!axisX||distance>=-18||!MangoPhotosPager(candidate))){mangoGestureAllowed=NO;stop();return;}
+ if(MangoPhotosProcess()){if(axisX&&fabs(d.x)>=1.25*fabs(d.y)&&distance<-18)candidate=MangoPhotosFindPager(window,mangoTouchView);if(!axisX||fabs(d.x)<1.25*fabs(d.y)||distance>=-18||!MangoPhotosPager(candidate)){MangoDiagEvent(@"相册翻页",@"未确认向下一张滑动或单张容器");mangoGestureAllowed=NO;stop();return;}}
  if(!candidate){if(!axisX&&inspect){UIView *custom=MangoCustomFind(window,mangoTouchView);if(custom&&[self startCustom:custom direction:distance<0?1:-1]){mangoStartedGeneration=generation;return;}}mangoGestureStatus=@"识别手势，但当前页面未找到可滚动区域";return;}
  // A downward finger swipe on a vertical Douyin video feed is a request
  // to revisit the previous work, never to start reverse autoplay.
@@ -5044,7 +5064,7 @@ static void MangoGlobalReceiveLane(NSString *bid,BOOL back){
  NSString *action=r[@"action"];UIWindow *candidate=MangoContentWindow();BOOL foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;BOOL hostedBack=back&&[r[@"split"] boolValue]&&mangoLastRealTouchWindow&&!mangoLastRealTouchWindow.hidden&&mangoLastRealTouchWindow.alpha>.05&&CACurrentMediaTime()-mangoLastRealTouchAt<12;UIWindow *w=hostedBack?mangoLastRealTouchWindow:(foreground||(back&&MangoCompactActiveScene(candidate)))?candidate:nil;
  BOOL ok=NO;
  if([action isEqual:@"diagnostic"]){
-  NSString *summary=[NSString stringWithFormat:@"2.0.18 · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
+  NSString *summary=[NSString stringWithFormat:@"2.0.19 · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
   [[MangoCareStore shared] setObject:summary forKey:[@"MangoGlobalStatus." stringByAppendingString:bid]];ok=YES;
  }else if(w&&[action isEqual:@"back"])ok=MangoNativeBack(w);
  else if(w&&[action isEqual:@"stop"]){MangoSlideCancelPending();stop();ok=YES;}
@@ -5279,12 +5299,38 @@ static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),
 @interface MangoVideoControlWindow : UIWindow
 @property(nonatomic) BOOL editingKey;
 @property(nonatomic,weak) UIWindow *previousKey;
+@property(nonatomic,weak) UIView *inputTarget;
+@property(nonatomic,strong) NSMapTable<UIWindow *,NSNumber *> *menuLevels;
 - (void)restoreInputKey;
+- (void)syncInputMenu;
+- (void)acquireInput:(UIView *)input retry:(BOOL)retry;
 @end
 @implementation MangoVideoControlWindow
 - (BOOL)canBecomeKeyWindow{return self.editingKey;}
-- (void)restoreInputKey{if(!self.editingKey)return;self.editingKey=NO;if(self.previousKey&&!self.previousKey.hidden)[self.previousKey makeKeyWindow];self.previousKey=nil;}
-- (void)sendEvent:(UIEvent *)event{if(event.type==UIEventTypeTouches)for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){UIView *hit=t.view;if(hit)MangoDiagEvent(@"面板交互",[NSString stringWithFormat:@"触摸命中 %@ · 窗口#%@",NSStringFromClass(hit.class),MangoDiagID(self)]);for(UIView *v=hit;v;v=v.superview)if([v isKindOfClass:UITextField.class]||([v isKindOfClass:UITextView.class]&&((UITextView *)v).editable)){if(!self.editingKey){for(UIWindow *w in self.windowScene.windows)if(w.isKeyWindow&&w!=self){self.previousKey=w;break;}self.editingKey=YES;[self makeKeyWindow];}break;}}[super sendEvent:event];}
+- (void)restoreMenuLevels{for(UIWindow *w in self.menuLevels){NSNumber *level=[self.menuLevels objectForKey:w];if(level&&w.windowLevel==self.windowLevel+1)w.windowLevel=level.doubleValue;}[self.menuLevels removeAllObjects];}
+- (void)restoreInputKey{if(!self.editingKey)return;[self restoreMenuLevels];self.inputTarget=nil;self.editingKey=NO;UIWindow *previous=self.previousKey;self.previousKey=nil;if(self.isKeyWindow){[self resignKeyWindow];if(previous&&!previous.hidden&&previous.windowScene==self.windowScene)[previous makeKeyWindow];}MangoDiagEvent(@"键盘焦点",@"编辑会话结束 · 已释放面板焦点");}
+- (void)acquireInput:(UIView *)input retry:(BOOL)retry{
+ if(!input||input.window!=self||self.hidden||!input.userInteractionEnabled)return;
+ if(!self.editingKey){for(UIWindow *w in self.windowScene.windows)if(w.isKeyWindow&&w!=self&&!w.hidden){self.previousKey=w;break;}}
+ self.editingKey=YES;self.inputTarget=input;if(!self.isKeyWindow)[self makeKeyWindow];BOOL success=input.isFirstResponder||[input becomeFirstResponder];
+ MangoDiagEvent(@"键盘焦点",[NSString stringWithFormat:@"%@ key=%d first=%d result=%d retry=%d · %@",NSStringFromClass(input.class),self.isKeyWindow,input.isFirstResponder,success,retry,MangoDiagWindow(self)]);
+ if(!retry&&(!self.isKeyWindow||!input.isFirstResponder)){__weak typeof(self) weakSelf=self;__weak UIView *weakInput=input;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),dispatch_get_main_queue(),^{if(weakSelf.inputTarget==weakInput)[weakSelf acquireInput:weakInput retry:YES];});}
+}
+- (void)syncInputMenu{
+ UIView *input=self.inputTarget;if(!self.editingKey||!input||input.window!=self||!input.isFirstResponder){[self restoreMenuLevels];return;}
+ if(!self.menuLevels)self.menuLevels=[NSMapTable weakToStrongObjectsMapTable];
+ for(UIWindow *w in self.windowScene.windows){if(w==self||w.hidden||w.alpha<.01||MangoVideoControlOwns(w))continue;
+ NSString *name=NSStringFromClass(w.class).lowercaseString;BOOL dedicated=[name containsString:@"editmenu"]||[name containsString:@"calloutbar"]||[name containsString:@"contextmenu"]||[name containsString:@"menuwindow"];BOOL menu=dedicated&&MangoNativeMenuClass(w);
+ if(!menu&&([name containsString:@"texteffects"]||[name containsString:@"textselection"])){NSMutableArray *q=[NSMutableArray arrayWithArray:w.subviews];NSUInteger n=0;while(q.count&&n++<150){UIView *v=q.lastObject;[q removeLastObject];if(v.hidden||v.alpha<.05)continue;NSString *c=NSStringFromClass(v.class).lowercaseString;if([c containsString:@"editmenu"]||[c containsString:@"calloutbar"]){menu=YES;break;}[q addObjectsFromArray:v.subviews];}}
+ if(menu&&w.windowLevel<=self.windowLevel){if(![self.menuLevels objectForKey:w])[self.menuLevels setObject:@(w.windowLevel) forKey:w];w.windowLevel=self.windowLevel+1;MangoDiagEvent(@"编辑菜单",[NSString stringWithFormat:@"原生菜单临时置于输入面板上方 · %@",MangoDiagWindow(w)]);}
+ }
+ for(UIWindow *w in self.menuLevels.keyEnumerator.allObjects)if(w.hidden||w.alpha<.01){NSNumber *old=[self.menuLevels objectForKey:w];if(w.windowLevel==self.windowLevel+1)w.windowLevel=old.doubleValue;[self.menuLevels removeObjectForKey:w];}
+}
+- (void)sendEvent:(UIEvent *)event{
+ UIView *input=nil;if(event.type==UIEventTypeTouches)for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){UIView *hit=t.view?:[self hitTest:[t locationInView:self] withEvent:event];if(hit)MangoDiagEvent(@"面板交互",[NSString stringWithFormat:@"触摸命中 %@ · 窗口#%@",NSStringFromClass(hit.class),MangoDiagID(self)]);for(UIView *v=hit;v;v=v.superview)if(([v isKindOfClass:UITextField.class]&&((UITextField *)v).enabled)||([v isKindOfClass:UITextView.class]&&((UITextView *)v).editable)){input=v;break;}}
+ if(input){if(!self.editingKey){for(UIWindow *w in self.windowScene.windows)if(w.isKeyWindow&&w!=self&&!w.hidden){self.previousKey=w;break;}}self.editingKey=YES;self.inputTarget=input;if(!self.isKeyWindow)[self makeKeyWindow];}
+ [super sendEvent:event];if(input){__weak typeof(self) weakSelf=self;__weak UIView *weakInput=input;dispatch_async(dispatch_get_main_queue(),^{if(weakSelf.inputTarget==weakInput)[weakSelf acquireInput:weakInput retry:NO];});}[self syncInputMenu];
+}
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{
  UIViewController *vc=self.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
  UIView *root=vc.viewIfLoaded;if(!root||root.hidden||root.window!=self)return nil;
@@ -5680,7 +5726,7 @@ static void MangoCloseVideoControl(void){
  UILabel *appLabel=[self label:self.targetBid?[NSString stringWithFormat:@"目标 App · %@",self.targetBid]:@"当前 App 滑动" size:11 bold:NO];appLabel.adjustsFontSizeToFitWidth=YES;appLabel.minimumScaleFactor=.7;appLabel.textAlignment=NSTextAlignmentLeft;
  self.currentAppSwitch=[MangoGlassToggle new];self.currentAppSwitch.accessibilityLabel=@"当前 App 滑动";self.currentAppSwitch.on=MangoSlideAppEnabled([self panelBid]);[self.currentAppSwitch addTarget:self action:@selector(currentAppSlideChanged:) forControlEvents:UIControlEventValueChanged];[self.currentAppSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
  UIStackView *appRow=[[UIStackView alloc]initWithArrangedSubviews:@[appLabel,self.currentAppSwitch]];appRow.alignment=UIStackViewAlignmentCenter;appRow.spacing=4;[appRow.heightAnchor constraintEqualToConstant:32].active=YES;[rows addObject:appRow];
- if([self panelPhotos]){UILabel *photoLabel=[self label:@"相册智能切换" size:13 bold:YES];photoLabel.textAlignment=NSTextAlignmentLeft;UISwitch *photo=[MangoGlassToggle new];photo.on=([self panelPhotos]&&[MangoAppOption([self panelBid],@"photoSmart") boolValue]);[photo addAction:[UIAction actionWithHandler:^(UIAction *a){MangoSetAppOption([self panelBid],@"photoSmart",@(((UISwitch *)a.sender).on));[self stopTarget];[self updateHint];}] forControlEvents:UIControlEventValueChanged];UIStackView *photoRow=[[UIStackView alloc]initWithArrangedSubviews:@[photoLabel,[UIView new],photo]];photoRow.alignment=UIStackViewAlignmentCenter;photoRow.spacing=6;[rows addObject:photoRow];}else [rows addObject:self.choices];
+ if([self panelPhotos]){UILabel *photoLabel=[self label:@"相册智能翻页" size:13 bold:YES];photoLabel.textAlignment=NSTextAlignmentLeft;UISwitch *photo=[MangoGlassToggle new];photo.on=MangoPhotoOptionEnabled([self panelBid]);[photo addAction:[UIAction actionWithHandler:^(UIAction *a){MangoSetAppOption([self panelBid],@"photoSmart",@(((UISwitch *)a.sender).on));[self stopTarget];[self updateHint];}] forControlEvents:UIControlEventValueChanged];UIStackView *photoRow=[[UIStackView alloc]initWithArrangedSubviews:@[photoLabel,[UIView new],photo]];photoRow.alignment=UIStackViewAlignmentCenter;photoRow.spacing=6;[rows addObject:photoRow];}else [rows addObject:self.choices];
  // Watch switch lives in countdown settings only.
  [rows addObject:self.hint];
  UILabel *speedLabel=[self label:@"" size:13 bold:YES];
@@ -5735,7 +5781,7 @@ static void MangoCloseVideoControl(void){
  self.hint.textColor=[UIColor colorWithRed:.44 green:.23 blue:.36 alpha:1];
  BOOL showSpeed=!self.editingTimer&&MangoOrdinaryEnabled();self.speedRow.hidden=self.speedCaption.hidden=!showSpeed;self.speedRow.alpha=self.speedCaption.alpha=self.chosenMode==0?1:.65;self.speedRow.userInteractionEnabled=self.chosenMode==0;if(self.chosenMode!=0)self.speedRow.hidden=self.speedCaption.hidden=YES;if([self panelPhotos])self.speedRow.hidden=self.speedCaption.hidden=YES;self.hint.numberOfLines=2;
  if(!MangoPluginEnabled()||!MangoOrdinaryEnabled()){self.hint.text=@"ⓘ 滑动总控未开启，请先开启右上角开关";self.hint.textColor=[UIColor colorWithRed:.56 green:.45 blue:.52 alpha:1];self.hint.font=[UIFont systemFontOfSize:12];return;}self.hint.font=[UIFont systemFontOfSize:13];
- if([self panelPhotos]){self.hint.text=([self panelPhotos]&&[MangoAppOption([self panelBid],@"photoSmart") boolValue])?@"照片按倒计时 · 视频看完就滑\n仅在已确认的单张浏览页生效":@"相册智能切换未开启";return;}
+ if([self panelPhotos]){self.hint.text=MangoPhotoOptionEnabled([self panelBid])?@"照片按倒计时 · 视频看完就滑\n仅在已确认的单张浏览页生效":@"相册智能切换未开启";return;}
  if([self panelDouyin]&&self.chosenMode==0){self.hint.text=@"连续滑动 · 触摸即可暂停";return;}
  if(self.chosenMode==1){self.hint.text=[NSString stringWithFormat:@"倒计时翻页 · 每 %.0f 秒",self.seconds];return;}
  if([self panelDouyin]){self.hint.text=[NSString stringWithFormat:@"消息连续滑动 · %@\n图文、动图、直播每 %.0f 秒翻页%@",[self panelWatch]?@"视频看完再滑":@"视频定时翻页",self.seconds,mangoShareAutoMode?(MangoShareAutoAuthorized()?@"\n授权有效，分享辅助中可恢复":@"\n自动分享须在分享辅助中手动授权"):MangoShareReady()?@"\n分享设置已保存，请点击开始滑动并分享":@""];return;}
@@ -6045,7 +6091,7 @@ static BOOL MangoRectValid(CGRect r){
   if(mangoDisplayLink&&(mode==1||mode==4||mode==5))MangoHUDRender();
  }
  if([name isEqualToString:UIKeyboardDidHideNotification]){
-  if(MangoDesktopProcess())[mangoVideoControlHost restoreInputKey];self.keyboardReported=NO;self.keyboardFrameKnown=NO;self.keyboardTransition=NO;
+  if(MangoDesktopProcess()&&mangoVideoControlHost&&!mangoVideoControlHost.inputTarget.isFirstResponder)[mangoVideoControlHost restoreInputKey];self.keyboardReported=NO;self.keyboardFrameKnown=NO;self.keyboardTransition=NO;
  }else if([name isEqualToString:UIKeyboardWillHideNotification]){
   // Keep the old obstruction until the keyboard actually disappears.
   self.keyboardTransition=YES;
@@ -6235,7 +6281,7 @@ static BOOL MangoRectValid(CGRect r){
  mangoVideoControlHost=host;mangoVideoControlWindow=host;mangoVideoControlSource=w;
  UIViewController *root;
  if(app){
-  MangoQuickPanel *p=[MangoQuickPanel new];p.targetBid=front;NSDictionary *c=MangoGlobalAppConfig(front);NSInteger current=[c[@"mode"] integerValue];p.chosenMode=[@[@0,@1,@4,@5] containsObject:@(current)]?current:0;p.baseMode=p.chosenMode==1?([MangoAppOption(front,@"baseMode") integerValue]==4?4:0):p.chosenMode;p.seconds=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));p.diagnostics=[NSString stringWithFormat:@"2.0.18 · 全局 SpringBoard · 目标 %@%@",front,MangoCareDiagnostics()];p.launch=^(NSInteger selected){if([MangoCareFront() isEqual:front]&&!MangoSwitcherVisible())MangoGlobalSend(front,@"start",selected);else MangoDiagEvent(@"全局指令",@"目标已离开前台，取消滑动启动");};root=p;MangoGlobalSend(front,@"diagnostic",0);
+  MangoQuickPanel *p=[MangoQuickPanel new];p.targetBid=front;NSDictionary *c=MangoGlobalAppConfig(front);NSInteger current=[c[@"mode"] integerValue];p.chosenMode=[@[@0,@1,@4,@5] containsObject:@(current)]?current:0;p.baseMode=p.chosenMode==1?([MangoAppOption(front,@"baseMode") integerValue]==4?4:0):p.chosenMode;p.seconds=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));p.diagnostics=[NSString stringWithFormat:@"2.0.19 · 全局 SpringBoard · 目标 %@%@",front,MangoCareDiagnostics()];p.launch=^(NSInteger selected){if([MangoCareFront() isEqual:front]&&!MangoSwitcherVisible())MangoGlobalSend(front,@"start",selected);else MangoDiagEvent(@"全局指令",@"目标已离开前台，取消滑动启动");};root=p;MangoGlobalSend(front,@"diagnostic",0);
  }else{
   MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=9;p.targetWindow=host;p.independentClose=^{MangoCloseVideoControl();};root=p;
  }
@@ -6383,7 +6429,7 @@ static void MangoBeginTouch(UITouch *t){
  if(mangoFlutterDispatching)return;
  if(MangoVideoControlOwns(t.window)||MangoVideoControlOwns(t.view.window))return;
  if(t.window){BOOL chrome=NO;for(UIView *v=t.view;v&&v!=t.window;v=v.superview){NSString *n=NSStringFromClass(v.class).lowercaseString;if([v isKindOfClass:UINavigationBar.class]||[n containsString:@"splitheader"]||[n containsString:@"floatingheader"]||[n containsString:@"windowtitlebar"]){chrome=YES;break;}}if(chrome){if(mangoDisplayLink)stop();MangoSlideCancelPending();gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}}
- if(MangoProtectedMediaView(t.view)||MangoProtectedMediaWindow(t.window)||MangoWechatSelectionWindow(t.window)){if(mangoDisplayLink)stop();mangoGestureStatus=@"媒体保护：禁止自动滑动";MangoDiagEvent(@"媒体保护",@"拦截预览/编辑手势");gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
+ if(MangoProtectedMediaView(t.view)||MangoProtectedMediaWindow(t.window)||MangoWechatSelectionWindow(t.window)){MangoSlideCancelPending();if(mangoDisplayLink)stop();mangoGestureStatus=@"媒体保护：禁止自动滑动";MangoDiagEvent(@"媒体保护",@"拦截预览/编辑手势");gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoEditingSurface(t.view)||MangoEditingWindow(t.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){if(mangoDisplayLink){MangoSlideFreeze();stop();}MangoSlideCancelPending();mangoGestureStatus=@"文字/编辑保护 · 保持停止";MangoDiagEvent(@"交互保护",@"输入、编辑或附件区域禁止启动");return;}
  if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
  if(!MangoOrdinaryAllowed()){if(mangoDisplayLink)stop();mangoSlideAdOnly=NO;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
@@ -6458,7 +6504,7 @@ static void MangoBeginTouch(UITouch *t){
  mangoInitialWorkScroll=nil;mangoInitialKSCell=nil;mangoInitialKSIndex=nil;mangoInitialPhotoID=nil;mangoInitialDYID=nil;mangoInitialDYIndex=nil;mangoInitialDYCaptured=NO;mangoInitialWorkGeneration=gestureGeneration;
  if(MangoDouyin()){UIScrollView *feed=MangoDYGestureFeed(hit,w);if(!feed){UIView *center=[w hitTest:CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMidY(w.bounds)) withEvent:nil];feed=MangoDYGestureFeed(center,w);}MangoDYCaptureGesture(feed,gestureGeneration);}
  else if(MangoKuaishou()){UIScrollView *feed=MangoKSForegroundFeed(w);if(feed&&(hit==feed||[hit isDescendantOfView:feed]))mangoInitialWorkScroll=feed;}
- else if(MangoPhotosProcess())for(UIView *a=hit;a&&a!=w;a=a.superview)if([a isKindOfClass:UIScrollView.class]&&MangoPhotosPager((UIScrollView *)a)){mangoInitialWorkScroll=(UIScrollView *)a;break;}
+ else if(MangoPhotosProcess()){mangoInitialWorkScroll=MangoPhotosFindPager(w,hit);if(!mangoInitialWorkScroll)MangoDiagEvent(@"相册翻页",@"触摸起点未识别单张照片容器");}
  if(mangoInitialWorkScroll){UIScrollView *feed=mangoInitialWorkScroll;mangoInitialWorkOffset=MangoPhotosProcess()?feed.contentOffset.x:feed.contentOffset.y;if(MangoPhotosProcess())mangoInitialPhotoID=MangoAWEObject(MangoPhotosAsset(feed),@"localIdentifier");else if(MangoDYWorkFeed(feed)){/* captured before movement */}else if(MangoKSFeed(feed)){mangoInitialKSCell=MangoKSCurrentCell(feed);if([feed isKindOfClass:UITableView.class]&&[mangoInitialKSCell isKindOfClass:UITableViewCell.class])mangoInitialKSIndex=[(UITableView *)feed indexPathForCell:(UITableViewCell *)mangoInitialKSCell];}}
  mangoTrackedTouch=t;mangoTouchOrigin=p;mangoTouchTime=t.timestamp;
  mangoGestureAllowed=YES;mangoGestureStatus=@"已记录当前页面手势";
@@ -6528,7 +6574,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   if(t.phase==UITouchPhaseBegan&&t.window&&(mangoDisplayLink||!MangoBlockedTouch(t.view?:[t.window hitTest:[t locationInView:t.window] withEvent:nil])))MangoBeginTouch(t);
  }
  if(MangoDouyin()&&mangoGestureAllowed&&!mangoInitialDYCaptured&&event.type==UIEventTypeTouches&&event.allTouches.count==1){UITouch *touch=event.allTouches.anyObject;if(touch.phase==UITouchPhaseBegan&&touch==mangoTrackedTouch&&touch.window==mangoTouchWindow)MangoDYCaptureGesture(MangoDYGestureFeed(touch.view,touch.window),gestureGeneration);}
- if(result.ended&&!MangoEditingSurface(event.allTouches.anyObject.view)&&!MangoEditingWindow(event.allTouches.anyObject.window)&&!mangoMemoSettingsOpen&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen)[driver requestStart:nil translation:result.delta velocity:result.velocity generation:result.generation];
+ if(result.ended&&!MangoProtectedMediaView(event.allTouches.anyObject.view)&&!MangoProtectedMediaWindow(event.allTouches.anyObject.window)&&!MangoEditingSurface(event.allTouches.anyObject.view)&&!MangoEditingWindow(event.allTouches.anyObject.window)&&!mangoMemoSettingsOpen&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen)[driver requestStart:nil translation:result.delta velocity:result.velocity generation:result.generation];
 }
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)vc animated:(BOOL)animated{
@@ -6636,7 +6682,7 @@ static void MangoInstallTT(void){
 - (void)sendEvent:(UIEvent *)event{
  MangoMemoTouchEvent(event);MangoPulseEvent(event);
  %orig;
- MangoMemoTouchEvent(event);
+ MangoMemoTouchEvent(event);[mangoVideoControlHost syncInputMenu];
 }
 %end
 %end
@@ -6651,7 +6697,7 @@ static void MangoInstallTT(void){
  }
  dispatch_async(dispatch_get_main_queue(), ^{
   if(MangoShareFeatureEnabled&&MangoDouyin())MangoShareAutoRestore();
-  edge=[MangoEdge new];MangoApplyStoreAccess();if(MangoDesktopProcess())MangoDiagWatchStart();MangoDiagEvent(@"生命周期",@"插件进程初始化 2.0.18");
+  edge=[MangoEdge new];MangoApplyStoreAccess();if(MangoDesktopProcess())MangoDiagWatchStart();MangoDiagEvent(@"生命周期",@"插件进程初始化 2.0.19");
   for(NSNotificationName name in @[UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
     UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;
@@ -6665,11 +6711,11 @@ static void MangoInstallTT(void){
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.OpenSettings" object:nil queue:nil usingBlock:^(NSNotification *note){
     UIViewController *vc=[note.object isKindOfClass:UIViewController.class]?note.object:nil;NSMutableDictionary *request=note.userInfo[@"request"];
     if(!vc||vc.presentedViewController||![request isKindOfClass:NSMutableDictionary.class])return;
-    MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=20;p.settingsEntry=YES;p.settingsApps=request[@"apps"];p.targetWindow=vc.view.window;request[@"handled"]=@YES;[vc presentViewController:p animated:YES completion:nil];
+    MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=[request[@"photoDirect"] boolValue]?22:20;p.settingsEntry=YES;p.settingsApps=request[@"apps"];if(p.page==22){p.settingsBid=@"com.apple.mobileslideshow";p.settingsName=@"照片 · 系统相册";}p.targetWindow=vc.view.window;request[@"handled"]=@YES;[vc presentViewController:p animated:YES completion:nil];
    }];
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoScroll.AppOption" object:nil queue:nil usingBlock:^(NSNotification *note){
     NSMutableDictionary *r=note.userInfo[@"request"];if(![r isKindOfClass:NSMutableDictionary.class])return;NSString *bid=r[@"bid"],*key=r[@"key"];
-    if(![@[@"speed",@"interval",@"watch",@"ad",@"timed",@"baseMode"] containsObject:key]||!bid.length)return;
+    if(![@[@"speed",@"interval",@"watch",@"ad",@"timed",@"baseMode",@"photoSmart",@"photoInterval"] containsObject:key]||!bid.length)return;
     if([r[@"value"] isKindOfClass:NSNumber.class])MangoSetAppOption(bid,key,r[@"value"]);
     id v=MangoAppOption(bid,key);if(v)r[@"result"]=v;
    }];
@@ -6685,9 +6731,9 @@ static void MangoInstallTT(void){
    notify_register_check("com.mango.scroll.overlay.presence.v1",&mangoPresenceToken);
    int slideToken=-1;notify_register_dispatch(MangoSlideNotification,&slideToken,dispatch_get_main_queue(),^(int changed){mangoStoreCacheGeneration++;MangoSlideSync();[[NSNotificationCenter defaultCenter] postNotificationName:@"MangoScroll.SlideStateChanged" object:nil];[edge refresh];});
   for(NSString *name in @[UIKeyboardWillShowNotification,UIKeyboardDidShowNotification,UIKeyboardWillChangeFrameNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardWillHideNotification,UIKeyboardDidHideNotification]){
-   [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[edge keyboardChanged:n];}];
+   [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(MangoDesktopProcess()&&mangoVideoControlHost.editingKey){CGRect rect=[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];MangoDiagEvent(@"键盘通知",[NSString stringWithFormat:@"%@ · 高度 %.0f · key=%d first=%d",n.name,rect.size.height,mangoVideoControlHost.isKeyWindow,mangoVideoControlHost.inputTarget.isFirstResponder]);}[edge keyboardChanged:n];}];
   }
-  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){if(MangoDesktopProcess())MangoDiagWatchPulse(MangoVideoControlVisible(),MangoDiagID(mangoVideoControlHost));MangoCareClockPulse();MangoSlideSync();if(!MangoDesktopProcess())MangoPublishSplitFocus(MangoContentWindow(),NO);MangoInstallTT();MangoInstallAWE();[edge refresh];}];
+  NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){if(MangoDesktopProcess()){MangoDiagWatchPulse(MangoVideoControlVisible(),MangoDiagID(mangoVideoControlHost));[mangoVideoControlHost syncInputMenu];if(mangoVideoControlHost.editingKey&&(!mangoVideoControlHost.inputTarget||mangoVideoControlHost.inputTarget.window!=mangoVideoControlHost))[mangoVideoControlHost restoreInputKey];}MangoCareClockPulse();MangoSlideSync();if(!MangoDesktopProcess())MangoPublishSplitFocus(MangoContentWindow(),NO);MangoInstallTT();MangoInstallAWE();[edge refresh];}];
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
   [[NSNotificationCenter defaultCenter] addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[edge refresh];}];
   [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
