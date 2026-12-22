@@ -5517,7 +5517,19 @@ static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),
  if(!input||input.window!=self||self.hidden||!input.userInteractionEnabled)return;
  if(!self.editingKey){for(UIWindow *w in self.windowScene.windows)if(w.isKeyWindow&&w!=self&&!w.hidden){self.previousKey=w;break;}}
  self.editingKey=YES;self.inputTarget=input;NSUInteger generation=++self.inputGeneration;
- if(!self.isKeyWindow)[self makeKeyWindow];BOOL success=input.isFirstResponder||[input becomeFirstResponder];[input reloadInputViews];
+if(!self.isKeyWindow){
+    [self makeKeyWindow];
+}
+
+if(retry && input.isFirstResponder){
+    [input resignFirstResponder];
+}
+
+BOOL success = [input becomeFirstResponder];
+
+if(success){
+    [input reloadInputViews];
+}
  MangoDiagEvent(@"键盘焦点",[NSString stringWithFormat:@"%@ key=%d first=%d result=%d retry=%d scene=%ld · %@",NSStringFromClass(input.class),self.isKeyWindow,input.isFirstResponder,success,retry,(long)self.windowScene.activationState,MangoDiagWindow(self)]);
  __weak typeof(self) weakSelf=self;__weak UIView *weakInput=input;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
