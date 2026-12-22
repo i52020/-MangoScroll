@@ -29,7 +29,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"2.0.15"
+#define MANGO_INSTALL_VERSION @"2.0.16"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -4771,13 +4771,22 @@ static void MangoFloatAnimation(CALayer *layer,BOOL enabled){
 @interface MangoGlassButton : UIButton
 @property(nonatomic,strong) UIVisualEffectView *mangoBlur;
 @property(nonatomic,strong) CAGradientLayer *mangoShine;
+@property(nonatomic,strong) UIButton *returnControl;
+@property(nonatomic,strong) UIView *returnSeparator,*upperFeedback;
+@property(nonatomic) BOOL mergedReturn;
+@property(nonatomic) CGFloat upperHeight;
 @end
 @implementation MangoGlassButton
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event{
  if(self.hidden||self.alpha<.01||!self.userInteractionEnabled)return NO;
  CGRect r=CGRectInset(self.bounds,-MAX(0,(44-self.bounds.size.width)*.5),-MAX(0,(44-self.bounds.size.height)*.5));return CGRectContainsPoint(r,p);
 }
-- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event{return [self pointInside:[touch locationInView:self] withEvent:event];}
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{
+ if(![self pointInside:p withEvent:event])return nil;
+ if(self.mergedReturn&&!self.returnControl.hidden&&p.y>=self.upperHeight&&p.y<=CGRectGetMaxY(self.bounds))return self.returnControl;
+ return [super hitTest:p withEvent:event]?:self;
+}
+- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event{CGPoint p=[touch locationInView:self];return [self pointInside:p withEvent:event]&&(!self.mergedReturn||p.y<self.upperHeight);}
 - (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event{return YES;}
 - (instancetype)initWithFrame:(CGRect)frame{
  if((self=[super initWithFrame:frame])){
@@ -4797,10 +4806,11 @@ static void MangoFloatAnimation(CALayer *layer,BOOL enabled){
 - (void)layoutSubviews{
  [super layoutSubviews];self.mangoBlur.frame=self.bounds;self.mangoShine.frame=self.bounds;
  self.layer.cornerRadius=MIN(self.bounds.size.width,self.bounds.size.height)*.5;
+ if(self.mergedReturn){self.titleLabel.center=CGPointMake(CGRectGetMidX(self.bounds),self.upperHeight*.5);self.returnControl.frame=CGRectMake(0,self.upperHeight,self.bounds.size.width,MAX(0,self.bounds.size.height-self.upperHeight));CGFloat inset=MAX(5,self.bounds.size.width*.22);self.returnSeparator.frame=CGRectMake(inset,self.upperHeight-.5,MAX(0,self.bounds.size.width-2*inset),1.0/UIScreen.mainScreen.scale);self.upperFeedback.frame=CGRectMake(0,0,self.bounds.size.width,self.upperHeight);[self bringSubviewToFront:self.returnSeparator];[self bringSubviewToFront:self.returnControl];}
  BOOL expanded=self.bounds.size.width>30;self.titleLabel.layer.shadowColor=[UIColor colorWithRed:.45 green:.19 blue:.20 alpha:1].CGColor;self.titleLabel.layer.shadowOpacity=expanded?.35:0;self.titleLabel.layer.shadowOffset=CGSizeMake(0,2);self.titleLabel.layer.shadowRadius=2;
  MangoFloatAnimation(self.titleLabel.layer,expanded&&self.window&&!self.hidden);
 }
-- (void)setHighlighted:(BOOL)highlighted{[super setHighlighted:highlighted];if(UIAccessibilityIsReduceMotionEnabled())return;[UIView animateWithDuration:.18 delay:0 usingSpringWithDamping:.75 initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState animations:^{self.titleLabel.transform=highlighted?CGAffineTransformMakeScale(.86,.86):CGAffineTransformIdentity;} completion:nil];}
+- (void)setHighlighted:(BOOL)highlighted{[super setHighlighted:highlighted];if(self.mergedReturn)self.upperFeedback.alpha=highlighted?.30:0;if(UIAccessibilityIsReduceMotionEnabled())return;[UIView animateWithDuration:.18 delay:0 usingSpringWithDamping:.75 initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState animations:^{self.titleLabel.transform=highlighted?CGAffineTransformMakeScale(.86,.86):CGAffineTransformIdentity;} completion:nil];}
 - (void)didMoveToWindow{[super didMoveToWindow];MangoFloatAnimation(self.titleLabel.layer,self.window&&self.bounds.size.width>30&&!self.hidden);}
 @end
 
@@ -4992,7 +5002,7 @@ static void MangoGlobalReceiveLane(NSString *bid,BOOL back){
  NSString *action=r[@"action"];UIWindow *candidate=MangoContentWindow();BOOL foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;UIWindow *w=(foreground||(back&&MangoCompactActiveScene(candidate)))?candidate:nil;
  BOOL ok=NO;
  if([action isEqual:@"diagnostic"]){
-  NSString *summary=[NSString stringWithFormat:@"2.0.15 · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
+  NSString *summary=[NSString stringWithFormat:@"2.0.16 · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
   [[MangoCareStore shared] setObject:summary forKey:[@"MangoGlobalStatus." stringByAppendingString:bid]];ok=YES;
  }else if(w&&[action isEqual:@"back"])ok=MangoNativeBack(w);
  else if(w&&[action isEqual:@"stop"]){MangoSlideCancelPending();stop();ok=YES;}
@@ -5788,9 +5798,8 @@ static BOOL MangoRectValid(CGRect r){
 @interface MangoEdge : NSObject
 @property(nonatomic,strong) UIButton *button;
 @property(nonatomic,strong) UIButton *backButton;
-@property(nonatomic) BOOL backDragging,globalFloatVisible;
+@property(nonatomic) BOOL globalFloatVisible,mergedReturnEnabled;
 @property(nonatomic,strong) MangoOverlayWindow *desktopWindow;
-@property(nonatomic,strong) MangoOverlayWindow *backWindow;
 @property(nonatomic) BOOL desktopExpanded;
 @property(nonatomic) NSUInteger collapseToken;
 @property(nonatomic) CFTimeInterval collapseDeadline;
@@ -5919,14 +5928,14 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)recordEdgeState:(UIWindow *)w{
  if(self.edgeDragging)return;
- NSString *state=[NSString stringWithFormat:@"按钮#%@ instance=%d %@ hidden=%d frame=%@ keyboard=%d known=%d moving=%d orientation=%ld side=%@ · %@",MangoDiagID(self.button),self.button.superview!=nil,self.desktopExpanded?@"展开":@"收纳",self.button?self.button.hidden:YES,NSStringFromCGRect(self.button.frame),self.keyboardReported,self.keyboardFrameKnown,self.keyboardTransition,(long)(w?w.windowScene.interfaceOrientation:0),[[[MangoCareStore shared] objectForKey:@"MangoEdgeLeft"] boolValue]?@"左":@"右",MangoDiagWindow(w)];
+ NSString *state=[NSString stringWithFormat:@"按钮#%@ instance=%d %@ 合并返回=%d hidden=%d frame=%@ keyboard=%d known=%d moving=%d orientation=%ld side=%@ · %@",MangoDiagID(self.button),self.button.superview!=nil,self.desktopExpanded?@"展开":@"收纳",self.mergedReturnEnabled,self.button?self.button.hidden:YES,NSStringFromCGRect(self.button.frame),self.keyboardReported,self.keyboardFrameKnown,self.keyboardTransition,(long)(w?w.windowScene.interfaceOrientation:0),[[[MangoCareStore shared] objectForKey:@"MangoEdgeLeft"] boolValue]?@"左":@"右",MangoDiagWindow(w)];
  if(![mangoDiagEdgeState isEqualToString:state]){mangoDiagEdgeState=state;MangoDiagEvent(@"芒果悬浮",state);}
 }
 - (void)place:(UIWindow *)w {
  if(!w||!self.button||(!MangoDesktopProcess()&&MangoNativeMenuActive()))return;
  CGRect r=[self safeBounds:w];
  BOOL compact=!self.desktopExpanded;
- CGFloat width=compact?22:48,height=compact?48:48;
+ CGFloat width=self.mergedReturnEnabled?(compact?28:48):(compact?22:48),height=self.mergedReturnEnabled?(compact?72:84):48;
  CGFloat h=MAX(0,r.size.height-height);
  NSDictionary *legacy=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKeyForWindow:w]];
  if(!legacy&&UIInterfaceOrientationIsPortrait([self edgeOrientation:w]))legacy=[NSUserDefaults.standardUserDefaults dictionaryForKey:[self positionKey]];
@@ -5939,9 +5948,14 @@ static BOOL MangoRectValid(CGRect r){
  if(CGRectIsNull(frame)){self.button.hidden=YES;[self recordEdgeState:w];return;}
  if(self.button.hidden)self.button.hidden=NO;if(!CGRectEqualToRect(self.button.frame,frame))self.button.frame=frame;
  BOOL actualLeft=CGRectGetMidX(frame)<CGRectGetMidX(r);
- [self.button setTitle:compact?(actualLeft?@"›":@"‹"):@"🥭" forState:UIControlStateNormal];
- self.button.titleLabel.font=[UIFont systemFontOfSize:compact?18:23 weight:UIFontWeightMedium];
- self.button.accessibilityLabel=compact?@"展开芒果自动滑动":@"芒果自动滑动";
+ MangoGlassButton *glass=(MangoGlassButton *)self.button;BOOL changed=glass.mergedReturn!=self.mergedReturnEnabled||glass.upperHeight!=(compact?38:48);
+ glass.mergedReturn=self.mergedReturnEnabled;glass.upperHeight=compact?38:48;glass.returnControl.hidden=!glass.mergedReturn;glass.returnSeparator.hidden=!glass.mergedReturn;glass.upperFeedback.hidden=!glass.mergedReturn;
+ NSString *title=compact?(glass.mergedReturn?@"🥭":(actualLeft?@"›":@"‹")):@"🥭";if(![self.button.currentTitle isEqual:title])[self.button setTitle:title forState:UIControlStateNormal];
+ CGFloat size=compact?(glass.mergedReturn?15:18):23;if(self.button.titleLabel.font.pointSize!=size)self.button.titleLabel.font=[UIFont systemFontOfSize:size weight:UIFontWeightMedium];
+ self.button.accessibilityLabel=glass.mergedReturn?@"打开芒果自动滑动":(compact?@"展开芒果自动滑动":@"芒果自动滑动");
+ self.button.accessibilityHint=glass.mergedReturn?@"上部打开控制面板，下部返回上一页，拖动整体移动":nil;
+ id opacity=[[MangoCareStore shared] objectForKey:@"MangoGlobalBackOpacity"];CGFloat alpha=opacity?MAX(.4,MIN(1,[opacity doubleValue]/100.0)):.93;self.backButton.imageView.alpha=alpha;
+ if(changed){[glass setNeedsLayout];[glass layoutIfNeeded];}
  [self recordEdgeState:w];
 }
 - (void)scheduleCollapse{
@@ -5949,7 +5963,7 @@ static BOOL MangoRectValid(CGRect r){
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   if(token!=self.collapseToken||!self.eligible)return;
   if(!MangoDesktopProcess()&&MangoNativeMenuActive())return;
-  if(self.edgeDragging||self.button.tracking){[self scheduleCollapse];return;}
+  if(self.edgeDragging||self.button.tracking||self.backButton.tracking){[self scheduleCollapse];return;}
   self.collapseDeadline=0;self.desktopExpanded=NO;
   UIWindow *w=self.button.window;
   if(w)[UIView animateWithDuration:.20 animations:^{[self place:w];}];
@@ -6008,41 +6022,26 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)globalBackTap{
  mangoStoreCacheGeneration++;NSString *front=MangoGlobalBackTarget();if(!MangoCareIsApp(front)){MangoDiagEvent(@"快捷返回",@"当前没有可返回的前台应用");return;}
- [UIView animateWithDuration:.12 animations:^{self.backButton.transform=CGAffineTransformMakeTranslation(-2,0);} completion:^(BOOL finished){[UIView animateWithDuration:.18 animations:^{self.backButton.transform=CGAffineTransformIdentity;}];}];
+ if(!self.mergedReturnEnabled)return;if(!UIAccessibilityIsReduceMotionEnabled()){UIImageView *glyph=self.backButton.imageView;[UIView animateWithDuration:.09 animations:^{glyph.transform=CGAffineTransformMakeTranslation(-2,0);} completion:^(BOOL finished){[UIView animateWithDuration:.18 animations:^{glyph.transform=CGAffineTransformIdentity;}];}];}
  MangoGlobalSend(front,@"back",0);
 }
 - (void)globalBackMenu:(UILongPressGestureRecognizer *)g{
  if(g.state!=UIGestureRecognizerStateBegan)return;
- [[MangoCareStore shared] setBool:YES forKey:@"MangoGlobalBackOff"];self.backButton.hidden=YES;self.backWindow.hidden=YES;MangoDiagEvent(@"快捷返回",@"用户关闭全局返回按钮");
-}
-- (CGRect)globalBackSafeFrame:(CGRect)preferred window:(UIWindow *)w{
- CGRect safe=[self safeBounds:w],mango=CGRectNull;if(self.button.window&&!self.button.hidden)mango=CGRectInset([self.button convertRect:self.button.bounds toView:w],-12,-12);
- NSMutableArray<NSValue *> *choices=[NSMutableArray arrayWithObject:[NSValue valueWithCGRect:preferred]];
- if(!CGRectIsNull(mango)){CGFloat width=preferred.size.width,height=preferred.size.height;for(NSValue *v in @[[NSValue valueWithCGPoint:CGPointMake(preferred.origin.x,CGRectGetMaxY(mango))],[NSValue valueWithCGPoint:CGPointMake(preferred.origin.x,CGRectGetMinY(mango)-height)],[NSValue valueWithCGPoint:CGPointMake(CGRectGetMinX(mango)-width,preferred.origin.y)],[NSValue valueWithCGPoint:CGPointMake(CGRectGetMaxX(mango),preferred.origin.y)]]){CGRect f=preferred;f.origin=v.CGPointValue;[choices addObject:[NSValue valueWithCGRect:f]];}}
- for(NSNumber *x in @[@(CGRectGetMinX(safe)),@(CGRectGetMaxX(safe)-preferred.size.width)])for(NSNumber *y in @[@(CGRectGetMinY(safe)),@(CGRectGetMaxY(safe)-preferred.size.height)]){CGRect f=preferred;f.origin=CGPointMake(x.doubleValue,y.doubleValue);[choices addObject:[NSValue valueWithCGRect:f]];}
- NSArray<NSValue *> *obstacles=[self keyboardObstacles:w];CGRect best=CGRectNull;CGFloat distance=CGFLOAT_MAX;for(NSValue *v in choices){CGRect f=[self avoidObstacles:obstacles preferred:v.CGRectValue inWindow:w allowOtherSide:YES];if(CGRectIsNull(f)||(!CGRectIsNull(mango)&&CGRectIntersectsRect(f,mango)))continue;CGFloat cost=hypot(f.origin.x-preferred.origin.x,f.origin.y-preferred.origin.y);if(cost<distance){best=f;distance=cost;}}return best;
-}
-- (void)dragGlobalBack:(UIPanGestureRecognizer *)g{
- UIWindow *w=self.backWindow;if(!w)return;
- if(g.state==UIGestureRecognizerStateBegan)self.backDragging=YES;
- if(!self.backDragging)return;CGPoint t=[g translationInView:self.backButton.superview];CGRect safe=[self safeBounds:w],f=self.backButton.frame;f.origin.x=MAX(CGRectGetMinX(safe),MIN(CGRectGetMaxX(safe)-f.size.width,f.origin.x+t.x));f.origin.y=MAX(CGRectGetMinY(safe),MIN(CGRectGetMaxY(safe)-f.size.height,f.origin.y+t.y));CGRect placed=[self globalBackSafeFrame:f window:w];if(!CGRectIsNull(placed))self.backButton.frame=placed;[g setTranslation:CGPointZero inView:self.backButton.superview];
- if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){self.backDragging=NO;if(g.state==UIGestureRecognizerStateEnded&&!CGRectIsNull(placed)){CGFloat x=(CGRectGetMidX(placed)-CGRectGetMinX(safe))/MAX(1,safe.size.width),y=(CGRectGetMidY(placed)-CGRectGetMinY(safe))/MAX(1,safe.size.height);[[MangoCareStore shared] setObject:@{@"x":@(x),@"y":@(y)} forKey:@"MangoGlobalBackPosition"];}}
-}
-- (void)layoutGlobalBack:(UIWindow *)w{
- if(!self.backButton||!w)return;BOOL enabled=![[MangoCareStore shared] boolForKey:@"MangoGlobalBackOff"];if(!enabled){self.backWindow.hidden=YES;self.backButton.hidden=YES;return;}
- if(!self.backWindow||self.backWindow.windowScene!=w.windowScene){self.backWindow.hidden=YES;self.backWindow=[[MangoOverlayWindow alloc]initWithWindowScene:w.windowScene];self.backWindow.backgroundColor=UIColor.clearColor;UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;self.backWindow.rootViewController=vc;self.backWindow.mangoReturnControl=self.backButton;[vc.view addSubview:self.backButton];}
- CGFloat level=UIWindowLevelStatusBar+8;for(UIWindow *other in w.windowScene.windows)if(other!=self.backWindow&&!other.hidden&&[NSStringFromClass(other.class) isEqual:@"XMFloatingWindow"])level=MAX(level,other.windowLevel+1);if(self.backWindow.windowLevel!=level)self.backWindow.windowLevel=level;
- CGRect bounds=w.windowScene.coordinateSpace.bounds;if(!CGRectEqualToRect(self.backWindow.frame,bounds))self.backWindow.frame=bounds;UIWindow *bw=self.backWindow;
- id opacity=[[MangoCareStore shared] objectForKey:@"MangoGlobalBackOpacity"];self.backButton.alpha=opacity?MAX(.4,MIN(1,[opacity doubleValue]/100.0)):.93;
- if(self.backDragging||self.backButton.tracking){bw.hidden=NO;return;}
- CGRect r=[self safeBounds:bw];NSDictionary *saved=[[MangoCareStore shared] objectForKey:@"MangoGlobalBackPosition"];CGFloat x=saved?CGRectGetMinX(r)+[saved[@"x"] doubleValue]*r.size.width:CGRectGetMidX(self.button.frame),y=saved?CGRectGetMinY(r)+[saved[@"y"] doubleValue]*r.size.height:CGRectGetMaxY(self.button.frame)+28;
- CGRect f=CGRectMake(MAX(CGRectGetMinX(r),MIN(CGRectGetMaxX(r)-32,x-16)),MAX(CGRectGetMinY(r),MIN(CGRectGetMaxY(r)-32,y-16)),32,32);
- CGRect placed=[self globalBackSafeFrame:f window:bw];self.backButton.hidden=CGRectIsNull(placed);if(!self.backButton.hidden&&!CGRectEqualToRect(self.backButton.frame,placed))self.backButton.frame=placed;bw.hidden=self.backButton.hidden;
+ id saved=[[MangoCareStore shared] access:@"MangoGlobalBackOff" value:@YES write:YES];if(!saved){MangoDiagEvent(@"快捷返回",@"关闭设置未保存");return;}self.mergedReturnEnabled=NO;MangoDiagEvent(@"快捷返回",@"用户关闭合并返回区域");[self refresh];
 }
 - (void)ensureButton{
  if(self.button)return;
  self.button=[[MangoGlassButton alloc]initWithFrame:CGRectMake(0,0,48,48)];
- if(MangoDesktopProcess()){self.backButton=[UIButton buttonWithType:UIButtonTypeCustom];self.backButton.frame=CGRectMake(0,0,32,32);self.backButton.backgroundColor=[UIColor colorWithRed:1 green:.91 blue:.96 alpha:.60];self.backButton.layer.cornerRadius=16;self.backButton.layer.borderWidth=.65;self.backButton.layer.borderColor=[UIColor colorWithWhite:1 alpha:.78].CGColor;self.backButton.layer.shadowColor=[UIColor colorWithRed:.68 green:.24 blue:.46 alpha:1].CGColor;self.backButton.layer.shadowOpacity=.18;self.backButton.layer.shadowRadius=5;self.backButton.layer.shadowOffset=CGSizeMake(0,2);[self.backButton setImage:[UIImage systemImageNamed:@"arrow.left" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];self.backButton.tintColor=[UIColor colorWithRed:.76 green:.24 blue:.48 alpha:1];[self.backButton addTarget:self action:@selector(globalBackTap) forControlEvents:UIControlEventTouchUpInside];[self.backButton addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=(UIButton *)a.sender;b.backgroundColor=[UIColor colorWithRed:.87 green:.43 blue:.64 alpha:.82];b.tintColor=UIColor.whiteColor;}] forControlEvents:UIControlEventTouchDown];[self.backButton addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=(UIButton *)a.sender;[UIView animateWithDuration:.20 animations:^{b.backgroundColor=[UIColor colorWithRed:1 green:.91 blue:.96 alpha:.60];b.tintColor=[UIColor colorWithRed:.76 green:.24 blue:.48 alpha:1];}];}] forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];self.backButton.accessibilityLabel=@"返回当前应用上一页";self.backButton.accessibilityHint=@"长按关闭，设置中可重新开启";self.backButton.alpha=.93;UIPanGestureRecognizer *drag=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(dragGlobalBack:)];[self.backButton addGestureRecognizer:drag];UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(globalBackMenu:)];hold.minimumPressDuration=1.1;[self.backButton addGestureRecognizer:hold];}
+ if(MangoDesktopProcess()){
+  MangoGlassButton *glass=(MangoGlassButton *)self.button;UIButton *back=[UIButton buttonWithType:UIButtonTypeCustom];self.backButton=back;glass.returnControl=back;back.backgroundColor=UIColor.clearColor;back.layer.cornerRadius=12;back.layer.cornerCurve=kCACornerCurveContinuous;back.hidden=YES;back.accessibilityLabel=@"快捷返回上一页";back.accessibilityHint=@"独立返回操作，长按关闭，拖动整体移动";
+  UIColor *ink=[UIColor colorWithRed:.67 green:.19 blue:.41 alpha:1],*pressed=[UIColor colorWithRed:.74 green:.21 blue:.46 alpha:.32];[back setImage:[UIImage systemImageNamed:@"arrow.left" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];back.tintColor=ink;
+  [back addTarget:self action:@selector(globalBackTap) forControlEvents:UIControlEventTouchUpInside];
+  [back addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=(UIButton *)a.sender;b.backgroundColor=pressed;b.tintColor=UIColor.whiteColor;if(!UIAccessibilityIsReduceMotionEnabled())b.imageView.transform=CGAffineTransformMakeScale(.90,.90);}] forControlEvents:UIControlEventTouchDown|UIControlEventTouchDragEnter];
+  [back addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=(UIButton *)a.sender;[UIView animateWithDuration:.23 delay:0 usingSpringWithDamping:.76 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=UIColor.clearColor;b.tintColor=ink;b.imageView.transform=CGAffineTransformIdentity;} completion:nil];}] forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel|UIControlEventTouchDragExit];
+  UIView *separator=[UIView new];separator.backgroundColor=[UIColor colorWithWhite:1 alpha:.52];separator.userInteractionEnabled=NO;separator.hidden=YES;glass.returnSeparator=separator;[glass addSubview:separator];[glass addSubview:back];
+  UIView *feedback=[UIView new];feedback.backgroundColor=[UIColor colorWithRed:.74 green:.21 blue:.46 alpha:1];feedback.alpha=0;feedback.userInteractionEnabled=NO;feedback.hidden=YES;glass.upperFeedback=feedback;[glass insertSubview:feedback aboveSubview:glass.mangoBlur];
+  UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(globalBackMenu:)];hold.minimumPressDuration=1.1;[back addGestureRecognizer:hold];
+ }
  MangoDiagEvent(@"芒果悬浮",[NSString stringWithFormat:@"创建按钮#%@",MangoDiagID(self.button)]);
  [self.button addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
  UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)];
@@ -6072,14 +6071,14 @@ static BOOL MangoRectValid(CGRect r){
   NSString *front=MangoCareFront();BOOL locked=[front isEqual:@"locked"];
   static NSString *priorFront;if(![priorFront isEqual:front]){priorFront=[front copy];MangoDiagEvent(@"全局窗口",[NSString stringWithFormat:@"界面=%@ · 面板#%@ · 悬浮#%@",switching?@"后台多任务":front,MangoDiagID(mangoVideoControlHost),MangoDiagID(self.button)]);}
   if(mangoVideoControlHost&&mangoVideoControlHost.hidden!=locked)mangoVideoControlHost.hidden=locked;
-  if(locked){self.backWindow.hidden=YES;if(self.desktopWindow)self.desktopWindow.hidden=YES;if(mangoMemoPreviewWindow)mangoMemoPreviewWindow.hidden=YES;return;}
+  if(locked){if(self.desktopWindow)self.desktopWindow.hidden=YES;if(mangoMemoPreviewWindow)mangoMemoPreviewWindow.hidden=YES;return;}
   if(mangoMemoPreviewWindow&&mangoMemoPreviewWindow.hidden)mangoMemoPreviewWindow.hidden=NO;
   if(!self.desktopWindow&&!content.windowScene)return;
   NSDictionary *snapshot=MangoSharedSnapshot(Domain);id enabled=snapshot[@"DesktopMemoFloat"];if(!enabled)enabled=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("DesktopMemoFloat"),(__bridge CFStringRef)Domain));
   NSDictionary *selected=[snapshot[@"Apps"][front] isKindOfClass:NSDictionary.class]?snapshot[@"Apps"][front]:nil;
   BOOL appSelected=[snapshot[@"AllApps"] boolValue]||(selected&&(!selected[@"enabled"]||[selected[@"enabled"] boolValue]));
-  if(switching||[front isEqual:@"home"]||MangoCareIsApp(front))self.globalFloatVisible=switching||([front isEqual:@"home"]?(!enabled||[enabled boolValue]):appSelected);BOOL show=mangoVideoControlHost||self.globalFloatVisible||![[MangoCareStore shared] boolForKey:@"MangoGlobalBackOff"];
-  if(!show){self.backWindow.hidden=YES;if(self.desktopWindow)self.desktopWindow.hidden=YES;self.eligible=NO;return;}
+  if(switching||[front isEqual:@"home"]||MangoCareIsApp(front))self.globalFloatVisible=switching||([front isEqual:@"home"]?(!enabled||[enabled boolValue]):appSelected);self.mergedReturnEnabled=![[MangoCareStore shared] boolForKey:@"MangoGlobalBackOff"];BOOL show=mangoVideoControlHost||self.globalFloatVisible||self.mergedReturnEnabled;
+  if(!show){if(self.desktopWindow)self.desktopWindow.hidden=YES;self.eligible=NO;return;}
   if(!self.eligible){self.eligible=YES;if(!self.button)self.desktopExpanded=NO;}
   if(MangoReadOwner()!=(uint64_t)getpid())MangoClaimOwner();
   if(mangoVideoControlHost){CGRect f=mangoVideoControlHost.windowScene.coordinateSpace.bounds;if(MangoRectValid(f)&&!CGRectEqualToRect(mangoVideoControlHost.frame,f))mangoVideoControlHost.frame=f;}
@@ -6110,7 +6109,8 @@ static BOOL MangoRectValid(CGRect r){
    self.desktopWindow.rootViewController=vc;self.desktopWindow.mangoControl=self.button;self.desktopWindow.mangoReturnControl=nil;
    MangoDiagEvent(@"芒果悬浮",[NSString stringWithFormat:@"创建桌面悬浮窗口 · %@",MangoDiagWindow(self.desktopWindow)]);
   }
-  CGRect desktopFrame=self.desktopWindow.windowScene.coordinateSpace.bounds;
+  CGFloat level=self.mergedReturnEnabled?UIWindowLevelStatusBar+8:UIWindowLevelStatusBar+1;if(self.mergedReturnEnabled)for(UIWindow *other in self.desktopWindow.windowScene.windows)if(other!=self.desktopWindow&&!other.hidden&&[NSStringFromClass(other.class) isEqual:@"XMFloatingWindow"])level=MAX(level,other.windowLevel+1);if(self.desktopWindow.windowLevel!=level)self.desktopWindow.windowLevel=level;
+   CGRect desktopFrame=self.desktopWindow.windowScene.coordinateSpace.bounds;
   if(MangoRectValid(desktopFrame)&&!CGRectEqualToRect(self.desktopWindow.frame,desktopFrame))self.desktopWindow.frame=desktopFrame;
   target=self.desktopWindow;parent=target.rootViewController.view;
   [target layoutIfNeeded];[parent layoutIfNeeded];
@@ -6133,12 +6133,12 @@ static BOOL MangoRectValid(CGRect r){
   if(self.edgeDragging){self.edgeDragging=NO;for(UIGestureRecognizer *g in self.button.gestureRecognizers)if([g isKindOfClass:UIPanGestureRecognizer.class]){g.enabled=NO;g.enabled=YES;}}
  }
  // A deadline checked on every refresh survives animation/run-loop interruptions.
- if(self.desktopExpanded&&!self.edgeDragging&&!self.button.tracking&&self.collapseDeadline>0&&CACurrentMediaTime()>=self.collapseDeadline){self.desktopExpanded=NO;self.collapseDeadline=0;self.collapseToken++;}
+ if(self.desktopExpanded&&!self.edgeDragging&&!self.button.tracking&&!self.backButton.tracking&&self.collapseDeadline>0&&CACurrentMediaTime()>=self.collapseDeadline){self.desktopExpanded=NO;self.collapseDeadline=0;self.collapseToken++;}
  if(self.desktopExpanded&&self.collapseDeadline<=0&&!self.edgeDragging)[self scheduleCollapse];
- if(!self.edgeDragging||geometryChanged){[UIView performWithoutAnimation:^{[self place:target];}];}
+ if((!self.edgeDragging&&!self.button.tracking&&!self.backButton.tracking)||geometryChanged){[UIView performWithoutAnimation:^{[self place:target];}];}
  else{CGRect f=[self avoidKeyboard:self.button.frame inWindow:target allowOtherSide:YES];if(!CGRectIsNull(f)){self.button.frame=f;self.button.hidden=NO;}else self.button.hidden=YES;}
  [parent bringSubviewToFront:self.button];
- if(!self.globalFloatVisible||mangoMemoSettingsOpen||MangoVideoControlVisible()||self.ownedPanel.presentingViewController)self.button.hidden=YES;[self layoutGlobalBack:target];
+ if(!self.mergedReturnEnabled&&(!self.globalFloatVisible||mangoMemoSettingsOpen||MangoVideoControlVisible()||self.ownedPanel.presentingViewController))self.button.hidden=YES;
  if(revealDesktop){[UIView performWithoutAnimation:^{self.desktopWindow.hidden=NO;}];}
 
 }
@@ -6191,7 +6191,7 @@ static BOOL MangoRectValid(CGRect r){
  mangoVideoControlHost=host;mangoVideoControlWindow=host;mangoVideoControlSource=w;
  UIViewController *root;
  if(app){
-  MangoQuickPanel *p=[MangoQuickPanel new];p.targetBid=front;NSDictionary *c=MangoGlobalAppConfig(front);NSInteger current=[c[@"mode"] integerValue];p.chosenMode=[@[@0,@1,@4,@5] containsObject:@(current)]?current:0;p.baseMode=p.chosenMode==1?([MangoAppOption(front,@"baseMode") integerValue]==4?4:0):p.chosenMode;p.seconds=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));p.diagnostics=[NSString stringWithFormat:@"2.0.15 · 全局 SpringBoard · 目标 %@%@",front,MangoCareDiagnostics()];p.launch=^(NSInteger selected){if([MangoCareFront() isEqual:front]&&!MangoSwitcherVisible())MangoGlobalSend(front,@"start",selected);else MangoDiagEvent(@"全局指令",@"目标已离开前台，取消滑动启动");};root=p;MangoGlobalSend(front,@"diagnostic",0);
+  MangoQuickPanel *p=[MangoQuickPanel new];p.targetBid=front;NSDictionary *c=MangoGlobalAppConfig(front);NSInteger current=[c[@"mode"] integerValue];p.chosenMode=[@[@0,@1,@4,@5] containsObject:@(current)]?current:0;p.baseMode=p.chosenMode==1?([MangoAppOption(front,@"baseMode") integerValue]==4?4:0):p.chosenMode;p.seconds=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));p.diagnostics=[NSString stringWithFormat:@"2.0.16 · 全局 SpringBoard · 目标 %@%@",front,MangoCareDiagnostics()];p.launch=^(NSInteger selected){if([MangoCareFront() isEqual:front]&&!MangoSwitcherVisible())MangoGlobalSend(front,@"start",selected);else MangoDiagEvent(@"全局指令",@"目标已离开前台，取消滑动启动");};root=p;MangoGlobalSend(front,@"diagnostic",0);
  }else{
   MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=9;p.targetWindow=host;p.independentClose=^{MangoCloseVideoControl();};root=p;
  }
@@ -6605,7 +6605,7 @@ static void MangoInstallTT(void){
  }
  dispatch_async(dispatch_get_main_queue(), ^{
   if(MangoShareFeatureEnabled&&MangoDouyin())MangoShareAutoRestore();
-  edge=[MangoEdge new];MangoApplyStoreAccess();if(MangoDesktopProcess())MangoDiagWatchStart();MangoDiagEvent(@"生命周期",@"插件进程初始化 2.0.15");
+  edge=[MangoEdge new];MangoApplyStoreAccess();if(MangoDesktopProcess())MangoDiagWatchStart();MangoDiagEvent(@"生命周期",@"插件进程初始化 2.0.16");
   for(NSNotificationName name in @[UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
     UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;
