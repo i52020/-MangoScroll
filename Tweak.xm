@@ -29,7 +29,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"2.0.19"
+#define MANGO_INSTALL_VERSION @"2.0.20"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -5064,7 +5064,7 @@ static void MangoGlobalReceiveLane(NSString *bid,BOOL back){
  NSString *action=r[@"action"];UIWindow *candidate=MangoContentWindow();BOOL foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;BOOL hostedBack=back&&[r[@"split"] boolValue]&&mangoLastRealTouchWindow&&!mangoLastRealTouchWindow.hidden&&mangoLastRealTouchWindow.alpha>.05&&CACurrentMediaTime()-mangoLastRealTouchAt<12;UIWindow *w=hostedBack?mangoLastRealTouchWindow:(foreground||(back&&MangoCompactActiveScene(candidate)))?candidate:nil;
  BOOL ok=NO;
  if([action isEqual:@"diagnostic"]){
-  NSString *summary=[NSString stringWithFormat:@"2.0.19 · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
+  NSString *summary=[NSString stringWithFormat:@"2.0.20 · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
   [[MangoCareStore shared] setObject:summary forKey:[@"MangoGlobalStatus." stringByAppendingString:bid]];ok=YES;
  }else if(w&&[action isEqual:@"back"])ok=MangoNativeBack(w);
  else if(w&&[action isEqual:@"stop"]){MangoSlideCancelPending();stop();ok=YES;}
@@ -6281,7 +6281,7 @@ static BOOL MangoRectValid(CGRect r){
  mangoVideoControlHost=host;mangoVideoControlWindow=host;mangoVideoControlSource=w;
  UIViewController *root;
  if(app){
-  MangoQuickPanel *p=[MangoQuickPanel new];p.targetBid=front;NSDictionary *c=MangoGlobalAppConfig(front);NSInteger current=[c[@"mode"] integerValue];p.chosenMode=[@[@0,@1,@4,@5] containsObject:@(current)]?current:0;p.baseMode=p.chosenMode==1?([MangoAppOption(front,@"baseMode") integerValue]==4?4:0):p.chosenMode;p.seconds=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));p.diagnostics=[NSString stringWithFormat:@"2.0.19 · 全局 SpringBoard · 目标 %@%@",front,MangoCareDiagnostics()];p.launch=^(NSInteger selected){if([MangoCareFront() isEqual:front]&&!MangoSwitcherVisible())MangoGlobalSend(front,@"start",selected);else MangoDiagEvent(@"全局指令",@"目标已离开前台，取消滑动启动");};root=p;MangoGlobalSend(front,@"diagnostic",0);
+  MangoQuickPanel *p=[MangoQuickPanel new];p.targetBid=front;NSDictionary *c=MangoGlobalAppConfig(front);NSInteger current=[c[@"mode"] integerValue];p.chosenMode=[@[@0,@1,@4,@5] containsObject:@(current)]?current:0;p.baseMode=p.chosenMode==1?([MangoAppOption(front,@"baseMode") integerValue]==4?4:0):p.chosenMode;p.seconds=MAX(2,MIN(4000,[c[@"interval"] doubleValue]));p.diagnostics=[NSString stringWithFormat:@"2.0.20 · 全局 SpringBoard · 目标 %@%@",front,MangoCareDiagnostics()];p.launch=^(NSInteger selected){if([MangoCareFront() isEqual:front]&&!MangoSwitcherVisible())MangoGlobalSend(front,@"start",selected);else MangoDiagEvent(@"全局指令",@"目标已离开前台，取消滑动启动");};root=p;MangoGlobalSend(front,@"diagnostic",0);
  }else{
   MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=9;p.targetWindow=host;p.independentClose=^{MangoCloseVideoControl();};root=p;
  }
@@ -6697,7 +6697,7 @@ static void MangoInstallTT(void){
  }
  dispatch_async(dispatch_get_main_queue(), ^{
   if(MangoShareFeatureEnabled&&MangoDouyin())MangoShareAutoRestore();
-  edge=[MangoEdge new];MangoApplyStoreAccess();if(MangoDesktopProcess())MangoDiagWatchStart();MangoDiagEvent(@"生命周期",@"插件进程初始化 2.0.19");
+  edge=[MangoEdge new];MangoApplyStoreAccess();if(MangoDesktopProcess())MangoDiagWatchStart();MangoDiagEvent(@"生命周期",@"插件进程初始化 2.0.20");
   for(NSNotificationName name in @[UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
     UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;

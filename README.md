@@ -1,4 +1,7 @@
-# MangoScroll 2.0.19
+# MangoScroll 2.0.20
+
+### 2.0.20
+Fix the input-focus restoration call before the window class declaration; retain 2.0.19 behavior.
 
 ### 2.0.19 follow-up
 
