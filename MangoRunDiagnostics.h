@@ -58,17 +58,19 @@ static NSString *MangoDiagSharedHistory(BOOL detailed){
  NSUInteger max=detailed?240:40;if(rows.count>max)[rows removeObjectsInRange:NSMakeRange(0,rows.count-max)];
  return rows.count?[rows componentsJoinedByString:@"\n"]:@"暂无关键事件";
 }
-static void MangoDiagClear(void){[mangoDiagEvents removeAllObjects];dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(nil,YES);});}
+static void MangoDiagClearWithCompletion(void (^completion)(BOOL)){[mangoDiagEvents removeAllObjects];dispatch_async(MangoDiagQueue(),^{BOOL ok=MangoDiagWrite(nil,YES);dispatch_async(dispatch_get_main_queue(),^{if(completion)completion(ok);});});}
+static __attribute__((unused)) void MangoDiagClear(void){MangoDiagClearWithCompletion(nil);}
 static void MangoDiagEvent(NSString *module,NSString *event){
  if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{MangoDiagEvent(module,event);});return;}
  if(!event.length)return;
  BOOL edge=[module isEqualToString:@"芒果悬浮"];
  if([module isEqualToString:@"状态栏观察"]||[module isEqualToString:@"列表布局"]||[module isEqualToString:@"列表手势"])return;
- if([module isEqualToString:@"通用滚动"]&&([event hasPrefix:@"CoreList 有效位移"]||[event hasPrefix:@"Flutter moved=1"]))return;
+ if([module isEqualToString:@"通用滚动"]&&([event hasPrefix:@"CoreList 有效位移"]||[event hasPrefix:@"Flutter moved=1"]||[event hasPrefix:@"FlutterView:"]||[event hasPrefix:@"Flutter owner="]))return;
  // Keep state transitions, not individual keyboard/animation coordinates.
  if(edge&&[event hasPrefix:@"按钮#"]){
   NSRange frame=[event rangeOfString:@" frame="],window=[event rangeOfString:@" · 窗口" options:NSBackwardsSearch];
   if(frame.location!=NSNotFound){NSString *shortState=[event substringToIndex:frame.location];if(window.location!=NSNotFound)shortState=[shortState stringByAppendingString:[event substringFromIndex:window.location]];event=shortState;}
+  if([mangoDiagEdgeState isEqualToString:event])return;mangoDiagEdgeState=[event copy];
  }
  static NSMutableDictionary<NSString *,NSNumber *> *last; if(!last)last=[NSMutableDictionary new];
  CFTimeInterval now=CACurrentMediaTime();NSString *key=[NSString stringWithFormat:@"%@:%@",module,event];

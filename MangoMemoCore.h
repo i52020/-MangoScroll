@@ -6,9 +6,13 @@
 #import "MangoMemoPhotos.generated.h"
 
 static void MangoReadableLabel(UILabel *l){
- if(!l)return;l.textColor=[UIColor colorWithRed:.22 green:.09 blue:.19 alpha:1];l.backgroundColor=[UIColor colorWithWhite:1 alpha:.76];l.layer.cornerRadius=6;l.clipsToBounds=YES;l.font=[UIFont systemFontOfSize:l.font.pointSize weight:UIFontWeightSemibold];l.layer.shadowOpacity=0;
+ if(!l)return;l.textColor=[UIColor colorWithRed:.22 green:.09 blue:.19 alpha:1];l.backgroundColor=[UIColor colorWithWhite:1 alpha:l.font.pointSize>=15?.10:.13];l.layer.cornerRadius=7;l.clipsToBounds=NO;l.font=[UIFont systemFontOfSize:l.font.pointSize weight:UIFontWeightSemibold];l.layer.shadowColor=UIColor.whiteColor.CGColor;l.layer.shadowOffset=CGSizeZero;l.layer.shadowRadius=1.5;l.layer.shadowOpacity=.58;
 }
 
+static void MangoReadableImage(UILabel *l,UIImage *image){
+ if(!l||!image.CGImage)return;unsigned char rgba[4]={0};CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();CGContextRef ctx=CGBitmapContextCreate(rgba,1,1,8,4,cs,kCGImageAlphaPremultipliedLast);CGColorSpaceRelease(cs);if(!ctx)return;CGContextDrawImage(ctx,CGRectMake(0,0,1,1),image.CGImage);CGContextRelease(ctx);
+ double luminance=(.2126*rgba[0]+.7152*rgba[1]+.0722*rgba[2])/255.;BOOL dark=luminance<.40;l.textColor=dark?[UIColor colorWithWhite:.99 alpha:1]:[UIColor colorWithRed:.22 green:.09 blue:.19 alpha:1];l.backgroundColor=[UIColor colorWithWhite:dark?0:1 alpha:l.font.pointSize>=15?.10:.13];l.layer.shadowColor=(dark?UIColor.blackColor:UIColor.whiteColor).CGColor;l.layer.shadowOpacity=.65;
+}
 static const NSUInteger MangoMemoPhotoCount=43;
 static NSArray<NSString *> *MangoMemoPhotoNames(void){return @[@"粉色晚霞",@"海边日落",@"樱花",@"雪山",@"花海",@"星空",@"森林",@"山间云海",@"山湖暮色",@"冰川晚霞",@"梦湖倒影",@"爱德华山日落",@"杰克逊山暮色",@"静谧隐湖",@"森林湖泊",@"山间白花",@"群峰落日",@"极光湖畔",@"樱花少女",@"海边舞影",@"花冠女孩",@"窗边时光",@"星灯少女",@"和服花语",@"花间微笑",@"荷花清影",@"花环时光",@"金色晨光",@"山湖清镜",@"冰川碧湖",@"春日暮光",@"冬日山影",@"优胜美地",@"威尔伯山湖",@"双药湖",@"幽静石英湖",@"雪崩湖",@"优胜美地瀑布",@"乡舍夕阳",@"花间小院",@"田野暮光",@"山村晨雾",@"春日牧野"];}
 static NSInteger MangoMemoPhotoCategory(NSUInteger i){static const NSInteger categories[]={2,0,0,0,0,2,0,2,0,2,0,2,0,0,0,0,2,2,1,1,1,1,1,1,1,1,1,1,0,0,2,2,0,0,0,0,0,0,3,3,3,3,3};return i<sizeof(categories)/sizeof(categories[0])?categories[i]:-1;}
@@ -762,7 +766,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
  UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=banner.theme>=5||banner.theme==2?1:.86;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
- __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?(MangoMemoIsVideo(album)?MangoMemoMediaThumb(album,0):MangoMemoThumbnail(album,800)):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
+ __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?(MangoMemoIsVideo(album)?MangoMemoMediaThumb(album,0):MangoMemoThumbnail(album,800)):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{UIImageView *imageView=weakBG;imageView.image=photo;for(UIView *v in imageView.superview.subviews)if([v isKindOfClass:UILabel.class]&&v.layer.shadowOpacity>.5)MangoReadableImage((UILabel *)v,photo);});});
  if(MangoMemoIsVideo(album))MangoMemoVideoIn(bg,album);
  UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:banner.theme>=5?.16:banner.theme==2?.26:.30];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
  }
@@ -776,7 +780,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
   CGFloat titleH=heading.length?MIN(ceil([title sizeThatFits:CGSizeMake(inner,CGFLOAT_MAX)].height),body.length?MIN(42,area*.4):area):0;
   CGFloat detailH=body.length?MIN(ceil([detail sizeThatFits:CGSizeMake(inner,CGFLOAT_MAX)].height),MAX(0,area-titleH-spacing)):0;
   CGFloat start=top+MAX(0,(area-titleH-spacing-detailH)/2);
-  if(banner.theme==1){title.textAlignment=NSTextAlignmentLeft;detail.textAlignment=NSTextAlignmentLeft;}if(banner.theme==2){UIView *glass=[[UIView alloc]initWithFrame:CGRectMake(6,top-5,width-12,MAX(0,bottom-top+10))];glass.backgroundColor=[UIColor colorWithWhite:1 alpha:.72];glass.layer.cornerRadius=16;glass.userInteractionEnabled=NO;[card.contentView addSubview:glass];}if(titleH>0){title.frame=CGRectMake(10,start,inner,titleH);if(backgroundOn||banner.theme>=5)MangoReadableLabel(title);[card.contentView addSubview:title];}
+  if(banner.theme==1){title.textAlignment=NSTextAlignmentLeft;detail.textAlignment=NSTextAlignmentLeft;}if(banner.theme==2){UIView *glass=[[UIView alloc]initWithFrame:CGRectMake(6,top-5,width-12,MAX(0,bottom-top+10))];glass.backgroundColor=[UIColor colorWithWhite:1 alpha:.11];glass.layer.cornerRadius=16;glass.userInteractionEnabled=NO;[card.contentView addSubview:glass];}if(titleH>0){title.frame=CGRectMake(10,start,inner,titleH);if(backgroundOn||banner.theme>=5)MangoReadableLabel(title);[card.contentView addSubview:title];}
   if(detailH>0){detail.frame=CGRectMake(10,start+titleH+spacing,inner,detailH);if(backgroundOn||banner.theme>=5)MangoReadableLabel(detail);[card.contentView addSubview:detail];}
  }else{
  for(NSNumber *k in @[@0,@1]){NSString *t=k.boolValue?m[@"body"]:m[@"title"];if(!t.length)continue;UILabel *l=MangoMemoLabel(t,k.boolValue?12:15,!k.boolValue);l.numberOfLines=k.boolValue?2:1;CGFloat h=k.boolValue?30:19;l.frame=CGRectMake(10,y,inner,h);if(backgroundOn||banner.theme>=5)MangoReadableLabel(l);[card.contentView addSubview:l];y+=h;}

@@ -1,4 +1,4 @@
-# MangoScroll 2.0.14
+# MangoScroll 2.0.15
 
 ### 2.0.6
 
@@ -436,3 +436,13 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - Pre-release compile retry: preserve intentionally disabled historical share/owner helpers with unused annotation, add panel main-thread stall watchdog, confirmed IPC acknowledgement, independent return opacity, retained small-deck media, and explicit themed shock/depth transitions. Larger memo decks retain bounded lazy loading. No device validation yet.
 
 - Additional pre-release regression fixes: memo manager keeps its parent visible until successful attachment; media targets the actual panel window; duplicate Douyin begin callbacks preserve captured gesture evidence; explicit scroll start acknowledges the driver's actual return value.
+
+
+## 2.0.15
+
+- 独立圆形快捷返回窗口、常显、12pt 碰撞避让、独立系统设置开关；锁屏仍隐藏。返回使用独立请求通道、去重、确认及嵌套导航检查。分屏识别以可见且活跃的紧凑 scene 和实际触摸焦点为依据；外部分屏实现若不暴露这些信息仍需适配验证。
+- 关心和备忘录标题、内容底色变为 10–13% 透明度，依据照片亮度调整文字，测试按钮改名并增加深浅按压反馈。
+- 诊断三项动作成功后关闭面板，去除连续重复悬浮日志；共享锁竞争保留原子文件的稳定读值。
+- 抖音首次有效手势确认优化；倒计时在读秒、等待作品切换及键盘避让时尽量持续显示。滑动配置检查节流、减少重复方法扫描。
+- 微信 Flutter 独立位移证据采样（真实偏移或可见无障碍节点移动），保留有限未确认行程和停止逻辑，其他容器原阈值不变。Flutter 不暴露可验证位移时仍安全停止，不宣称全场景兼容。
+- 需实机验证首次启动、分屏返回、Flutter 位移、60/120Hz 流畅性以及全部界面。

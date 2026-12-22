@@ -306,7 +306,7 @@ static BOOL MangoBlankIcon(UIImage *image){
     title.minimumScaleFactor = 0.75;
     title.numberOfLines = 1;
     UILabel *tagline = MangoLabel(self.mangoBid.length ? @"独立应用配置 · 轻滑后生效" : @"Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  2.0.14", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
+    UILabel *version = MangoLabel(self.mangoBid.length ? self.mangoBid : @"iOS 16+  ·  2.0.15", [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium], MangoAccent());
     NSString *iconPath=[[NSBundle bundleForClass:self.class] pathForResource:@"MangoScrollIcon" ofType:@"jpg"];
     UIImage *image = self.mangoBid.length ? [self mangoIcon:self.mangoBid] : [UIImage imageWithContentsOfFile:iconPath];
     UIImageView *icon = [[UIImageView alloc] initWithImage:image];
@@ -396,7 +396,7 @@ static BOOL MangoBlankIcon(UIImage *image){
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table{return self.mangoBid.length?2:4;}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section{
  if(self.mangoBid.length)return section==0?1:5;
- return section==0?4:section==1?4:section==2?1+(self.mangoAppsExpanded?self.mangoResults.count:0):3;
+ return section==0?5:section==1?4:section==2?1+(self.mangoAppsExpanded?self.mangoResults.count:0):3;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section{
  if(self.mangoBid.length)return section==1?@"滚动参数":nil;
@@ -414,7 +414,8 @@ static BOOL MangoBlankIcon(UIImage *image){
  c.textLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];c.detailTextLabel.font=[UIFont systemFontOfSize:12];c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
  c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;c.imageView.tintColor=MangoAccent();
  if(!self.mangoBid.length){
-  if(p.section==0&&p.row==3){c.textLabel.text=@"芒果悬浮功能";c.detailTextLabel.text=@"自动滑动 · 小芒关心与备忘录";c.imageView.image=[UIImage systemImageNamed:@"slider.horizontal.3"];}
+  if(p.section==0&&p.row==4){c.textLabel.text=@"快捷返回悬浮";c.detailTextLabel.text=@"全局常显 · 一键返回上一页";c.imageView.image=[UIImage systemImageNamed:@"arrow.left.circle.fill"];c.imageView.tintColor=[UIColor colorWithRed:.78 green:.27 blue:.51 alpha:1];UISwitch *sw=[MangoGlassToggle new];NSMutableDictionary *request=[NSMutableDictionary new];[[NSNotificationCenter defaultCenter] postNotificationName:@"MangoScroll.BackSetting" object:self userInfo:@{@"request":request}];sw.on=request[@"enabled"]?[request[@"enabled"] boolValue]:YES;[sw addTarget:self action:@selector(mangoGlobalBackToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==0&&p.row==3){c.textLabel.text=@"芒果悬浮功能";c.detailTextLabel.text=@"自动滑动 · 小芒关心与备忘录";c.imageView.image=[UIImage systemImageNamed:@"slider.horizontal.3"];}
   else if(p.section==0&&p.row==1){c.textLabel.text=@"桌面芒果小悬浮";c.detailTextLabel.text=@"在桌面快捷使用小芒关心与备忘录";c.imageView.image=[UIImage systemImageNamed:@"note.text"];UISwitch *sw=[MangoGlassToggle new];sw.on=[MangoRead(@"DesktopMemoFloat") boolValue];[sw addTarget:self action:@selector(mangoDesktopMemoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==0&&p.row==2){c.textLabel.text=@"小芒备忘录本机共享";c.detailTextLabel.text=@"开启共用，关闭独立保存";c.imageView.image=[UIImage systemImageNamed:@"square.stack"];UISwitch *sw=[MangoGlassToggle new];id v=MangoRead(@"MemoShared");sw.on=!v||[v boolValue];[sw addTarget:self action:@selector(mangoMemoShareToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==0){c.textLabel.text=@"启用插件";c.detailTextLabel.text=@"关闭滑动等功能，保留关心与备忘录";c.imageView.image=[UIImage systemImageNamed:@"power"];UISwitch *sw=[MangoGlassToggle new];id enabled=MangoRead(@"Enabled");sw.on=[enabled isKindOfClass:NSNumber.class]?[enabled boolValue]:YES;[sw addTarget:self action:@selector(mangoToggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;c.selectionStyle=UITableViewCellSelectionStyleNone;}
@@ -424,7 +425,7 @@ static BOOL MangoBlankIcon(UIImage *image){
    c.detailTextLabel.text=@[[NSString stringWithFormat:@"已启用 %lu/%lu 个 · %@",(unsigned long)selected,(unsigned long)total,all?@"全局启用 · 含未列出应用":@"点击启用全部前台 App"],@"获取更新 · 交流与反馈",@"查看微信二维码",@"输入 Bundle ID"][p.row];
    c.imageView.image=[UIImage systemImageNamed:@[all?@"minus.circle.fill":@"checkmark.circle.fill",@"person.2.fill",@"qrcode",@"plus.circle.fill"][p.row]];
   }
-  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：2.0.14",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
+  else if(p.section==3){c.textLabel.text=@[@"开发作者：Mango",@"当前版本：2.0.15",@"最低目标系统：iOS 16.0"][p.row];c.imageView.image=[UIImage systemImageNamed:@[@"person.crop.circle",@"shippingbox",@"iphone"][p.row]];c.accessoryType=UITableViewCellAccessoryNone;c.selectionStyle=UITableViewCellSelectionStyleNone;}
   else if(p.section==2&&p.row==0){NSUInteger enabled=[self mangoEnabledCount];c.textLabel.text=self.mangoAppsExpanded?@"收起应用列表":@"展开应用列表";c.detailTextLabel.text=[NSString stringWithFormat:@"共 %lu 个 · 已启用 %lu 个",(unsigned long)self.mangoApps.count,(unsigned long)enabled];c.imageView.image=MangoDisclosureImage(self.mangoAppsExpanded);c.accessoryType=UITableViewCellAccessoryNone;}
   else if(p.section==2&&p.row>0&&p.row-1<(NSInteger)self.mangoResults.count){
    NSDictionary *app=self.mangoResults[p.row-1];NSString *bid=app[@"id"];c.textLabel.text=app[@"name"];c.detailTextLabel.text=bid;
@@ -447,6 +448,7 @@ static BOOL MangoBlankIcon(UIImage *image){
  if(!MangoPrefsPluginOn()){c.contentView.alpha=.45;c.selectionStyle=UITableViewCellSelectionStyleNone;}
  return c;
 }
+- (void)mangoGlobalBackToggle:(UISwitch *)sender{NSMutableDictionary *request=[@{@"enabled":@(sender.on)} mutableCopy];[[NSNotificationCenter defaultCenter] postNotificationName:@"MangoScroll.BackSetting" object:self userInfo:@{@"request":request}];if(![request[@"ok"] boolValue]){sender.on=!sender.on;UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"快捷返回" message:@"设置暂未保存，请确认插件已加载后重试。" preferredStyle:UIAlertControllerStyleAlert];[alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];[self presentViewController:alert animated:YES completion:nil];}else sender.on=[request[@"enabled"] boolValue];}
 - (void)mangoMemoShareToggle:(UISwitch *)sender{MangoWrite(@"MemoShared",@(sender.on));}
 - (void)mangoDesktopMemoToggle:(UISwitch *)sender{MangoWrite(@"DesktopMemoFloat",@(sender.on));}
 - (void)mangoToggle:(UISwitch *)sender{if(self.mangoBid.length){if(MangoPrefsPluginOn())MangoSave(self.mangoBid,@"enabled",@(sender.on));}else{MangoWrite(@"Enabled",@(sender.on));[self.mangoTable reloadData];}}
