@@ -153,7 +153,7 @@ static char MangoMemoMediaPreviewKey;
 - (UITextField *)field:(NSString *)s placeholder:(NSString *)placeholder{
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
-- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=mangoVideoControlSource?:self.view.window?:self.targetWindow?:self.presentingViewController.view.window;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
+- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.targetWindow?:self.view.window?:self.presentingViewController.view.window?:mangoVideoControlSource;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
 - (void)go:(NSInteger)p{MangoDiagEvent(@"页面跳转",[NSString stringWithFormat:@"页面 %ld → %ld",(long)self.page,(long)p]);if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
 - (void)finishMemoManager:(NSString *)reason{
  if(!self.memoManager||self.managerFinished)return;
@@ -210,19 +210,19 @@ static char MangoMemoMediaPreviewKey;
  }
  self.presentingMemoManager=YES;
  MangoCareMemoPanel *manager=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
- manager.memoManager=YES;manager.managerParent=self;manager.page=5;manager.targetWindow=mangoVideoControlSource?:self.view.window?:self.targetWindow;
+ manager.memoManager=YES;manager.managerParent=self;manager.page=5;manager.targetWindow=self.view.window?:self.targetWindow;
  manager.managerSerial=++mangoManagerSerial;manager.managerDiagnosticID=MangoDiagID(manager);
  mangoManagerActive=manager;mangoManagerPhase=1;mangoManagerCreated++;
  MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 创建 parent#%@ · %@",manager.managerDiagnosticID,MangoDiagID(self),MangoDiagWindow(self.view.window)]);
  manager.modalPresentationStyle=UIModalPresentationOverFullScreen;manager.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
  // Avoid cross-dissolve flash in SpringBoard; do not create a UIWindow or change key status.
- self.card.hidden=YES;
  [self presentViewController:manager animated:NO completion:^{
-  if(mangoManagerActive==manager&&mangoManagerPhase==1){mangoManagerPhase=2;MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 展开完成",manager.managerDiagnosticID]);}
+  if(manager.viewIfLoaded.window)self.card.hidden=YES;
+  if(mangoManagerActive==manager&&mangoManagerPhase==1&&manager.viewIfLoaded.window){mangoManagerPhase=2;MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 展开完成",manager.managerDiagnosticID]);}
  }];
  // Recover only a presentation which never attached, not a slow close or a child picker.
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-  if(mangoManagerActive==manager&&mangoManagerPhase==1&&!manager.presentingViewController&&!manager.viewIfLoaded.window&&self.presentedViewController!=manager){
+  if(mangoManagerActive==manager&&mangoManagerPhase==1&&!manager.viewIfLoaded.window){
    MangoDiagEvent(@"异常事件",@"管理器未挂载，恢复父窗口");[manager finishMemoManager:@"打开失败"];
   }
  });

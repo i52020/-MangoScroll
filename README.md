@@ -434,3 +434,5 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - Added page request/show logs and recovery of parent on failed child presentation, native input key handling, modest card enlargement, stronger waves/halo/burst, and overshoot safety guard. Existing preview, shared diagnostics and panel close timer retained. Full theme visual quality, native navigation coverage and scrolling behavior require device validation.
 
 - Pre-release compile retry: preserve intentionally disabled historical share/owner helpers with unused annotation, add panel main-thread stall watchdog, confirmed IPC acknowledgement, independent return opacity, retained small-deck media, and explicit themed shock/depth transitions. Larger memo decks retain bounded lazy loading. No device validation yet.
+
+- Additional pre-release regression fixes: memo manager keeps its parent visible until successful attachment; media targets the actual panel window; duplicate Douyin begin callbacks preserve captured gesture evidence; explicit scroll start acknowledges the driver's actual return value.

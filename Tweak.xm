@@ -6317,7 +6317,7 @@ static void MangoBeginTouch(UITouch *t){
   return;
  }
  if(t==mangoLastBeganTouch&&t.timestamp==mangoLastBeganTimestamp){
-  if(mangoStopTouch||mangoGestureAllowed)return;
+  if(mangoStopTouch||mangoGestureAllowed||mangoManualContinuation||(MangoDouyin()&&mangoInitialDYCaptured))return;
  }else{
   mangoLastBeganTouch=t;mangoLastBeganTimestamp=t.timestamp;
   mangoStopTouch=mangoDisplayLink!=nil;
@@ -6582,7 +6582,7 @@ static void MangoInstallTT(void){
   }
   if(!MangoDesktopProcess()){
    int command=-1;notify_register_dispatch(MangoGlobalCommandNotification,&command,dispatch_get_main_queue(),^(int changed){MangoGlobalReceive();});
-   [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoGlobalExplicitStart" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;if(w&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive){[edge mangoStartFromWindow:w direction:1];NSMutableDictionary *result=n.userInfo[@"result"];if([result isKindOfClass:NSMutableDictionary.class])result[@"ok"]=@(mangoDisplayLink!=nil);MangoDiagEvent(@"启动保护",mangoDisplayLink?@"全局面板显式启动成功":@"全局面板显式启动未找到有效容器");}}];
+   [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoGlobalExplicitStart" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;if(w&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive){BOOL started=[driver startFromWindow:w direction:1];NSMutableDictionary *result=n.userInfo[@"result"];if([result isKindOfClass:NSMutableDictionary.class])result[@"ok"]=@(started);MangoDiagEvent(@"启动保护",started?@"全局面板显式启动成功":@"全局面板显式启动未找到有效容器");}}];
   }else{
    int keyboard=-1;notify_register_dispatch("com.mango.scroll.global.keyboard.v1",&keyboard,dispatch_get_main_queue(),^(int changed){mangoStoreCacheGeneration++;[edge refresh];});
   }
