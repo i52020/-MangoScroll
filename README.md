@@ -1,4 +1,4 @@
-# MangoScroll 2.0.12
+# MangoScroll 2.0.13
 
 ### 2.0.6
 
@@ -418,3 +418,11 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - Local per-video sound preferences and styled playback controls; historical videos default muted.
 - Avoid whole-panel tap transforms; native hit testing for transparent areas; compact care settings and prominent test buttons.
 - Full global panel migration, global return, auto-close and device validation remain pending.
+
+
+## 2.0.13
+- Desktop panel uses a separate non-key SpringBoard control window; switcher eligibility and layer changed; device verification required.
+- Added bounded, persistent cross-process diagnostic history, concise output and Settings copy entry; filesystem sharing requires existing carememo access.
+- Added home-only panel auto-close timer, presets and custom duration.
+- Task video preview uses its existing presenter when available; records missing files and AVPlayer failures. Added local contrast backing for reminder text.
+- Full system-wide control-panel migration, quick return and full ten-theme/scroll acceptance remain pending; this build does not claim device validation.

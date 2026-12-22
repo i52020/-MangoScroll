@@ -1,8 +1,14 @@
 #pragma once
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
+#import <dlfcn.h>
+#import <unistd.h>
+#import <fcntl.h>
+#import <sys/file.h>
+#import <sys/stat.h>
 
-// Process-local, bounded event history. Call only with non-content metadata.
+// Bounded, content-free, jailbreak-local history. All writers use one lock.
 static NSMutableArray<NSString *> *mangoDiagEvents;
 static NSUInteger mangoDiagSequence=0,mangoDiagObjectSequence=0;
 static char mangoDiagObjectKey;
@@ -13,18 +19,65 @@ static NSString *MangoDiagID(id object){
  if(!n){n=@(++mangoDiagObjectSequence);objc_setAssociatedObject(object,&mangoDiagObjectKey,n,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
  return n.stringValue;
 }
+static NSString *MangoDiagPath(void){
+ Dl_info info={0};
+ if(dladdr((const void *)&MangoDiagPath,&info)&&info.dli_fname){
+  NSString *image=[NSString stringWithUTF8String:info.dli_fname];
+  for(NSString *mark in @[@"/Library/PreferenceBundles/",@"/Library/MobileSubstrate/DynamicLibraries/",@"/usr/lib/TweakInject/"]){
+   NSRange r=[image rangeOfString:mark];
+   if(r.location!=NSNotFound)return [[image substringToIndex:r.location] stringByAppendingString:@"/var/mobile/Library/Preferences/com.mango.scroll.carememo/runtime-v2.log"];
+  }
+ }
+ return @"/var/jb/var/mobile/Library/Preferences/com.mango.scroll.carememo/runtime-v2.log";
+}
+static dispatch_queue_t MangoDiagQueue(void){
+ static dispatch_queue_t q;static dispatch_once_t once;dispatch_once(&once,^{q=dispatch_queue_create("com.mango.scroll.diagnostics",DISPATCH_QUEUE_SERIAL);});return q;
+}
+static BOOL MangoDiagWrite(NSString *line,BOOL clear){
+ NSString *path=MangoDiagPath();
+ int lockfd=open([[path stringByAppendingString:@".lock"] fileSystemRepresentation],O_CREAT|O_RDWR|O_NOFOLLOW,0600);if(lockfd<0)return NO;
+ if(flock(lockfd,LOCK_EX)!=0){close(lockfd);return NO;}
+ BOOL ok=NO;
+ @try{
+  if(clear){ok=[@"" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];}
+  else{
+   NSString *old=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]?:@"";
+   NSMutableArray *rows=[[old componentsSeparatedByString:@"\n"] mutableCopy];if(rows.lastObject&&![rows.lastObject length])[rows removeLastObject];
+   [rows addObject:line];if(rows.count>240)[rows removeObjectsInRange:NSMakeRange(0,rows.count-240)];
+   NSString *joined=[[rows componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+   ok=[joined writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  }
+ }@finally{flock(lockfd,LOCK_UN);close(lockfd);}
+ return ok;
+}
+static NSString *MangoDiagSharedHistory(BOOL detailed){
+ NSString *s=[NSString stringWithContentsOfFile:MangoDiagPath() encoding:NSUTF8StringEncoding error:nil];
+ if(!s)return @"共享日志尚不可读取（可能未创建或权限不足）";
+ NSMutableArray *rows=[NSMutableArray new];for(NSString *r in [s componentsSeparatedByString:@"\n"])if(r.length)[rows addObject:r];
+ [rows sortUsingSelector:@selector(compare:)];
+ NSUInteger max=detailed?240:40;if(rows.count>max)[rows removeObjectsInRange:NSMakeRange(0,rows.count-max)];
+ return rows.count?[rows componentsJoinedByString:@"\n"]:@"暂无关键事件";
+}
+static void MangoDiagClear(void){[mangoDiagEvents removeAllObjects];dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(nil,YES);});}
 static void MangoDiagEvent(NSString *module,NSString *event){
  if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{MangoDiagEvent(module,event);});return;}
+ if(!event.length)return;
+ BOOL edge=[module isEqualToString:@"芒果悬浮"];
+ if([module isEqualToString:@"状态栏观察"]||[module isEqualToString:@"列表布局"]||[module isEqualToString:@"列表手势"])return;
+ // Keep state transitions, not individual keyboard/animation coordinates.
+ if(edge&&[event hasPrefix:@"按钮#"]){
+  NSRange frame=[event rangeOfString:@" frame="],window=[event rangeOfString:@" · 窗口" options:NSBackwardsSearch];
+  if(frame.location!=NSNotFound){NSString *shortState=[event substringToIndex:frame.location];if(window.location!=NSNotFound)shortState=[shortState stringByAppendingString:[event substringFromIndex:window.location]];event=shortState;}
+ }
  static NSMutableDictionary<NSString *,NSNumber *> *last; if(!last)last=[NSMutableDictionary new];
- BOOL noisy=[module isEqualToString:@"芒果悬浮"]||[module isEqualToString:@"状态栏观察"];
  CFTimeInterval now=CACurrentMediaTime();NSString *key=[NSString stringWithFormat:@"%@:%@",module,event];
- if(noisy&&last[key]&&now-last[key].doubleValue<1.5)return;
- if(noisy){if(last.count>160)[last removeAllObjects];last[key]=@(now);}
- static NSDateFormatter *fmt;
- if(!fmt){fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"HH:mm:ss.SSS";}
- if(!mangoDiagEvents)mangoDiagEvents=[NSMutableArray arrayWithCapacity:100];
- NSString *line=[NSString stringWithFormat:@"#%lu %@ [%@] %@",(unsigned long)++mangoDiagSequence,[fmt stringFromDate:NSDate.date],module?:@"运行",event?:@""];
- [mangoDiagEvents addObject:line];if(mangoDiagEvents.count>100){NSUInteger idx=[mangoDiagEvents indexOfObjectPassingTest:^BOOL(NSString *v,NSUInteger i,BOOL *stop){return [v containsString:@"[芒果悬浮]"]||[v containsString:@"[状态栏观察]"];}];[mangoDiagEvents removeObjectAtIndex:idx==NSNotFound?0:idx];}
+ if(last[key]&&now-last[key].doubleValue<(edge?3.0:1.0))return;
+ if(last.count>240)[last removeAllObjects];last[key]=@(now);
+ static NSDateFormatter *fmt;if(!fmt){fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"yyyy-MM-dd HH:mm:ss.SSS";}
+ NSString *safe=[[event componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];if(safe.length>1000)safe=[safe substringToIndex:1000];
+ NSString *line=[NSString stringWithFormat:@"%@ %@[%d] #%lu [%@] %@",[fmt stringFromDate:NSDate.date],NSBundle.mainBundle.bundleIdentifier?:@"未知",getpid(),(unsigned long)++mangoDiagSequence,module?:@"运行",safe];
+ if(!mangoDiagEvents)mangoDiagEvents=[NSMutableArray arrayWithCapacity:60];[mangoDiagEvents addObject:line];if(mangoDiagEvents.count>60)[mangoDiagEvents removeObjectAtIndex:0];
+ dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(line,NO);});
 }
 static NSString *MangoDiagWindow(UIWindow *w){
  if(!w)return @"窗口未知";
@@ -35,12 +88,14 @@ static NSString *MangoDiagWindowSnapshot(void){
  NSMutableArray *lines=[NSMutableArray array];
  for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
   if(![scene isKindOfClass:UIWindowScene.class])continue;
-  for(UIWindow *w in ((UIWindowScene *)scene).windows)if(w.isKeyWindow||!w.hidden){
-   if(lines.count>=12)break;[lines addObject:MangoDiagWindow(w)];
+  for(UIWindow *w in ((UIWindowScene *)scene).windows)if(w.isKeyWindow||(!w.hidden&&[NSStringFromClass(w.class) hasPrefix:@"Mango"])){
+   if(lines.count>=8)break;[lines addObject:MangoDiagWindow(w)];
   }
  }
  return lines.count?[lines componentsJoinedByString:@" | "]:@"无可读取窗口";
 }
 static NSString *MangoDiagHistory(void){
- return [NSString stringWithFormat:@"\n窗口与状态栏：%@\n悬浮详情：%@\n最近运行事件：%lu/100（当前进程内存，重启清空）\n%@",MangoDiagWindowSnapshot(),mangoDiagEdgeState?:@"尚未采样",(unsigned long)mangoDiagEvents.count,mangoDiagEvents.count?[mangoDiagEvents componentsJoinedByString:@"\n"]:@"暂无事件"];
+ NSString *shared=MangoDiagSharedHistory(NO);
+ if([shared hasPrefix:@"共享日志尚不可读取"]&&mangoDiagEvents.count)shared=[shared stringByAppendingFormat:@"\n当前进程备用：\n%@",[mangoDiagEvents componentsJoinedByString:@"\n"]];
+ return [NSString stringWithFormat:@"\n窗口与状态栏：%@\n最近运行事件：全局本机关键事件（最近40条）\n%@",MangoDiagWindowSnapshot(),shared];
 }
