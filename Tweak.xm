@@ -29,7 +29,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"2.0.10"
+#define MANGO_INSTALL_VERSION @"2.0.11"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -3805,7 +3805,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 @implementation MangoCareTile
 - (void)applyCompact:(BOOL)compact size:(CGSize)size{
  if(!self.originalFrames.count)self.originalFrames=@[[NSValue valueWithCGRect:self.art.frame],[NSValue valueWithCGRect:self.heading.frame],[NSValue valueWithCGRect:self.body.frame],[NSValue valueWithCGRect:self.clock.frame],[NSValue valueWithCGRect:self.close.frame]];
- self.transform=CGAffineTransformIdentity;self.bounds=(CGRect){CGPointZero,size};CGFloat w=size.width,h=size.height;self.mediaView.frame=self.bounds;self.veil.frame=self.bounds;self.expandedPhoto.frame=self.bounds;self.expandedPhoto.hidden=!compact;self.mediaView.hidden=compact&&self.expandedPhoto.image!=nil;self.veil.hidden=!compact&&!self.mediaView;
+ self.transform=CGAffineTransformIdentity;self.bounds=(CGRect){CGPointZero,size};CGFloat w=size.width,h=size.height;self.mediaView.frame=self.bounds;self.veil.frame=self.bounds;self.expandedPhoto.frame=self.bounds;self.expandedPhoto.hidden=YES;self.mediaView.hidden=NO;self.veil.hidden=(self.mediaView==nil);
  for(CALayer *layer in self.layer.sublayers)if([layer isKindOfClass:CAGradientLayer.class])layer.frame=self.bounds;
  for(CALayer *layer in self.mediaView.layer.sublayers)if([layer isKindOfClass:AVPlayerLayer.class])layer.frame=self.mediaView.bounds;
  self.art.transform=CGAffineTransformIdentity;
@@ -3884,7 +3884,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  CGFloat jitterX=(NSInteger)arc4random_uniform(35)-17,jitterY=(NSInteger)arc4random_uniform(47)-23;
  CGPoint prior=t.deckPosition;CGFloat oldAngle=t.deckAngle,oldScale=t.deckScale;CGPoint next=CGPointMake((cx+dx+jitterX-CGRectGetMinX(self.deckCanvas))/self.deckCanvas.size.width,(cy+dy+jitterY-CGRectGetMinY(self.deckCanvas))/self.deckCanvas.size.height);if(oldScale>0&&hypot((next.x-prior.x)*self.deckCanvas.size.width,(next.y-prior.y)*self.deckCanvas.size.height)<10){next.x+=((prior.x<.5)?1:-1)*16/MAX(1,self.deckCanvas.size.width);next.y+=((prior.y<.5)?1:-1)*10/MAX(1,self.deckCanvas.size.height);}t.deckPosition=next;
  t.deckScale=.89+arc4random_uniform(12)*.01;if(oldScale>0&&fabs(t.deckScale-oldScale)<.025)t.deckScale=oldScale>.945?.90:.99;t.deckAngle=((NSInteger)arc4random_uniform(25)-12)*M_PI/180.;if(oldScale>0&&fabs(t.deckAngle-oldAngle)<4*M_PI/180.)t.deckAngle=oldAngle>=0?-11*M_PI/180.:11*M_PI/180.;t.deckPlaced=YES;}
- if(focus&&j==self.focusedIndex){[t applyCompact:NO size:self.cardSize];t.expandedPhoto.hidden=NO;t.mediaView.hidden=t.expandedPhoto.image!=nil;t.veil.hidden=NO;CGFloat factor=MIN(1,MIN((w-20)/MAX(1,cw),(h-footer-20)/MAX(1,ch)));t.transform=CGAffineTransformMakeScale(factor,factor);t.center=CGPointMake(cx,cy);[self.contentView bringSubviewToFront:t];}
+ if(focus&&j==self.focusedIndex){[t applyCompact:NO size:self.cardSize];t.expandedPhoto.hidden=YES;t.mediaView.hidden=NO;t.veil.hidden=(t.mediaView==nil);CGFloat factor=MIN(1,MIN((w-20)/MAX(1,cw),(h-footer-20)/MAX(1,ch)));t.transform=CGAffineTransformMakeScale(factor,factor);t.center=CGPointMake(cx,cy);[self.contentView bringSubviewToFront:t];}
  else{[t applyCompact:YES size:CGSizeMake(tw*t.deckScale,th*t.deckScale)];t.transform=CGAffineTransformMakeRotation(UIAccessibilityIsReduceMotionEnabled()?0:t.deckAngle);CGPoint pos=CGPointMake(CGRectGetMinX(self.deckCanvas)+t.deckPosition.x*self.deckCanvas.size.width,CGRectGetMinY(self.deckCanvas)+t.deckPosition.y*self.deckCanvas.size.height);t.center=[self boundedDeckCenter:pos tile:t];}
  }
  CGFloat bottom=0;for(UIView *card in self.cards)if(!card.hidden)bottom=MAX(bottom,CGRectGetMaxY(card.frame));CGFloat footerY=MAX(4,MIN(h-34,bottom+12));self.expandButton.frame=CGRectMake(w/2-102,footerY,98,30);self.allButton.frame=CGRectMake(w/2+4,footerY,98,30);
@@ -3927,7 +3927,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(self.cards.count<2)return;
  if(self.focusedIndex>=0){self.focusedIndex=-1;[self layoutCareDeck];return;}
  self.expanded=!self.expanded;
- if(self.expanded){for(MangoCareTile *tile in self.cards)tile.deckPlaced=NO;[self restorePreviewPicks:nil];}
+ // Layout changes must not select another photo or reset the stored card pose.
  self.deadline=CACurrentMediaTime()+5;[self layoutCareDeck];if(!UIAccessibilityIsReduceMotionEnabled()){for(NSUInteger i=0;i<self.cards.count;i++){UIView *v=self.cards[i];if(v.hidden)continue;CGAffineTransform target=v.transform;v.alpha=.35;v.transform=CGAffineTransformScale(target,.85,.85);[UIView animateWithDuration:.34 delay:MIN(i,3)*.035 usingSpringWithDamping:.76 initialSpringVelocity:.25 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{v.alpha=1;v.transform=target;} completion:nil];}}
 }
 - (void)closeCareCard:(UIButton *)sender{
@@ -3958,7 +3958,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(reduce){finish();done(YES);}else [UIView animateWithDuration:.40 delay:0 usingSpringWithDamping:.75 initialSpringVelocity:.30 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:finish completion:done];
 }
 - (void)close{
- if(self.closing)return;self.closing=YES;if(self.sessionID.length)mangoCareClosedID=self.sessionID;[self.timer invalidate];self.timer=nil;[mangoLocalVideo stopVideo];MangoDiagEvent(@"关心提醒",@"关闭");
+ if(self.closing)return;self.closing=YES;if(self.sessionID.length)mangoCareClosedID=self.sessionID;[self.timer invalidate];self.timer=nil;[mangoLocalVideo stopVideo];MangoDiagEvent(@"关心提醒",[NSString stringWithFormat:@"关闭 · 实例#%@ · 会话=%@",MangoDiagID(self),self.sessionID?:@"无"]);
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{self.alpha=0;if(!reduce)self.transform=CGAffineTransformMakeScale(.96,.96);} completion:^(BOOL done){[self removeFromSuperview];if(mangoReminderBanner==self)mangoReminderBanner=nil;if(mangoCareHostWindow&&![mangoReminderBanner isKindOfClass:MangoCareBanner.class]){mangoCareHostWindow.hidden=YES;mangoCareHostWindow=nil;mangoCareSourceWindow=nil;}}];
 }
@@ -3971,7 +3971,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(self.expanded||self.moving||mangoMemoPreviewOpen||mangoMemoFileShareOpen)self.deadline=CACurrentMediaTime()+5;
  NSInteger remaining=(NSInteger)MAX(0,ceil(self.deadline-CACurrentMediaTime()));
  self.clock.text=[NSString stringWithFormat:@"%lds",(long)remaining];for(UILabel *clock in self.clocks)clock.text=self.clock.text;for(MangoCareTile *tile in self.cards){[CATransaction begin];[CATransaction setDisableActions:YES];tile.ring.strokeEnd=MAX(0,MIN(1,(self.deadline-CACurrentMediaTime())/5));[CATransaction commit];}
- if(remaining<=0)[self close];
+ if(remaining<=0){MangoDiagEvent(@"关心提醒",@"关闭原因：倒计时结束");[self close];}
 }
 - (void)didMoveToSuperview{
  [super didMoveToSuperview];if(!self.superview){[self.timer invalidate];self.timer=nil;}
@@ -4089,7 +4089,7 @@ static void MangoCareShow(UIWindow *w){
   UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:banner action:@selector(carePan:)];pan.delegate=banner;[banner addGestureRecognizer:pan];
  }
  if(![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]&&w.windowScene){MangoCareOverlayWindow *overlay=[[MangoCareOverlayWindow alloc]initWithWindowScene:w.windowScene];overlay.frame=w.windowScene.coordinateSpace.bounds;overlay.backgroundColor=UIColor.clearColor;overlay.windowLevel=UIWindowLevelNormal+2;UIViewController *host=[UIViewController new];host.view.backgroundColor=UIColor.clearColor;overlay.rootViewController=host;mangoCareSourceWindow=w;mangoCareHostWindow=overlay;overlay.hidden=NO;w=overlay;}
- [w addSubview:banner];mangoReminderBanner=banner;if(banner.deckEnabled){if(resume){banner.expanded=[resume[@"expanded"] boolValue];banner.focusedIndex=[resume[@"focus"] integerValue];banner.current=[resume[@"current"] integerValue];if(banner.expanded){[banner restorePreviewPicks:resume[@"picks"]];[banner restoreDeckPositions:resume[@"positions"]];}}[banner layoutCareDeck];}banner.alpha=1;if(!reduce&&!resume){CAKeyframeAnimation *pop=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pop.values=@[@.88,@1.035,@1];pop.keyTimes=@[@0,@.72,@1];pop.duration=.38;[banner.layer addAnimation:pop forKey:@"mangoCareArrival"];CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];fade.fromValue=@0;fade.toValue=@1;fade.duration=.24;[banner.layer addAnimation:fade forKey:@"mangoCareFade"];}
+ [w addSubview:banner];mangoReminderBanner=banner;MangoDiagEvent(@"全局卡片",[NSString stringWithFormat:@"关心实例#%@ · pid=%d · %@",MangoDiagID(banner),getpid(),MangoDiagWindow(w)]);if(banner.deckEnabled){if(resume){banner.expanded=[resume[@"expanded"] boolValue];banner.focusedIndex=[resume[@"focus"] integerValue];banner.current=[resume[@"current"] integerValue];if(banner.expanded){[banner restoreDeckPositions:resume[@"positions"]];}}[banner layoutCareDeck];}banner.alpha=1;if(!reduce&&!resume){CAKeyframeAnimation *pop=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pop.values=@[@.88,@1.035,@1];pop.keyTimes=@[@0,@.72,@1];pop.duration=.38;[banner.layer addAnimation:pop forKey:@"mangoCareArrival"];CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];fade.fromValue=@0;fade.toValue=@1;fade.duration=.24;[banner.layer addAnimation:fade forKey:@"mangoCareFade"];}
  MangoDiagEvent(@"关心提醒",[NSString stringWithFormat:@"样式=%ld 位置=%ld 来源=%ld 媒体=%@",(long)style,(long)[d integerForKey:@"MangoCarePosition"],(long)source,MangoMemoIsVideo(media)?@"视频":media||photo?@"图片":@"无"]);banner.deadline=CACurrentMediaTime()+(resume?MAX(.15,MIN(5,[resume[@"remaining"] doubleValue])):5);banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
 }
 // Resolve a nested recommendation card's scroll view to its enclosing full-screen feed.
@@ -4856,7 +4856,7 @@ static UIWindow *MangoGlobalReminderHost(void){
   if(!scene)return nil;
   MangoCareOverlayWindow *w=[[MangoCareOverlayWindow alloc]initWithWindowScene:scene];w.backgroundColor=UIColor.clearColor;w.windowLevel=UIWindowLevelStatusBar+2;
   UIViewController *vc=[UIViewController new];vc.view.backgroundColor=UIColor.clearColor;w.rootViewController=vc;w.frame=scene.coordinateSpace.bounds;mangoGlobalReminderWindow=w;w.hidden=NO;
-  MangoDiagEvent(@"全局卡片",@"SpringBoard 持久独立提醒窗口已创建");
+  MangoDiagEvent(@"全局卡片",[NSString stringWithFormat:@"SpringBoard 持久独立提醒窗口已创建 · pid=%d · %@",getpid(),MangoDiagWindow(w)]);
  }
  UIWindow *w=mangoGlobalReminderWindow;CGRect b=w.windowScene.coordinateSpace.bounds;if(b.size.width>0&&b.size.height>0&&!CGRectEqualToRect(w.frame,b))[UIView performWithoutAnimation:^{w.frame=b;}];
  return w;
@@ -5990,7 +5990,7 @@ static BOOL MangoRectValid(CGRect r){
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  if(MangoPhotosProcess())panel.chosenMode=4;
  panel.baseMode=panel.chosenMode==1?([MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode") integerValue]==4?4:0):panel.chosenMode;panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"2.0.10 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"2.0.11 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];

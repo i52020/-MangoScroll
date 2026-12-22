@@ -374,9 +374,14 @@ static UIBezierPath *MangoMagicSigil(NSInteger k){
  default:for(NSInteger j=0;j<5;j++){CGFloat a=-M_PI_2+j*4*M_PI/5;CGPoint q=CGPointMake(c+cos(a)*10,c+sin(a)*10);if(!j)[p moveToPoint:q];else [p addLineToPoint:q];}[p closePath];break;
  }return p;
 }
+// Keep the effect host's original coordinate system and running child animations.
+static void MangoMagicResizeHost(CALayer *host,CGRect target){
+ CGFloat w=host.bounds.size.width,h=host.bounds.size.height;if(w<=0||h<=0||target.size.width<=0||target.size.height<=0)return;
+ [CATransaction begin];[CATransaction setDisableActions:YES];host.position=CGPointMake(CGRectGetMidX(target),CGRectGetMidY(target));[host setAffineTransform:CGAffineTransformMakeScale(target.size.width/w,target.size.height/h)];[CATransaction commit];
+}
 static void MangoMagicAtmosphere(UIView *card,CALayer *foreground,NSInteger style,BOOL care,BOOL animate){
  if(style<5||style>9)return;
- for(CALayer *l in card.layer.sublayers.copy)if([l.name isEqualToString:@"MangoMagicAtmosphere"]){if(CGRectEqualToRect(l.frame,card.bounds)){if(foreground&&foreground.superlayer==card.layer)[card.layer insertSublayer:l below:foreground];return;}[l removeFromSuperlayer];}
+ for(CALayer *l in card.layer.sublayers.copy)if([l.name isEqualToString:@"MangoMagicAtmosphere"]){MangoMagicResizeHost(l,card.bounds);if(foreground&&foreground.superlayer==card.layer){NSArray *layers=card.layer.sublayers;NSUInteger at=[layers indexOfObjectIdenticalTo:l],before=[layers indexOfObjectIdenticalTo:foreground];if(at!=NSNotFound&&before!=NSNotFound&&at+1!=before)[card.layer insertSublayer:l below:foreground];}return;}
  CGFloat w=card.bounds.size.width,h=card.bounds.size.height;if(w<1||h<1)return;NSInteger k=MangoMagicTheme(style,care);UIColor *ink=MangoMagicInk(k);BOOL motion=animate&&!UIAccessibilityIsReduceMotionEnabled();
  CALayer *host=[CALayer layer];host.name=@"MangoMagicAtmosphere";host.frame=card.bounds;host.cornerRadius=card.layer.cornerRadius;host.masksToBounds=YES;if(foreground&&foreground.superlayer==card.layer)[card.layer insertSublayer:host below:foreground];else [card.layer addSublayer:host];double phase=arc4random_uniform(1000)/1000.0*8;
  for(NSInteger j=0;j<3;j++){
@@ -393,7 +398,7 @@ static void MangoMagicAtmosphere(UIView *card,CALayer *foreground,NSInteger styl
  if(motion)MangoMagicMotion(seal,@"HiddenSeal",@"opacity",@.12,@.72,5+k*.19,phase);
 }
 static void MangoMagicHalo(UIView *card,NSInteger style,BOOL care,BOOL animate){
- if(style<5||style>9)return;for(CALayer *l in card.layer.sublayers.copy)if([l.name isEqualToString:@"MangoMagicHalo"]){if(CGRectEqualToRect(l.frame,card.bounds))return;[l removeFromSuperlayer];}
+ if(style<5||style>9)return;for(CALayer *l in card.layer.sublayers.copy)if([l.name isEqualToString:@"MangoMagicHalo"]){MangoMagicResizeHost(l,card.bounds);return;}
  CGFloat w=card.bounds.size.width,h=card.bounds.size.height;if(w<1||h<1)return;NSInteger k=MangoMagicTheme(style,care);UIColor *ink=MangoMagicInk(k);BOOL motion=animate&&!UIAccessibilityIsReduceMotionEnabled();CALayer *host=[CALayer layer];host.name=@"MangoMagicHalo";host.frame=card.bounds;host.masksToBounds=NO;[card.layer addSublayer:host];
  CGFloat radius=MAX(4,card.layer.cornerRadius-1);CAShapeLayer *edge=[CAShapeLayer layer];edge.frame=host.bounds;edge.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(host.bounds,1.5,1.5) cornerRadius:radius].CGPath;edge.fillColor=UIColor.clearColor.CGColor;edge.strokeColor=[ink colorWithAlphaComponent:.8].CGColor;edge.lineWidth=k==5?2.3:k==7?1.8:1.2;
  NSArray *dash=@[@[@16,@3,@2,@3],@[@2,@5],@[@23,@4],@[@7,@3,@1,@3],@[@28,@4,@3,@4],@[@24,@2],@[@1,@4],@[@10,@2,@10,@2],@[@2,@6,@12,@4],@[@5,@2,@5,@5]];edge.lineDashPattern=dash[k];edge.shadowColor=ink.CGColor;edge.shadowOpacity=.24;edge.shadowRadius=3;edge.shadowOffset=CGSizeZero;[host addSublayer:edge];
@@ -605,7 +610,7 @@ static BOOL MangoMemoSessionSave(NSDictionary *s){return [s writeToFile:MangoMem
  if(!self.moving&&self.superview&&!CGRectEqualToRect(self.lastSafe,UIEdgeInsetsInsetRect(self.superview.bounds,self.superview.safeAreaInsets)))[self reflow];
  if(!MangoMemoOn()){self.diagCloseReason=@"总开关关闭";[self close];return;}
  if(self.expanded&&!self.moving)[self updateExpandedCards];
- CFTimeInterval now=CACurrentMediaTime();double dt=MIN(.3,now-self.last);self.last=now;
+ CFTimeInterval now=CACurrentMediaTime();double elapsed=MAX(0,now-self.last);double dt=MangoGlobalReminderProcess()?elapsed:MIN(.3,elapsed);self.last=now;
  BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;if(preview||self.wasPreview){[self resetCountdown];dt=0;}self.wasPreview=preview;
  BOOL scrolling=NO;
  NSMutableArray<UIView *> *queue=[NSMutableArray array];
@@ -613,7 +618,8 @@ static BOOL MangoMemoSessionSave(NSDictionary *s){return [s writeToFile:MangoMem
  NSUInteger count=0;while(queue.count&&count++<180){UIView *v=queue.lastObject;[queue removeLastObject];if([v isKindOfClass:UIScrollView.class]){UIScrollView *sv=(UIScrollView *)v;if(sv.tracking||sv.dragging||sv.decelerating)scrolling=YES;}[queue addObjectsFromArray:v.subviews];}
  if(scrolling||self.contentScrolling||self.moving||self.heldTouches.count){[self resetCountdown];dt=0;}
  self.contentScrolling=scrolling;
- BOOL running=!self.expanded&&!self.moving&&!self.heldTouches.count&&!scrolling&&!preview&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+ BOOL hostActive=MangoGlobalReminderProcess()?(self.window!=nil&&!self.window.hidden):UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+ BOOL running=!self.expanded&&!self.moving&&!self.heldTouches.count&&!scrolling&&!preview&&hostActive;
  if(!self.cards.count||self.index<0||self.index>=(NSInteger)self.cards.count)return;
  if(!self.diagRunningKnown||self.diagRunning!=running){self.diagRunningKnown=YES;self.diagRunning=running;MangoDiagEvent(@"备忘录倒计时",[NSString stringWithFormat:@"%@ count=%lu remaining=%.1f expanded=%d touch=%lu scroll=%d preview=%d",running?@"运行":@"暂停",(unsigned long)self.cards.count,self.remaining,self.expanded,(unsigned long)self.heldTouches.count,scrolling,preview]);}
  if(running)self.remaining=MAX(0,self.remaining-dt);

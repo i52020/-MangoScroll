@@ -120,7 +120,7 @@ static void MangoCareClockPulse(void){
  }
  MangoCareClockAdvance();NSDictionary *state=MangoCareClockState();
  UIWindow *w=MangoGlobalReminderHost();if(!w)return;
- BOOL locked=[MangoCareFront() isEqual:@"locked"];if(w.hidden!=locked)w.hidden=locked;if(locked)return;
+ BOOL locked=[MangoCareFront() isEqual:@"locked"];if(w.hidden!=locked){w.hidden=locked;MangoDiagEvent(@"全局卡片",[NSString stringWithFormat:@"提醒窗口 %@ · %@",locked?@"锁屏隐藏":@"解锁恢复",MangoDiagWindow(w)]);}if(locked)return;
  MangoMemoResumeGlobal(w,YES);
  if(mangoGlobalCareTestPending&&!mangoReminderBanner.superview&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen&&!MangoControlSettingsBlocks()){
   mangoCareScheduledShow=YES;@try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;}
