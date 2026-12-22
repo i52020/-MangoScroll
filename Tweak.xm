@@ -4081,7 +4081,7 @@ static void MangoCareShow(UIWindow *w){
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=card.bounds;gradient.colors=style==1?@[(id)[UIColor colorWithRed:1 green:.99 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.98 green:.78 blue:.93 alpha:.75].CGColor]:style==2?@[(id)UIColor.whiteColor.CGColor,(id)[UIColor colorWithRed:1 green:.85 blue:.92 alpha:.65].CGColor]:@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[card.layer insertSublayer:gradient atIndex:0];if(style>=3){[gradient removeFromSuperlayer];MangoCareLuxuryLayer(card,style,!reduce);}
  if([media isKindOfClass:NSDictionary.class]||cardPhoto>0){
   UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.userInteractionEnabled=NO;[card addSubview:bg];card.mediaView=bg;
-  if(MangoMemoIsVideo(media)&&j==0)MangoMemoVideoIn(bg,media);else{__weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=MangoMemoIsVideo(media)?MangoMemoMediaThumb(media,0):media?MangoMemoThumbnail(media,800):MangoMemoBuiltinPhoto((NSUInteger)cardPhoto-1);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=im;});});}
+  if(MangoMemoIsVideo(media)&&j==0)MangoMemoVideoIn(bg,media);else{__weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=MangoMemoIsVideo(media)?MangoMemoMediaThumb(media,0):media?MangoMemoThumbnail(media,800):MangoMemoBuiltinPhoto((NSUInteger)cardPhoto-1);dispatch_async(dispatch_get_main_queue(),^{UIImageView *imageView=weakBG;imageView.image=im;UIView *owner=imageView.superview;for(UIView *child in owner.subviews)if([child isKindOfClass:UILabel.class]&&child.layer.shadowOpacity>.5)MangoReadableImage((UILabel *)child,im);});});}
   UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=style==3?[UIColor colorWithRed:.12 green:.08 blue:.26 alpha:.75]:[UIColor colorWithWhite:1 alpha:style>=5?.22:.40];veil.userInteractionEnabled=NO;[card addSubview:veil];card.veil=veil;
  }
  UIView *heart=MangoCareArtwork(style,style==2?CGRectMake(10,(height-82)/2,88,82):style==1?CGRectMake((width-94)/2,9,94,90):CGRectMake((width-70)/2,9,70,63));[card addSubview:heart];card.art=heart;if(style>=5)MangoMagicAtmosphere(card,heart.layer,style,YES,!reduce);
@@ -4922,7 +4922,7 @@ static void MangoPublishSplitFocus(UIWindow *w,BOOL touched){
  if(compact&&(touched||[old[@"bid"] isEqual:bid])){id saved=[d access:@"MangoGlobalSplitFocus" value:@{@"bid":bid,@"at":@(now),@"pid":@(getpid())} write:YES];published=saved!=nil;}else if(!compact){if([old[@"bid"] isEqual:bid])[d removeObjectForKey:@"MangoGlobalSplitFocus"];published=NO;}
 }
 static NSString *MangoGlobalBackTarget(void){
- if(MangoSwitcherVisible())return nil;NSString *front=MangoCareFront();if([front isEqual:@"locked"])return nil;mangoStoreCacheGeneration++;
+ if(MangoSwitcherVisible())return nil;NSString *front=MangoCareFront();if([front isEqual:@"locked"])return nil;
  NSDictionary *split=[[MangoCareStore shared] objectForKey:@"MangoGlobalSplitFocus"];NSString *bid=split[@"bid"];double age=CACurrentMediaTime()-[split[@"at"] doubleValue];if(MangoCareIsApp(bid)&&age>=0&&age<1.7)return bid;
  return MangoCareIsApp(front)?front:nil;
 }
@@ -5704,7 +5704,7 @@ static void MangoCloseVideoControl(void){
  mangoStoreCacheGeneration++;NSString *fresh=self.targetBid?[[MangoCareStore shared] objectForKey:[@"MangoGlobalStatus." stringByAppendingString:self.targetBid]]:nil;NSString *info=[(fresh?:self.diagnostics?:@"暂无诊断") stringByAppendingString:MangoStoreDiagnostics()];
  UIPasteboard.generalPasteboard.string=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
  MangoCareMemoPanel *report=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
- report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=self.view.window;report.parentCard=self.glassCard;
+ report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=self.view.window;report.parentCard=self.glassCard;if(MangoVideoControlVisible()&&mangoVideoControlHost.rootViewController==self)report.diagnosticActionClose=^{MangoCloseVideoControl();};
  [self presentViewController:report animated:NO completion:^{if(report.viewIfLoaded.window)self.glassCard.hidden=YES;}];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
@@ -5886,10 +5886,10 @@ static BOOL MangoRectValid(CGRect r){
  }
  return rects;
 }
-- (CGRect)avoidKeyboard:(CGRect)preferred inWindow:(UIWindow *)w allowOtherSide:(BOOL)other{
+- (CGRect)avoidKeyboard:(CGRect)preferred inWindow:(UIWindow *)w allowOtherSide:(BOOL)other{ return [self avoidObstacles:[self keyboardObstacles:w] preferred:preferred inWindow:w allowOtherSide:other]; }
+- (CGRect)avoidObstacles:(NSArray<NSValue *> *)obstacles preferred:(CGRect)preferred inWindow:(UIWindow *)w allowOtherSide:(BOOL)other{
  CGRect safe=[self safeBounds:w];
  if(!MangoRectValid(safe)||safe.size.width<preferred.size.width||safe.size.height<preferred.size.height)return CGRectNull;
- NSArray<NSValue *> *obstacles=[self keyboardObstacles:w];
  // During a reported keyboard transition, do not guess an unknown keyboard position.
  if(self.keyboardReported&&!self.keyboardFrameKnown&&obstacles.count==0)return CGRectNull;
  CGFloat inset=preferred.size.width>30?4:0;
@@ -6006,7 +6006,7 @@ static BOOL MangoRectValid(CGRect r){
  [self refresh];
 }
 - (void)globalBackTap{
- NSString *front=MangoGlobalBackTarget();if(!MangoCareIsApp(front)){MangoDiagEvent(@"快捷返回",@"当前没有可返回的前台应用");return;}
+ mangoStoreCacheGeneration++;NSString *front=MangoGlobalBackTarget();if(!MangoCareIsApp(front)){MangoDiagEvent(@"快捷返回",@"当前没有可返回的前台应用");return;}
  [UIView animateWithDuration:.12 animations:^{self.backButton.transform=CGAffineTransformMakeTranslation(-2,0);} completion:^(BOOL finished){[UIView animateWithDuration:.18 animations:^{self.backButton.transform=CGAffineTransformIdentity;}];}];
  MangoGlobalSend(front,@"back",0);
 }
@@ -6019,7 +6019,7 @@ static BOOL MangoRectValid(CGRect r){
  NSMutableArray<NSValue *> *choices=[NSMutableArray arrayWithObject:[NSValue valueWithCGRect:preferred]];
  if(!CGRectIsNull(mango)){CGFloat width=preferred.size.width,height=preferred.size.height;for(NSValue *v in @[[NSValue valueWithCGPoint:CGPointMake(preferred.origin.x,CGRectGetMaxY(mango))],[NSValue valueWithCGPoint:CGPointMake(preferred.origin.x,CGRectGetMinY(mango)-height)],[NSValue valueWithCGPoint:CGPointMake(CGRectGetMinX(mango)-width,preferred.origin.y)],[NSValue valueWithCGPoint:CGPointMake(CGRectGetMaxX(mango),preferred.origin.y)]]){CGRect f=preferred;f.origin=v.CGPointValue;[choices addObject:[NSValue valueWithCGRect:f]];}}
  for(NSNumber *x in @[@(CGRectGetMinX(safe)),@(CGRectGetMaxX(safe)-preferred.size.width)])for(NSNumber *y in @[@(CGRectGetMinY(safe)),@(CGRectGetMaxY(safe)-preferred.size.height)]){CGRect f=preferred;f.origin=CGPointMake(x.doubleValue,y.doubleValue);[choices addObject:[NSValue valueWithCGRect:f]];}
- CGRect best=CGRectNull;CGFloat distance=CGFLOAT_MAX;for(NSValue *v in choices){CGRect f=[self avoidKeyboard:v.CGRectValue inWindow:w allowOtherSide:YES];if(CGRectIsNull(f)||(!CGRectIsNull(mango)&&CGRectIntersectsRect(f,mango)))continue;CGFloat cost=hypot(f.origin.x-preferred.origin.x,f.origin.y-preferred.origin.y);if(cost<distance){best=f;distance=cost;}}return best;
+ NSArray<NSValue *> *obstacles=[self keyboardObstacles:w];CGRect best=CGRectNull;CGFloat distance=CGFLOAT_MAX;for(NSValue *v in choices){CGRect f=[self avoidObstacles:obstacles preferred:v.CGRectValue inWindow:w allowOtherSide:YES];if(CGRectIsNull(f)||(!CGRectIsNull(mango)&&CGRectIntersectsRect(f,mango)))continue;CGFloat cost=hypot(f.origin.x-preferred.origin.x,f.origin.y-preferred.origin.y);if(cost<distance){best=f;distance=cost;}}return best;
 }
 - (void)dragGlobalBack:(UIPanGestureRecognizer *)g{
  UIWindow *w=self.backWindow;if(!w)return;

@@ -63,6 +63,7 @@ static NSString *MangoMemoManagerSummary(void){
 @property(nonatomic,strong) UIButton *navBack;
 @property(nonatomic,copy) NSString *diagnosticText;
 @property(nonatomic) BOOL diagnosticCopied;
+@property(nonatomic,copy) void (^diagnosticActionClose)(void);
 @property(nonatomic) NSUInteger copyGeneration;
 @property(nonatomic) BOOL editBuiltins,closeManagerAndParent;
 @property(nonatomic) BOOL memoManager,presentingMemoManager;
@@ -190,6 +191,7 @@ static char MangoMemoMediaPreviewKey;
  if(self.memoManager)MangoDiagEvent(@"窗口生命周期",[NSString stringWithFormat:@"管理器#%@ 销毁",self.managerDiagnosticID?:@"—"]);
 }
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion{if(self.independentClose&&!self.presentedViewController&&!self.presentingViewController){self.independentClose();if(completion)completion();return;}[super dismissViewControllerAnimated:animated completion:completion];}
+- (void)finishDiagnosticAction{if(self.diagnosticActionClose){self.diagnosticActionClose();return;}[self closePanel];}
 - (void)closePanel{
  if(self.closing){if(self.memoManager)MangoDiagEvent(@"防重入",@"拦截重复关闭");return;}
  if(!self.memoManager&&mangoManagerActive&&mangoManagerActive.managerParent==self){MangoDiagEvent(@"防重入",@"管理窗口活动时拦截父窗口关闭");return;}
@@ -531,9 +533,9 @@ static char MangoMemoMediaPreviewKey;
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.15 animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;}];}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"2.0.15 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];++ws.copyGeneration;
   [UIView performWithoutAnimation:^{weakIcon.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];weakText.text=@"复制成功";b.accessibilityLabel=@"复制成功";[b layoutIfNeeded];}];[UIView animateWithDuration:.24 delay:0 usingSpringWithDamping:.67 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;} completion:nil];
-  MangoDiagEvent(@"运行诊断",@"复制成功 · 主动关闭");[ws closePanel];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:copy];
-  [self addButton:@"详细诊断 · 复制最近240条" block:^{UIPasteboard.generalPasteboard.string=MangoDiagSharedHistory(YES);MangoDiagEvent(@"运行诊断",@"详细诊断复制成功 · 主动关闭");[ws closePanel];}];
-  [self addButton:@"清空日志" block:^{UIAlertController *a=[UIAlertController alertControllerWithTitle:@"清空全局历史" message:@"不会删除备忘录或设置。" preferredStyle:UIAlertControllerStyleAlert];[a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[a addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){MangoDiagClearWithCompletion(^(BOOL ok){if(ok)[ws closePanel];else [ws error:@"清空失败，请重试。"];});}]];[ws presentViewController:a animated:YES completion:nil];}];
+  MangoDiagEvent(@"运行诊断",@"复制成功 · 主动关闭");[ws finishDiagnosticAction];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:copy];
+  [self addButton:@"详细诊断 · 复制最近240条" block:^{UIPasteboard.generalPasteboard.string=MangoDiagSharedHistory(YES);MangoDiagEvent(@"运行诊断",@"详细诊断复制成功 · 主动关闭");[ws finishDiagnosticAction];}];
+  [self addButton:@"清空日志" block:^{UIAlertController *a=[UIAlertController alertControllerWithTitle:@"清空全局历史" message:@"不会删除备忘录或设置。" preferredStyle:UIAlertControllerStyleAlert];[a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[a addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){MangoDiagClearWithCompletion(^(BOOL ok){if(ok)[ws finishDiagnosticAction];else [ws error:@"清空失败，请重试。"];});}]];[ws presentViewController:a animated:YES completion:nil];}];
   [self renderDiagnosticText:info];
  }else if(self.page==0){
   [self header:@"小芒关心你" sub:nil];self.stack.spacing=3;

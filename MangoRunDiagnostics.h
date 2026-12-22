@@ -13,6 +13,7 @@ static NSMutableArray<NSString *> *mangoDiagEvents;
 static NSUInteger mangoDiagSequence=0,mangoDiagObjectSequence=0;
 static char mangoDiagObjectKey;
 static NSString *mangoDiagEdgeState;
+static NSString *mangoDiagLoggedEdgeState;
 static NSString *MangoDiagID(id object){
  if(!object)return @"—";
  NSNumber *n=objc_getAssociatedObject(object,&mangoDiagObjectKey);
@@ -70,7 +71,7 @@ static void MangoDiagEvent(NSString *module,NSString *event){
  if(edge&&[event hasPrefix:@"按钮#"]){
   NSRange frame=[event rangeOfString:@" frame="],window=[event rangeOfString:@" · 窗口" options:NSBackwardsSearch];
   if(frame.location!=NSNotFound){NSString *shortState=[event substringToIndex:frame.location];if(window.location!=NSNotFound)shortState=[shortState stringByAppendingString:[event substringFromIndex:window.location]];event=shortState;}
-  if([mangoDiagEdgeState isEqualToString:event])return;mangoDiagEdgeState=[event copy];
+  if([mangoDiagLoggedEdgeState isEqualToString:event])return;mangoDiagLoggedEdgeState=[event copy];
  }
  static NSMutableDictionary<NSString *,NSNumber *> *last; if(!last)last=[NSMutableDictionary new];
  CFTimeInterval now=CACurrentMediaTime();NSString *key=[NSString stringWithFormat:@"%@:%@",module,event];
