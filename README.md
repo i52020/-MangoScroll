@@ -1,4 +1,7 @@
-# MangoScroll 2.0.20
+# MangoScroll 2.0.21
+
+### 2.0.21
+Declare the concrete control window interface before importing the editor UI; use the typed focus restoration method without dynamic selectors.
 
 ### 2.0.20
 Fix the input-focus restoration call before the window class declaration; retain 2.0.19 behavior.
