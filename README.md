@@ -1,4 +1,4 @@
-# MangoScroll 2.0.9
+# MangoScroll 2.0.10
 
 ### 2.0.6
 
@@ -396,3 +396,10 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - Douyin native swipe diagnostics and current-feed identity recovery.
 - Four-direction native range clamp and stop lock; bounded custom gestures, signed CoreList progress checks; unverifiable custom containers stop conservatively.
 - Preserve local control instance on inactive scenes and elapsed shared reminder timing. Cross-process continuous system overlay rendering remains unimplemented.
+
+
+### 2.0.10
+- 抖音：手势起点独立采样、中心索引/作品 ID/同容器偏移验证、原生结束去重及等待稳定，保留首次进入保护。
+- SpringBoard 持久非主窗口渲染共享关心和备忘录，本机通知触发测试，前后台不按 App 所有权拆卸。旧独立存储保持原状。悬浮与控制面板仍沿用现有机制；跨场景实际可见性和触摸穿透需实机确认。
+- 十款魔法主题：全卡潮汐和多层云雾、主题印记与不同护角纹样、文字样式变化。保留原提醒内容及减少动态效果。
+- 保留 Telegram 已实测有效的边界检测和原生交互保护。
