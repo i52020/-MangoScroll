@@ -4619,18 +4619,6 @@ static void MangoSuspendForeground(void){
  mangoShareAutoEnrollUntil=0;MangoClearShareResume();mangoShareRecentAutoToken=0;
  MangoSlideCancelPending();stop();mangoForegroundStatus=@"离开前台 · 清除自动滑动授权";
 }
-static BOOL MangoSameFeed(UIScrollView *v,UIWindow *window,MangoForegroundSession *record){
- if(!v||v.window!=window||![NSStringFromClass(v.class) isEqualToString:record.scrollClass]||
-    !MangoVisibleOnPage(v)||!usable(v,NO)||MangoDouyinMessageSurface(v)||!MangoDouyinFeedSurface(v))return NO;
- CGRect r=CGRectIntersection([v convertRect:v.bounds toView:window],window.bounds);
- CGPoint center=CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds));
- return !CGRectIsNull(r)&&CGRectContainsPoint(r,center)&&r.size.height>=window.bounds.size.height*.45;
-}
-static void MangoFindRestorableFeed(UIView *view,UIWindow *window,MangoForegroundSession *record,NSUInteger depth,NSUInteger *count,NSMutableArray<UIScrollView *> *matches){
- if(!view||depth>30||(*count)++>=1800||view.window!=window||view.hidden||view.alpha<.01||matches.count>1)return;
- if([view isKindOfClass:UIScrollView.class]&&MangoSameFeed((UIScrollView *)view,window,record))[matches addObject:(UIScrollView *)view];
- for(UIView *child in view.subviews)MangoFindRestorableFeed(child,window,record,depth+1,count,matches);
-}
 static void MangoRestoreForeground(UIWindow *window){
  (void)window;mangoForegroundSession=nil;mangoInterruptedSession=nil;mangoRunningSession=nil;mangoForegroundStatus=@"返回前台 · 等待主动滑动";
 }
