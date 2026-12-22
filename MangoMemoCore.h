@@ -86,6 +86,10 @@ static BOOL MangoMemoIsVideo(NSDictionary *a){
  UTType *type=[UTType typeWithFilenameExtension:[a[@"name"] pathExtension]];
  return [a[@"video"] boolValue]||[type conformsToType:UTTypeMovie];
 }
+// Store sound choice by imported attachment UUID, separately from card layout.
+static NSString *MangoVideoSoundKey(NSDictionary *a){NSString *ident=a[@"id"];return [ident isKindOfClass:NSString.class]&&[[NSUUID alloc]initWithUUIDString:ident]?[@"MangoVideoSound." stringByAppendingString:ident]:nil;}
+static BOOL MangoVideoSound(NSDictionary *a){NSString *key=MangoVideoSoundKey(a);return key&&[[MangoCareStore shared] boolForKey:key];}
+static void MangoSetVideoSound(NSDictionary *a,BOOL on){NSString *key=MangoVideoSoundKey(a);if(key)[[MangoCareStore shared] setBool:on forKey:key];}
 // Owned media only. No hooks or audio-session mutations.
 @interface MangoLocalVideoView : UIView
 @property(nonatomic,strong) AVQueuePlayer *player;
@@ -93,6 +97,7 @@ static BOOL MangoMemoIsVideo(NSDictionary *a){
 @property(nonatomic,strong) NSURL *url;
 @property(nonatomic) BOOL active;
 @property(nonatomic) BOOL fitVideo;
+@property(nonatomic,copy) NSDictionary *media;
 - (void)stopVideo;
 @end
 static __weak MangoLocalVideoView *mangoLocalVideo;
@@ -105,7 +110,7 @@ static __weak MangoLocalVideoView *mangoLocalVideoBeforePreview;
  if(self.active||!self.url)return;
  if(mangoMemoPreviewOpen||mangoMemoFileShareOpen||(mangoLocalVideo&&mangoLocalVideo!=self))return;
  mangoLocalVideo=self;self.active=YES;
- self.player=[AVQueuePlayer queuePlayerWithItems:@[]];self.player.muted=YES;self.player.volume=0;
+ self.player=[AVQueuePlayer queuePlayerWithItems:@[]];self.player.muted=!MangoVideoSound(self.media);self.player.volume=1;
  self.looper=[AVPlayerLooper playerLooperWithPlayer:self.player templateItem:[AVPlayerItem playerItemWithURL:self.url]];
  ((AVPlayerLayer *)self.layer).player=self.player;((AVPlayerLayer *)self.layer).videoGravity=self.fitVideo?AVLayerVideoGravityResizeAspect:AVLayerVideoGravityResizeAspectFill;
  [self.player play];MangoDiagEvent(@"本地媒体",@"视频背景开始");
@@ -118,7 +123,7 @@ static __weak MangoLocalVideoView *mangoLocalVideoBeforePreview;
 @end
 static void MangoMemoVideoIn(UIView *host,NSDictionary *a){
  if(!MangoMemoIsVideo(a)||!host)return;NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return;
- MangoLocalVideoView *v=[[MangoLocalVideoView alloc]initWithFrame:host.bounds];v.url=u;v.fitVideo=host.layer.cornerRadius>0;v.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;v.userInteractionEnabled=NO;[host addSubview:v];
+ MangoLocalVideoView *v=[[MangoLocalVideoView alloc]initWithFrame:host.bounds];v.url=u;v.media=a;v.fitVideo=host.layer.cornerRadius>0;v.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;v.userInteractionEnabled=NO;[host addSubview:v];
 }
 @interface MangoLocalVideoPreview : UIViewController
 @property(nonatomic,strong) AVPlayer *player;
@@ -128,17 +133,22 @@ static void MangoMemoVideoIn(UIView *host,NSDictionary *a){
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,strong) UIButton *playButton;
 @property(nonatomic,strong) UIButton *closeButton;
+@property(nonatomic,strong) UIButton *soundButton;
+@property(nonatomic,strong) UILabel *timeLabel;
+@property(nonatomic,copy) NSDictionary *media;
 @end
 @implementation MangoLocalVideoPreview
 - (void)viewDidLoad{
- [super viewDidLoad];self.view.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1];self.screen=[UIView new];self.screen.backgroundColor=UIColor.blackColor;[self.view addSubview:self.screen];self.videoLayer=[AVPlayerLayer playerLayerWithPlayer:self.player];self.videoLayer.videoGravity=AVLayerVideoGravityResizeAspect;[self.screen.layer addSublayer:self.videoLayer];
+ [super viewDidLoad];self.view.backgroundColor=[UIColor colorWithRed:1 green:.94 blue:.97 alpha:1];self.screen=[UIView new];self.screen.backgroundColor=[UIColor colorWithRed:.12 green:.06 blue:.11 alpha:1];self.screen.layer.cornerRadius=24;self.screen.layer.cornerCurve=kCACornerCurveContinuous;self.screen.clipsToBounds=YES;self.screen.layer.borderWidth=1;self.screen.layer.borderColor=UIColor.whiteColor.CGColor;[self.view addSubview:self.screen];self.videoLayer=[AVPlayerLayer playerLayerWithPlayer:self.player];self.videoLayer.videoGravity=AVLayerVideoGravityResizeAspect;[self.screen.layer addSublayer:self.videoLayer];
  self.slider=[UISlider new];self.slider.tintColor=[UIColor colorWithRed:.85 green:.36 blue:.55 alpha:1];[self.slider addTarget:self action:@selector(seek:) forControlEvents:UIControlEventValueChanged];[self.view addSubview:self.slider];
  self.playButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.playButton setTitle:@"播放 / 暂停" forState:UIControlStateNormal];[self.playButton addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:self.playButton];
  self.closeButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];[self.closeButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:self.closeButton];
- self.timer=[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(update) userInfo:nil repeats:YES];[self.player play];MangoDiagEvent(@"本地媒体",@"打开视频预览");
+ self.soundButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.soundButton addTarget:self action:@selector(toggleSound) forControlEvents:UIControlEventTouchUpInside];self.soundButton.accessibilityLabel=@"视频声音";[self.view addSubview:self.soundButton];for(UIButton *b in @[self.playButton,self.closeButton,self.soundButton]){b.backgroundColor=[UIColor colorWithRed:1 green:.82 blue:.91 alpha:.95];b.layer.cornerRadius=18;b.layer.borderWidth=.8;b.layer.borderColor=UIColor.whiteColor.CGColor;b.tintColor=[UIColor colorWithRed:.55 green:.16 blue:.35 alpha:1];b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];}self.timeLabel=[UILabel new];self.timeLabel.textAlignment=NSTextAlignmentCenter;self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];self.timeLabel.textColor=self.soundButton.tintColor;[self.view addSubview:self.timeLabel];[self refreshSound];self.timer=[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(update) userInfo:nil repeats:YES];[self.player play];MangoDiagEvent(@"本地媒体",@"打开视频预览");
 }
-- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGRect r=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);self.screen.frame=CGRectMake(r.origin.x,r.origin.y,r.size.width,MAX(1,r.size.height-100));self.videoLayer.frame=self.screen.bounds;self.slider.frame=CGRectMake(r.origin.x+20,CGRectGetMaxY(self.screen.frame)+8,r.size.width-40,32);self.playButton.frame=CGRectMake(r.origin.x+20,CGRectGetMaxY(self.slider.frame),130,44);self.closeButton.frame=CGRectMake(CGRectGetMaxX(r)-90,CGRectGetMaxY(self.slider.frame),70,44);}
-- (void)update{double d=CMTimeGetSeconds(self.player.currentItem.duration),t=CMTimeGetSeconds(self.player.currentTime);if(isfinite(d)&&d>0&&isfinite(t)&&!self.slider.tracking)self.slider.value=MAX(0,MIN(1,t/d));}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGRect r=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);self.screen.frame=CGRectMake(r.origin.x+12,r.origin.y+12,MAX(1,r.size.width-24),MAX(1,r.size.height-128));self.videoLayer.frame=self.screen.bounds;CGFloat bottom=CGRectGetMaxY(self.screen.frame);self.slider.frame=CGRectMake(r.origin.x+20,bottom+4,r.size.width-40,30);self.timeLabel.frame=CGRectMake(r.origin.x+20,bottom+31,r.size.width-40,17);CGFloat y=bottom+52;self.playButton.frame=CGRectMake(r.origin.x+16,y,108,40);self.soundButton.frame=CGRectMake(CGRectGetMidX(r)-22,y,44,40);self.closeButton.frame=CGRectMake(CGRectGetMaxX(r)-86,y,70,40);}
+- (void)refreshSound{BOOL on=MangoVideoSound(self.media);self.player.muted=!on;self.player.volume=1;[self.soundButton setImage:[UIImage systemImageNamed:on?@"speaker.wave.2.fill":@"speaker.slash.fill"] forState:UIControlStateNormal];self.soundButton.accessibilityValue=on?@"原声":@"静音";}
+- (void)toggleSound{MangoSetVideoSound(self.media,!MangoVideoSound(self.media));[self refreshSound];}
+- (void)update{double d=CMTimeGetSeconds(self.player.currentItem.duration),t=CMTimeGetSeconds(self.player.currentTime);if(isfinite(d)&&d>0&&isfinite(t)){if(!self.slider.tracking)self.slider.value=MAX(0,MIN(1,t/d));self.timeLabel.text=[NSString stringWithFormat:@"%02ld:%02ld / %02ld:%02ld",(long)t/60,(long)t%60,(long)d/60,(long)d%60];}}
 - (void)seek:(UISlider *)s{double d=CMTimeGetSeconds(self.player.currentItem.duration);if(isfinite(d)&&d>0)[self.player seekToTime:CMTimeMakeWithSeconds(d*s.value,600)];}
 - (void)toggle{if(self.player.rate>0)[self.player pause];else{if(self.slider.value>=.999)[self.player seekToTime:kCMTimeZero];[self.player play];}}
 - (void)close{[self.player pause];[self.timer invalidate];self.timer=nil;self.videoLayer.player=nil;MangoMemoEndPreview();}
@@ -146,7 +156,7 @@ static void MangoMemoVideoIn(UIView *host,NSDictionary *a){
 @end
 static BOOL MangoMemoOpenVideo(UIWindow *w,NSDictionary *a){
  if(!w||mangoMemoPreviewOpen||!MangoMemoIsVideo(a))return NO;NSURL *u=MangoMemoURL(a);if(!u||![NSFileManager.defaultManager fileExistsAtPath:u.path])return NO;
- mangoLocalVideoBeforePreview=mangoLocalVideo;[mangoLocalVideo stopVideo];MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.player=[AVPlayer playerWithURL:u];p.player.muted=YES;p.player.volume=0;return MangoMemoHostPreview(w,p,NO);
+ mangoLocalVideoBeforePreview=mangoLocalVideo;[mangoLocalVideo stopVideo];MangoLocalVideoPreview *p=[MangoLocalVideoPreview new];p.media=a;p.player=[AVPlayer playerWithURL:u];p.player.muted=!MangoVideoSound(a);p.player.volume=1;return MangoMemoHostPreview(w,p,NO);
 }
 static UIImage *MangoMemoThumbnail(NSDictionary *a,NSUInteger maxPixel){
  NSURL *u=MangoMemoURL(a);if(!u||MangoMemoIsVideo(a))return nil;
@@ -387,7 +397,7 @@ static void MangoMagicAtmosphere(UIView *card,CALayer *foreground,NSInteger styl
  for(NSInteger j=0;j<3;j++){
   CAShapeLayer *wave=[CAShapeLayer layer];wave.frame=CGRectMake(-w*.24,-h*.24,w*1.48,h*1.48);CGFloat W=wave.bounds.size.width,H=wave.bounds.size.height,y=H*(.18+j*.24),a=H*(.09+.015*(k%3));
   UIBezierPath *p=[UIBezierPath bezierPath];[p moveToPoint:CGPointMake(0,y)];[p addCurveToPoint:CGPointMake(W*.5,y) controlPoint1:CGPointMake(W*.15,y-a) controlPoint2:CGPointMake(W*.35,y+a)];[p addCurveToPoint:CGPointMake(W,y) controlPoint1:CGPointMake(W*.65,y-a) controlPoint2:CGPointMake(W*.85,y+a)];[p addLineToPoint:CGPointMake(W,H)];[p addLineToPoint:CGPointMake(0,H)];[p closePath];wave.path=p.CGPath;
-  wave.fillColor=(j%2?[UIColor colorWithWhite:1 alpha:.23]:[ink colorWithAlphaComponent:.13]).CGColor;wave.strokeColor=[UIColor colorWithWhite:1 alpha:.32].CGColor;wave.lineWidth=.6;[host addSublayer:wave];
+  wave.fillColor=(j%2?[UIColor colorWithWhite:1 alpha:.10]:[ink colorWithAlphaComponent:.09]).CGColor;wave.strokeColor=[UIColor colorWithWhite:1 alpha:.72].CGColor;wave.lineWidth=1.7;[host addSublayer:wave];
   if(motion){MangoMagicMotion(wave,@"TideX",@"transform.translation.x",@(-w*.08),@(w*.08),5.5+j+k*.15,phase+j*.9);MangoMagicMotion(wave,@"TideY",@"transform.translation.y",@(-h*.10),@(h*.10),6.5+j,phase+j);}
  }
  for(NSInteger j=0;j<3;j++){
@@ -400,6 +410,7 @@ static void MangoMagicAtmosphere(UIView *card,CALayer *foreground,NSInteger styl
 static void MangoMagicHalo(UIView *card,NSInteger style,BOOL care,BOOL animate){
  if(style<5||style>9)return;for(CALayer *l in card.layer.sublayers.copy)if([l.name isEqualToString:@"MangoMagicHalo"]){MangoMagicResizeHost(l,card.bounds);return;}
  CGFloat w=card.bounds.size.width,h=card.bounds.size.height;if(w<1||h<1)return;NSInteger k=MangoMagicTheme(style,care);UIColor *ink=MangoMagicInk(k);BOOL motion=animate&&!UIAccessibilityIsReduceMotionEnabled();CALayer *host=[CALayer layer];host.name=@"MangoMagicHalo";host.frame=card.bounds;host.masksToBounds=NO;[card.layer addSublayer:host];
+ for(NSInteger j=0;j<2;j++){CGFloat spread=8+j*10;CAShapeLayer *orbit=[CAShapeLayer layer];orbit.frame=host.bounds;CGRect rect=CGRectInset(host.bounds,-spread,-spread);UIBezierPath *path=(k==1||k==4||k==6||k==8)?[UIBezierPath bezierPathWithOvalInRect:rect]:[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:card.layer.cornerRadius+spread];orbit.path=path.CGPath;orbit.fillColor=UIColor.clearColor.CGColor;orbit.strokeColor=[ink colorWithAlphaComponent:j?.36:.65].CGColor;orbit.lineWidth=j?1.4:2.4;orbit.lineCap=kCALineCapRound;orbit.lineDashPattern=k%2?@[@16,@10,@3,@12]:@[@34,@14];[host addSublayer:orbit];if(motion){CABasicAnimation *flow=[CABasicAnimation animationWithKeyPath:@"lineDashPhase"];flow.fromValue=@0;flow.toValue=@(k%2?41:48);flow.duration=2.8+j*.7;flow.repeatCount=HUGE_VALF;[orbit addAnimation:flow forKey:@"MangoOrbitFlow"];MangoMagicMotion(orbit,@"OrbitBreath",@"opacity",@.35,@.95,3.5+j*.6,j*.4);}}
  CGFloat radius=MAX(4,card.layer.cornerRadius-1);CAShapeLayer *edge=[CAShapeLayer layer];edge.frame=host.bounds;edge.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(host.bounds,1.5,1.5) cornerRadius:radius].CGPath;edge.fillColor=UIColor.clearColor.CGColor;edge.strokeColor=[ink colorWithAlphaComponent:.8].CGColor;edge.lineWidth=k==5?2.3:k==7?1.8:1.2;
  NSArray *dash=@[@[@16,@3,@2,@3],@[@2,@5],@[@23,@4],@[@7,@3,@1,@3],@[@28,@4,@3,@4],@[@24,@2],@[@1,@4],@[@10,@2,@10,@2],@[@2,@6,@12,@4],@[@5,@2,@5,@5]];edge.lineDashPattern=dash[k];edge.shadowColor=ink.CGColor;edge.shadowOpacity=.24;edge.shadowRadius=3;edge.shadowOffset=CGSizeZero;[host addSublayer:edge];
  CAShapeLayer *inner=[CAShapeLayer layer];inner.frame=host.bounds;inner.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(host.bounds,5,5) cornerRadius:MAX(3,radius-4)].CGPath;inner.strokeColor=[UIColor colorWithWhite:1 alpha:.8].CGColor;inner.fillColor=UIColor.clearColor.CGColor;inner.lineWidth=.7;[host addSublayer:inner];
@@ -407,7 +418,7 @@ static void MangoMagicHalo(UIView *card,NSInteger style,BOOL care,BOOL animate){
  for(NSInteger j=0;j<6;j++){CGFloat x=(j+1)*w/7,y=j%2?4:h-4;CALayer *gem=[CALayer layer];gem.bounds=CGRectMake(0,0,j%3==0?4:2,j%3==0?4:2);gem.position=CGPointMake(x,y);gem.backgroundColor=[ink colorWithAlphaComponent:.75].CGColor;gem.transform=CATransform3DMakeRotation(M_PI_4,0,0,1);gem.shadowColor=ink.CGColor;gem.shadowOpacity=.35;gem.shadowRadius=3;[host addSublayer:gem];if(motion)MangoMagicMotion(gem,@"Gem",@"opacity",@.22,@.95,2.8+j*.18,j*.4);}
 }
 static void MangoMagicBurst(UIView *card,CGPoint point){
- if(UIAccessibilityIsReduceMotionEnabled())return;CAShapeLayer *r=[CAShapeLayer layer];r.bounds=CGRectMake(0,0,50,50);r.position=point;r.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(r.bounds,2,2)].CGPath;r.fillColor=UIColor.clearColor.CGColor;r.strokeColor=[UIColor colorWithRed:.92 green:.67 blue:1 alpha:.9].CGColor;r.lineWidth=2;r.opacity=0;[card.layer addSublayer:r];CAAnimationGroup *group=[CAAnimationGroup animation];CABasicAnimation *s=[CABasicAnimation animationWithKeyPath:@"transform.scale"];s.fromValue=@.3;s.toValue=@2.2;CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"opacity"];a.fromValue=@.9;a.toValue=@0;group.animations=@[s,a];group.duration=.48;[r addAnimation:group forKey:@"MangoMagicBurst"];dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[r removeFromSuperlayer];});
+ if(UIAccessibilityIsReduceMotionEnabled())return;CAShapeLayer *r=[CAShapeLayer layer];CGFloat span=MAX(70,MIN(card.bounds.size.width,card.bounds.size.height)*.65);r.bounds=CGRectMake(0,0,span,span);r.position=point;r.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(r.bounds,2,2)].CGPath;r.fillColor=UIColor.clearColor.CGColor;r.strokeColor=[UIColor colorWithRed:.92 green:.67 blue:1 alpha:.9].CGColor;r.lineWidth=2;r.opacity=0;[card.layer addSublayer:r];CAAnimationGroup *group=[CAAnimationGroup animation];CABasicAnimation *s=[CABasicAnimation animationWithKeyPath:@"transform.scale"];s.fromValue=@.55;s.toValue=@2.65;CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"opacity"];a.fromValue=@.9;a.toValue=@0;group.animations=@[s,a];group.duration=.72;[r addAnimation:group forKey:@"MangoMagicBurst"];dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.74*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[r removeFromSuperlayer];});
 }
 
 static NSInteger MangoMemoTheme(void){return MAX(0,MIN(9,[[MangoCareStore shared] integerForKey:@"MangoMemoTheme"]));}
@@ -712,11 +723,11 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
  BOOL backgroundOn=imageMode==1;
  if(backgroundOn){
  NSUInteger pick=(NSUInteger)MAX(0,MangoMemoSelectedPhoto(m)-1);
- UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=banner.theme==2?1:.76;bg.userInteractionEnabled=NO;
+ UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.alpha=banner.theme>=5||banner.theme==2?1:.86;bg.userInteractionEnabled=NO;
  [card.contentView insertSubview:bg belowSubview:tag];[card.contentView.layer insertSublayer:g below:bg.layer];
  __weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *photo=album?(MangoMemoIsVideo(album)?MangoMemoMediaThumb(album,0):MangoMemoThumbnail(album,800)):MangoMemoBuiltinPhoto(pick);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=photo;});});
  if(MangoMemoIsVideo(album))MangoMemoVideoIn(bg,album);
- UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:banner.theme==2?.26:.38];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
+ UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=[UIColor colorWithWhite:1 alpha:banner.theme>=5?.16:banner.theme==2?.26:.30];veil.userInteractionEnabled=NO;[card.contentView insertSubview:veil aboveSubview:bg];
  }
  if(banner.theme>=5)MangoMagicAtmosphere(card.contentView,tag.layer,banner.theme,NO,YES);
  if(!attachments.count&&!contentOn){
@@ -758,7 +769,7 @@ static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  if(MangoMemoShared()){if(!MangoGlobalReminderProcess())return NO;w=MangoGlobalReminderHost();}
  if(!w||w.hidden||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||MangoControlSettingsBlocks()||(!MangoGlobalReminderProcess()&&UIApplication.sharedApplication.applicationState!=UIApplicationStateActive))return NO;
  CGRect safe=UIEdgeInsetsInsetRect(w.bounds,w.safeAreaInsets);CGFloat extra=items.count>1?40:0;NSInteger theme=mangoMemoResumeSession?MAX(0,MIN(9,[mangoMemoResumeSession[@"theme"] integerValue])):MangoMemoTheme();CGFloat width=MIN(theme==1?244:theme==2?232:218,safe.size.width-85),height=MIN(theme==1?190:theme==2?258:220,safe.size.height-35-extra);if(width<130||height<130)return NO;
- NSMutableArray *resolved=[NSMutableArray arrayWithCapacity:items.count];for(NSDictionary *m in items){NSMutableDictionary *copy=[m mutableCopy];if(!mangoMemoResumeSession&&MangoMemoRandomMode(m))copy[@"MangoResolvedPhoto"]=@(MangoMemoRandomPhoto(m,YES));[resolved addObject:copy];}items=resolved;
+ NSMutableArray *resolved=[NSMutableArray arrayWithCapacity:items.count];NSMutableArray<NSNumber *> *pool=[NSMutableArray array];for(NSInteger p=1;p<=(NSInteger)MangoMemoPhotoCount;p++)[pool addObject:@(p)];for(NSDictionary *m in items){NSMutableDictionary *copy=[m mutableCopy];if(!mangoMemoResumeSession&&MangoMemoRandomMode(m)){NSInteger p=MangoMemoRandomPhoto(m,YES);if(pool.count&&![pool containsObject:@(p)])p=[pool[arc4random_uniform((uint32_t)pool.count)] integerValue];[pool removeObject:@(p)];copy[@"MangoResolvedPhoto"]=@(p);}[resolved addObject:copy];}items=resolved;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
  MangoMemoBanner *banner=[MangoMemoBanner new];banner.sessionID=mangoMemoResumeSession[@"id"]?:NSUUID.UUID.UUIDString;banner.heldTouches=[NSHashTable weakObjectsHashTable];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;banner.theme=theme;
  CGFloat right=10;banner.frame=CGRectMake(MAX(CGRectGetMinX(safe)+8,CGRectGetMaxX(safe)-right-total),MAX(CGRectGetMinY(safe)+8,MIN(CGRectGetMaxY(safe)-height-extra-8,CGRectGetMinY(safe)+safe.size.height*.43-height/2)),total,height+extra);

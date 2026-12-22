@@ -1,4 +1,4 @@
-# MangoScroll 2.0.11
+# MangoScroll 2.0.12
 
 ### 2.0.6
 
@@ -410,3 +410,11 @@ Beta12.59: process-wide single memo manager slot, opening/visible/closing lifecy
 - 秘境特效：卡片改变尺寸时缩放现有动画层，不重建潮汐、云雾及护角特效；备忘录继续按已解析的图片标识渲染，保留离屏资源回收机制。
 - 共享备忘录计时使用 SpringBoard 实际窗口状态及单调时钟，保留展开/交互/预览暂停规则；新增关心实例、全局窗口及倒计时关闭诊断。
 - 继承 2.0.10 抖音启动证据、共享提醒持久窗口、边界和原生交互保护。悬浮与控制面板尚未完成全局重构；全部跨场景显示、触摸和视频行为需实机验证。
+
+
+### 2.0.12
+- Distinct per-card built-in photo picks, stable through deck layout; memo random picks avoid duplicates while pool remains.
+- Exterior theme ribbons, stronger entrance waves, smaller icons, clearer photos.
+- Local per-video sound preferences and styled playback controls; historical videos default muted.
+- Avoid whole-panel tap transforms; native hit testing for transparent areas; compact care settings and prominent test buttons.
+- Full global panel migration, global return, auto-close and device validation remain pending.

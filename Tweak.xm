@@ -29,7 +29,7 @@
 #import <sys/time.h>
 #define MANGO_INSTALL_TITLE @"芒果自动滑动"
 static const BOOL MangoShareFeatureEnabled = NO;
-#define MANGO_INSTALL_VERSION @"2.0.11"
+#define MANGO_INSTALL_VERSION @"2.0.12"
 #define MANGO_INSTALL_ID @"com.mango.scroll"
 #define MANGO_INSTALL_BUNDLE @"MangoScrollPrefs"
 #define MANGO_INSTALL_ICON @"MangoScrollIcon.jpg"
@@ -3812,8 +3812,8 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(compact){
  self.layer.cornerRadius=21;self.heading.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];self.heading.textAlignment=NSTextAlignmentCenter;self.heading.numberOfLines=1;self.heading.adjustsFontSizeToFitWidth=YES;self.heading.minimumScaleFactor=.8;
  self.body.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];self.body.textAlignment=NSTextAlignmentCenter;self.body.numberOfLines=0;self.body.adjustsFontSizeToFitWidth=YES;self.body.minimumScaleFactor=.77;
- CGRect af=[self.originalFrames[0] CGRectValue];self.art.bounds=(CGRect){CGPointZero,af.size};CGFloat icon=MIN(36,MAX(20,h*.26));CGFloat scale=icon/MAX(1,MAX(af.size.width,af.size.height));self.art.center=CGPointMake(w/2,MAX(21,icon/2+8));self.art.transform=CGAffineTransformMakeScale(scale,scale);
- CGFloat y=MAX(39,icon+9);self.heading.frame=CGRectMake(8,y,w-16,19);self.body.frame=CGRectMake(10,y+20,w-20,MAX(16,h-y-27));
+ CGRect af=[self.originalFrames[0] CGRectValue];self.art.bounds=(CGRect){CGPointZero,af.size};CGFloat icon=self.style>=5?MIN(21,MAX(15,h*.16)):MIN(36,MAX(20,h*.26));CGFloat scale=icon/MAX(1,MAX(af.size.width,af.size.height));self.art.center=CGPointMake(w/2,MAX(21,icon/2+8));self.art.transform=CGAffineTransformMakeScale(scale,scale);
+ CGFloat y=self.style>=5?MAX(30,icon+8):MAX(39,icon+9);self.heading.frame=CGRectMake(8,y,w-16,19);self.body.frame=CGRectMake(10,y+20,w-20,MAX(16,h-y-27));
  self.clock.frame=CGRectMake(w-58,5,25,25);self.clock.font=[UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightSemibold];self.close.frame=CGRectMake(w-32,0,32,32);[self.close setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
  }else{
  self.layer.cornerRadius=self.style==2?35:self.style==1?30:28;self.art.frame=[self.originalFrames[0] CGRectValue];self.heading.frame=[self.originalFrames[1] CGRectValue];self.body.frame=[self.originalFrames[2] CGRectValue];self.clock.frame=[self.originalFrames[3] CGRectValue];self.close.frame=[self.originalFrames[4] CGRectValue];
@@ -3885,7 +3885,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  CGPoint prior=t.deckPosition;CGFloat oldAngle=t.deckAngle,oldScale=t.deckScale;CGPoint next=CGPointMake((cx+dx+jitterX-CGRectGetMinX(self.deckCanvas))/self.deckCanvas.size.width,(cy+dy+jitterY-CGRectGetMinY(self.deckCanvas))/self.deckCanvas.size.height);if(oldScale>0&&hypot((next.x-prior.x)*self.deckCanvas.size.width,(next.y-prior.y)*self.deckCanvas.size.height)<10){next.x+=((prior.x<.5)?1:-1)*16/MAX(1,self.deckCanvas.size.width);next.y+=((prior.y<.5)?1:-1)*10/MAX(1,self.deckCanvas.size.height);}t.deckPosition=next;
  t.deckScale=.89+arc4random_uniform(12)*.01;if(oldScale>0&&fabs(t.deckScale-oldScale)<.025)t.deckScale=oldScale>.945?.90:.99;t.deckAngle=((NSInteger)arc4random_uniform(25)-12)*M_PI/180.;if(oldScale>0&&fabs(t.deckAngle-oldAngle)<4*M_PI/180.)t.deckAngle=oldAngle>=0?-11*M_PI/180.:11*M_PI/180.;t.deckPlaced=YES;}
  if(focus&&j==self.focusedIndex){[t applyCompact:NO size:self.cardSize];t.expandedPhoto.hidden=YES;t.mediaView.hidden=NO;t.veil.hidden=(t.mediaView==nil);CGFloat factor=MIN(1,MIN((w-20)/MAX(1,cw),(h-footer-20)/MAX(1,ch)));t.transform=CGAffineTransformMakeScale(factor,factor);t.center=CGPointMake(cx,cy);[self.contentView bringSubviewToFront:t];}
- else{[t applyCompact:YES size:CGSizeMake(tw*t.deckScale,th*t.deckScale)];t.transform=CGAffineTransformMakeRotation(UIAccessibilityIsReduceMotionEnabled()?0:t.deckAngle);CGPoint pos=CGPointMake(CGRectGetMinX(self.deckCanvas)+t.deckPosition.x*self.deckCanvas.size.width,CGRectGetMinY(self.deckCanvas)+t.deckPosition.y*self.deckCanvas.size.height);t.center=[self boundedDeckCenter:pos tile:t];}
+ else{CGFloat ratio=MIN(tw/MAX(1,cw),th/MAX(1,ch))*t.deckScale;[t applyCompact:YES size:CGSizeMake(cw*ratio,ch*ratio)];t.transform=CGAffineTransformMakeRotation(UIAccessibilityIsReduceMotionEnabled()?0:t.deckAngle);CGPoint pos=CGPointMake(CGRectGetMinX(self.deckCanvas)+t.deckPosition.x*self.deckCanvas.size.width,CGRectGetMinY(self.deckCanvas)+t.deckPosition.y*self.deckCanvas.size.height);t.center=[self boundedDeckCenter:pos tile:t];}
  }
  CGFloat bottom=0;for(UIView *card in self.cards)if(!card.hidden)bottom=MAX(bottom,CGRectGetMaxY(card.frame));CGFloat footerY=MAX(4,MIN(h-34,bottom+12));self.expandButton.frame=CGRectMake(w/2-102,footerY,98,30);self.allButton.frame=CGRectMake(w/2+4,footerY,98,30);
  }else{
@@ -4006,7 +4006,7 @@ static UIView *MangoCareArtwork(NSInteger style,CGRect f){
  CGFloat w=f.size.width,h=f.size.height,unit=MIN(w,h),r=unit*.42;CGPoint c=CGPointMake(w*.5,h*.5);
  if(style==1){for(NSInteger k=0;k<5;k++){CGFloat theta=(CGFloat)k*2*M_PI/5-M_PI_2;CGFloat d=unit*.24;UIView *petal=[[UIView alloc]initWithFrame:CGRectMake(0,0,r,r)];petal.center=CGPointMake(c.x+cos(theta)*d,c.y+sin(theta)*d);petal.layer.cornerRadius=r/2;petal.layer.borderWidth=.8;petal.layer.borderColor=UIColor.whiteColor.CGColor;CAGradientLayer *g=[CAGradientLayer layer];g.frame=petal.bounds;g.cornerRadius=r/2;g.colors=@[(id)[UIColor colorWithRed:1 green:.98 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.62 blue:.78 alpha:.9].CGColor];[petal.layer addSublayer:g];[art addSubview:petal];}}
  if(style==2){for(NSInteger k=0;k<2;k++){CAShapeLayer *ring=[CAShapeLayer layer];ring.path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*.10,h*(k?.24:.31),w*.80,h*.36)].CGPath;ring.fillColor=UIColor.clearColor.CGColor;ring.strokeColor=[UIColor colorWithRed:.90 green:.43 blue:.64 alpha:.70].CGColor;ring.lineWidth=MAX(1,unit*.035);ring.transform=CATransform3DMakeRotation(k?.30:-.30,0,0,1);[art.layer addSublayer:ring];}}
- CGFloat size=unit*(style==1?.48:.80);UIImageView *heart=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:style>=5?@[@"moon.stars.fill",@"sparkle",@"crown.fill",@"leaf.fill",@"sparkles.rectangle.stack.fill"][style-5]:style==3?@"sparkles":style==4?@"heart.circle.fill":@"heart.fill"]];heart.frame=CGRectMake(c.x-size/2,c.y-size/2,size,size);heart.contentMode=UIViewContentModeScaleAspectFit;heart.tintColor=style==3?[UIColor colorWithRed:.88 green:.91 blue:1 alpha:1]:style==4?[UIColor colorWithRed:.81 green:.55 blue:.22 alpha:1]:[UIColor colorWithRed:1 green:.50 blue:.70 alpha:1];heart.layer.shadowColor=[UIColor colorWithRed:.76 green:.25 blue:.49 alpha:1].CGColor;heart.layer.shadowOpacity=.28;heart.layer.shadowRadius=unit*.10;heart.layer.shadowOffset=CGSizeMake(0,unit*.05);[art addSubview:heart];
+ CGFloat size=unit*(style>=5?.38:style==1?.48:.80);UIImageView *heart=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:style>=5?@[@"moon.stars.fill",@"sparkle",@"moon.circle",@"leaf",@"sparkles.rectangle.stack"][style-5]:style==3?@"sparkles":style==4?@"heart.circle.fill":@"heart.fill"]];heart.frame=CGRectMake(c.x-size/2,c.y-size/2,size,size);heart.contentMode=UIViewContentModeScaleAspectFit;heart.tintColor=style>=5?MangoMagicInk(MangoMagicTheme(style,YES)):style==3?[UIColor colorWithRed:.88 green:.91 blue:1 alpha:1]:style==4?[UIColor colorWithRed:.81 green:.55 blue:.22 alpha:1]:[UIColor colorWithRed:1 green:.50 blue:.70 alpha:1];heart.layer.shadowColor=[UIColor colorWithRed:.76 green:.25 blue:.49 alpha:1].CGColor;heart.layer.shadowOpacity=.28;heart.layer.shadowRadius=unit*.10;heart.layer.shadowOffset=CGSizeMake(0,unit*.05);[art addSubview:heart];
  UIImageView *shine=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"heart.fill"]];shine.frame=CGRectMake(c.x-size*.27,c.y-size*.33,size*.40,size*.40);shine.tintColor=[UIColor colorWithWhite:1 alpha:.68];shine.contentMode=UIViewContentModeScaleAspectFit;if(style<3)[art addSubview:shine];return art;
 }
 @interface MangoCareSampleView : UIView
@@ -4058,13 +4058,15 @@ static void MangoCareShow(UIWindow *w){
  if(style>=5){banner.clipsToBounds=NO;banner.contentView.clipsToBounds=NO;}
  if(banner.deckEnabled){banner.contentView.backgroundColor=UIColor.clearColor;banner.layer.cornerRadius=0;banner.layer.borderWidth=0;banner.clipsToBounds=NO;}
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
+ NSMutableArray<NSNumber *> *photoPool=[NSMutableArray array];for(NSInteger p=1;p<=(NSInteger)MangoMemoPhotoCount;p++)[photoPool addObject:@(p)];NSArray *savedPicks=resume[@"picks"];
  for(NSUInteger j=0;j<messages.count;j++){
- MangoCareTile *card=[[MangoCareTile alloc]initWithFrame:CGRectMake(0,0,width,height)];card.style=style;card.expandedPick=-1;card.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];card.layer.cornerRadius=style==2?35:style==1?30:28;card.layer.cornerCurve=kCACornerCurveContinuous;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;card.clipsToBounds=YES;[banner.contentView addSubview:card];[banner.cards addObject:card];
+ NSInteger cardPhoto=photo;if(!media&&MangoValidPhoto(photo)){NSInteger saved=j<savedPicks.count?[savedPicks[j] integerValue]+1:0;if(MangoValidPhoto(saved)&&[photoPool containsObject:@(saved)])cardPhoto=saved;else if(j>0&&photoPool.count)cardPhoto=[photoPool[arc4random_uniform((uint32_t)photoPool.count)] integerValue];[photoPool removeObject:@(cardPhoto)];}
+ MangoCareTile *card=[[MangoCareTile alloc]initWithFrame:CGRectMake(0,0,width,height)];card.style=style;card.expandedPick=MangoValidPhoto(cardPhoto)?cardPhoto-1:-1;card.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];card.layer.cornerRadius=style==2?35:style==1?30:28;card.layer.cornerCurve=kCACornerCurveContinuous;card.layer.borderWidth=1;card.layer.borderColor=UIColor.whiteColor.CGColor;card.clipsToBounds=YES;[banner.contentView addSubview:card];[banner.cards addObject:card];
  CAGradientLayer *gradient=[CAGradientLayer layer];gradient.frame=card.bounds;gradient.colors=style==1?@[(id)[UIColor colorWithRed:1 green:.99 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.98 green:.78 blue:.93 alpha:.75].CGColor]:style==2?@[(id)UIColor.whiteColor.CGColor,(id)[UIColor colorWithRed:1 green:.85 blue:.92 alpha:.65].CGColor]:@[(id)[UIColor colorWithRed:1 green:.97 blue:.98 alpha:.72].CGColor,(id)[UIColor colorWithRed:1 green:.76 blue:.86 alpha:.58].CGColor];gradient.startPoint=CGPointMake(.15,0);gradient.endPoint=CGPointMake(.85,1);[card.layer insertSublayer:gradient atIndex:0];if(style>=3){[gradient removeFromSuperlayer];MangoCareLuxuryLayer(card,style,!reduce);}
- if([media isKindOfClass:NSDictionary.class]||photo>0){
+ if([media isKindOfClass:NSDictionary.class]||cardPhoto>0){
   UIImageView *bg=[[UIImageView alloc]initWithFrame:card.bounds];bg.contentMode=UIViewContentModeScaleAspectFill;bg.clipsToBounds=YES;bg.userInteractionEnabled=NO;[card addSubview:bg];card.mediaView=bg;
-  if(MangoMemoIsVideo(media)&&j==0)MangoMemoVideoIn(bg,media);else{__weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=MangoMemoIsVideo(media)?MangoMemoMediaThumb(media,0):media?MangoMemoThumbnail(media,800):MangoMemoBuiltinPhoto((NSUInteger)photo-1);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=im;});});}
-  UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=style==3?[UIColor colorWithRed:.12 green:.08 blue:.26 alpha:.75]:[UIColor colorWithWhite:1 alpha:.58];veil.userInteractionEnabled=NO;[card addSubview:veil];card.veil=veil;
+  if(MangoMemoIsVideo(media)&&j==0)MangoMemoVideoIn(bg,media);else{__weak UIImageView *weakBG=bg;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *im=MangoMemoIsVideo(media)?MangoMemoMediaThumb(media,0):media?MangoMemoThumbnail(media,800):MangoMemoBuiltinPhoto((NSUInteger)cardPhoto-1);dispatch_async(dispatch_get_main_queue(),^{weakBG.image=im;});});}
+  UIView *veil=[[UIView alloc]initWithFrame:card.bounds];veil.backgroundColor=style==3?[UIColor colorWithRed:.12 green:.08 blue:.26 alpha:.75]:[UIColor colorWithWhite:1 alpha:style>=5?.22:.40];veil.userInteractionEnabled=NO;[card addSubview:veil];card.veil=veil;
  }
  UIView *heart=MangoCareArtwork(style,style==2?CGRectMake(10,(height-82)/2,88,82):style==1?CGRectMake((width-94)/2,9,94,90):CGRectMake((width-70)/2,9,70,63));[card addSubview:heart];card.art=heart;if(style>=5)MangoMagicAtmosphere(card,heart.layer,style,YES,!reduce);
  UILabel *title=[UILabel new];title.text=heading;title.numberOfLines=0;title.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];title.textColor=[UIColor colorWithRed:.45 green:.18 blue:.32 alpha:1];title.textAlignment=NSTextAlignmentCenter;
@@ -4089,7 +4091,7 @@ static void MangoCareShow(UIWindow *w){
   UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc]initWithTarget:banner action:@selector(carePan:)];pan.delegate=banner;[banner addGestureRecognizer:pan];
  }
  if(![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.springboard"]&&w.windowScene){MangoCareOverlayWindow *overlay=[[MangoCareOverlayWindow alloc]initWithWindowScene:w.windowScene];overlay.frame=w.windowScene.coordinateSpace.bounds;overlay.backgroundColor=UIColor.clearColor;overlay.windowLevel=UIWindowLevelNormal+2;UIViewController *host=[UIViewController new];host.view.backgroundColor=UIColor.clearColor;overlay.rootViewController=host;mangoCareSourceWindow=w;mangoCareHostWindow=overlay;overlay.hidden=NO;w=overlay;}
- [w addSubview:banner];mangoReminderBanner=banner;MangoDiagEvent(@"全局卡片",[NSString stringWithFormat:@"关心实例#%@ · pid=%d · %@",MangoDiagID(banner),getpid(),MangoDiagWindow(w)]);if(banner.deckEnabled){if(resume){banner.expanded=[resume[@"expanded"] boolValue];banner.focusedIndex=[resume[@"focus"] integerValue];banner.current=[resume[@"current"] integerValue];if(banner.expanded){[banner restoreDeckPositions:resume[@"positions"]];}}[banner layoutCareDeck];}banner.alpha=1;if(!reduce&&!resume){CAKeyframeAnimation *pop=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pop.values=@[@.88,@1.035,@1];pop.keyTimes=@[@0,@.72,@1];pop.duration=.38;[banner.layer addAnimation:pop forKey:@"mangoCareArrival"];CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];fade.fromValue=@0;fade.toValue=@1;fade.duration=.24;[banner.layer addAnimation:fade forKey:@"mangoCareFade"];}
+ [w addSubview:banner];mangoReminderBanner=banner;MangoDiagEvent(@"全局卡片",[NSString stringWithFormat:@"关心实例#%@ · pid=%d · %@",MangoDiagID(banner),getpid(),MangoDiagWindow(w)]);if(banner.deckEnabled){if(resume){banner.expanded=[resume[@"expanded"] boolValue];banner.focusedIndex=[resume[@"focus"] integerValue];banner.current=[resume[@"current"] integerValue];if(banner.expanded){[banner restoreDeckPositions:resume[@"positions"]];}}[banner layoutCareDeck];}banner.alpha=1;if(!reduce&&!resume){CAKeyframeAnimation *pop=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];pop.values=@[@.68,@1.095,@.975,@1];pop.keyTimes=@[@0,@.52,@.78,@1];pop.duration=.62;[banner.layer addAnimation:pop forKey:@"mangoCareArrival"];CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];fade.fromValue=@0;fade.toValue=@1;fade.duration=.24;[banner.layer addAnimation:fade forKey:@"mangoCareFade"];if(style>=5){for(UIView *tile in banner.cards)if(!tile.hidden)MangoMagicBurst(tile,CGPointMake(CGRectGetMidX(tile.bounds),CGRectGetMidY(tile.bounds)));}}
  MangoDiagEvent(@"关心提醒",[NSString stringWithFormat:@"样式=%ld 位置=%ld 来源=%ld 媒体=%@",(long)style,(long)[d integerForKey:@"MangoCarePosition"],(long)source,MangoMemoIsVideo(media)?@"视频":media||photo?@"图片":@"无"]);banner.deadline=CACurrentMediaTime()+(resume?MAX(.15,MIN(5,[resume[@"remaining"] doubleValue])):5);banner.timer=[NSTimer timerWithTimeInterval:.1 target:banner selector:@selector(tick:) userInfo:nil repeats:YES];[NSRunLoop.mainRunLoop addTimer:banner.timer forMode:NSRunLoopCommonModes];
 }
 // Resolve a nested recommendation card's scroll view to its enclosing full-screen feed.
@@ -4937,7 +4939,7 @@ static UIView *MangoCredits(void){
  self.card.translatesAutoresizingMaskIntoConstraints=NO;
  self.card.layer.cornerRadius=28;self.card.layer.cornerCurve=kCACornerCurveContinuous;self.card.clipsToBounds=YES;
  self.card.layer.borderWidth=.7;self.card.layer.borderColor=[UIColor colorWithWhite:1 alpha:.65].CGColor;
- [self.view addSubview:self.card];MangoAttachTapPulse(self.card);
+ [self.view addSubview:self.card];
  UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
  self.heightRule=[self.card.heightAnchor constraintEqualToConstant:440];self.heightRule.priority=UILayoutPriorityDefaultHigh;
  self.widthRule=[self.card.widthAnchor constraintEqualToConstant:340];
@@ -5058,7 +5060,7 @@ static UIView *MangoCredits(void){
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{
  UIViewController *vc=self.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
  UIView *root=vc.viewIfLoaded;if(!root||root.hidden)return nil;
- if([NSStringFromClass(vc.class) isEqualToString:@"MangoQuickPanel"]||[vc isKindOfClass:MangoGlassSheet.class]){for(UIView *v in root.subviews.reverseObjectEnumerator){if(v.hidden||v.alpha<.01||!v.userInteractionEnabled)continue;UIView *hit=[v hitTest:[self convertPoint:p toView:v] withEvent:event];if(hit)return hit;}return nil;}
+ if([NSStringFromClass(vc.class) isEqualToString:@"MangoQuickPanel"]||[vc isKindOfClass:MangoGlassSheet.class]){UIView *hit=[root hitTest:[self convertPoint:p toView:root] withEvent:event];return hit&&hit!=root?hit:nil;}
  return [super hitTest:p withEvent:event];
 }
 @end
@@ -5393,7 +5395,7 @@ static void MangoCloseVideoControl(void){
  self.glassCard.layer.cornerRadius=30;self.glassCard.layer.cornerCurve=kCACornerCurveContinuous;
  self.glassCard.clipsToBounds=YES;self.glassCard.layer.borderWidth=1;
  self.glassCard.layer.borderColor=[UIColor colorWithWhite:1 alpha:.6].CGColor;
- [self.view addSubview:self.glassCard];MangoAttachTapPulse(self.glassCard);
+ [self.view addSubview:self.glassCard];
  UIView *tint=[UIView new];tint.backgroundColor=[UIColor colorWithRed:1 green:.79 blue:.88 alpha:.32];tint.userInteractionEnabled=NO;
  tint.translatesAutoresizingMaskIntoConstraints=NO;[self.glassCard.contentView addSubview:tint];
  [NSLayoutConstraint activateConstraints:@[
@@ -5481,7 +5483,7 @@ static void MangoCloseVideoControl(void){
  CGRect keyboard=self.view.keyboardLayoutGuide.layoutFrame;
  if(CGRectGetMinY(keyboard)>CGRectGetMinY(safe)&&CGRectGetMinY(keyboard)<CGRectGetMaxY(safe))safe.size.height=MAX(1,CGRectGetMinY(keyboard)-CGRectGetMinY(safe)-20);
  CGFloat width=MAX(1,MIN(350,safe.size.width-24));CGFloat measured=[self.contentStack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;CGFloat desired=self.editingTimer?(measured>20?measured+66:540):MAX(424,measured+66);CGFloat height=MAX(1,MIN(MAX(160,desired),safe.size.height-24));
- self.glassCard.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);
+ CGRect next=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);if(!CGRectEqualToRect(next,self.glassCard.frame))self.glassCard.frame=next;
  MangoUpdateSideReturn(self.fixedBack,self.panelScroll);
 }
 - (void)updateHint{
@@ -5990,7 +5992,7 @@ static BOOL MangoRectValid(CGRect r){
  NSInteger current=[c[@"mode"] integerValue];panel.chosenMode=MangoNovelApp()?(current==5?5:0):current==3?0:MAX(0,MIN(4,current));
  if(MangoPhotosProcess())panel.chosenMode=4;
  panel.baseMode=panel.chosenMode==1?([MangoAppOption(NSBundle.mainBundle.bundleIdentifier,@"baseMode") integerValue]==4?4:0):panel.chosenMode;panel.seconds=[c[@"interval"] doubleValue];
- panel.diagnostics=[NSString stringWithFormat:@"2.0.11 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
+ panel.diagnostics=[NSString stringWithFormat:@"2.0.12 · %@ · App %@\n%@\n手势：%@\n视频：%@",NSBundle.mainBundle.bundleIdentifier,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",c[@"configStatus"],mangoGestureStatus,videoInfo];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n打开面板前：%@ · 当前窗口键盘：%@",wasRunning?(wasPaused?@"已暂停":@"运行中"):@"已停止",keyboardVisible?@"可见":@"未见"];
  panel.diagnostics=[panel.diagnostics stringByAppendingString:MangoMemoDiagnostics()];
  panel.diagnostics=[panel.diagnostics stringByAppendingFormat:@"\n悬浮：%@ · 归属 %llu · 面板 %@",self.button.superview?@"单实例":@"未挂载",(unsigned long long)MangoReadOwner(),self.ownedPanel.presentingViewController?@"已打开":@"待打开"];
