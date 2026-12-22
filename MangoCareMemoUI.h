@@ -66,6 +66,11 @@ static NSString *MangoMemoManagerSummary(void){
 @property(nonatomic,copy) void (^diagnosticActionClose)(void);
 @property(nonatomic) NSUInteger copyGeneration;
 @property(nonatomic) BOOL editBuiltins,closeManagerAndParent;
+@property(nonatomic) BOOL careBuiltinsExpanded;
+@property(nonatomic,strong) UIStackView *careRows;
+@property(nonatomic,strong) UITextField *careTitleField;
+@property(nonatomic,strong) UIButton *careSaveButton,*careCancelButton;
+@property(nonatomic,strong) UILabel *careEditorCaption;
 @property(nonatomic) BOOL memoManager,presentingMemoManager;
 @property(nonatomic) NSUInteger managerSerial;
 @property(nonatomic) BOOL managerFinished;
@@ -155,6 +160,24 @@ static char MangoMemoMediaPreviewKey;
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
 - (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.targetWindow?:self.view.window?:self.presentingViewController.view.window?:mangoVideoControlSource;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
+- (void)clearCareEditor{
+ self.input.text=@"";self.editIndex=-1;self.editBuiltins=NO;self.careEditorCaption.text=@"我的暖心文案 · 支持换行与 Emoji";[self.careSaveButton setTitle:@"＋ 添加文案" forState:UIControlStateNormal];self.careCancelButton.hidden=NO;
+}
+- (void)refreshCareRows{
+ UIStackView *rows=self.careRows;if(!rows)return;for(UIView *v in rows.arrangedSubviews.copy){[rows removeArrangedSubview:v];[v removeFromSuperview];}
+ __weak typeof(self) ws=self;MangoCareStore *d=[MangoCareStore shared];NSArray *custom=MangoCareMessages(),*builtin=MangoCareBuiltins();
+ [rows addArrangedSubview:[self caption:[NSString stringWithFormat:@"我的暖心文案 · %lu 条",(unsigned long)custom.count]]];
+ if(!custom.count)[rows addArrangedSubview:[self caption:@"暂无自定义文案"]];
+ for(NSInteger group=0;group<2;group++){
+  if(group==1){[rows addArrangedSubview:[self button:[NSString stringWithFormat:@"内置文案 · %lu 条  %@",(unsigned long)builtin.count,self.careBuiltinsExpanded?@"⌃":@"⌄"] selected:NO block:^{ws.careBuiltinsExpanded=!ws.careBuiltinsExpanded;[ws refreshCareRows];}]];if(!self.careBuiltinsExpanded)break;}
+  NSArray *items=group?builtin:custom;BOOL built=group==1;
+  for(NSUInteger i=0;i<items.count;i++){NSString *text=items[i];NSString *shortText=[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+   UIButton *edit=[self button:shortText selected:NO block:^{if(ws.input.text.length&&(ws.editIndex!=(NSInteger)i||ws.editBuiltins!=built)){[ws error:@"请先保存或取消当前文案。"];return;}ws.editBuiltins=built;ws.editIndex=(NSInteger)i;ws.input.text=text;ws.careEditorCaption.text=built?@"编辑内置文案":@"编辑我的文案";[ws.careSaveButton setTitle:@"保存修改" forState:UIControlStateNormal];ws.careCancelButton.hidden=NO;[ws.contentScroll scrollRectToVisible:[ws.input convertRect:ws.input.bounds toView:ws.contentScroll] animated:YES];}];edit.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;edit.contentEdgeInsets=UIEdgeInsetsMake(0,10,0,5);
+   UIButton *del=[self button:@"删除" selected:NO block:^{NSArray *latest=built?MangoCareBuiltins():MangoCareMessages();if(i>=latest.count||![latest[i] isEqual:text]){[ws refreshCareRows];return;}NSMutableArray *a=[latest mutableCopy];[a removeObjectAtIndex:i];NSString *key=built?@"MangoCareBuiltinsV2":@"MangoCareMessages";id saved=[d access:key value:a write:YES];if(![saved isEqual:a]){[ws error:@"保存失败，请重试。"];return;}if(ws.editBuiltins==built&&ws.editIndex==(NSInteger)i)[ws clearCareEditor];else if(ws.editBuiltins==built&&ws.editIndex>(NSInteger)i)ws.editIndex--;[ws refreshCareRows];}];[del.widthAnchor constraintEqualToConstant:48].active=YES;
+   UIStackView *line=[[UIStackView alloc]initWithArrangedSubviews:@[edit,del]];line.axis=UILayoutConstraintAxisHorizontal;line.spacing=5;[rows addArrangedSubview:line];
+  }
+ }
+}
 - (void)go:(NSInteger)p{MangoDiagEvent(@"页面跳转",[NSString stringWithFormat:@"页面 %ld → %ld",(long)self.page,(long)p]);if(self.page==5&&self.memoListScroll)self.memoListOffset=self.memoListScroll.contentOffset.y;[self.view endEditing:YES];if(MangoVideoControlOwns(self.view.window))[(MangoVideoControlWindow *)self.view.window restoreInputKey];if(p!=6){self.memoTitle=nil;self.memoBody=nil;self.filePreviewInput=nil;}self.page=p;[self render];[self.contentScroll setContentOffset:CGPointMake(0,-self.contentScroll.adjustedContentInset.top) animated:NO];[self.contentScroll setNeedsLayout];}
 - (void)finishMemoManager:(NSString *)reason{
  if(!self.memoManager||self.managerFinished)return;
@@ -241,7 +264,7 @@ static char MangoMemoMediaPreviewKey;
  if(self.imports){[self error:@"附件正在导入，请稍后返回。"];return;}
  switch(self.page){
   case 0:case 5:if(self.memoManager||self.parentCard){[self closePanel];break;}if(self.settingsEntry)[self go:20];else if([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])[self go:9];else [self closePanel];break;
-  case 1:[self go:0];break;case 2:case 3:[self go:1];break;case 4:[self go:2];break;
+  case 1:[self go:0];break;case 2:case 3:case 4:[self go:1];break;
   case 6:[self cancelMemo];break;case 7:[self go:5];break;case 8:case 11:case 12:[self go:6];break;
   case 13:[self go:0];break;case 10:if(self.diagnosticText.length)[self closePanel];else [self go:self.settingsEntry?20:9];break;case 21:[self go:20];break;case 22:[self go:21];break;
   default:[self navClose];break;
@@ -532,7 +555,7 @@ static char MangoMemoMediaPreviewKey;
   }
  
  }else if(self.page==10){
-  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"2.0.22 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];
+  NSString *info=self.diagnosticText.length?self.diagnosticText:[NSString stringWithFormat:@"2.0.23 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];
   info=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
   [self header:@"运行诊断" sub:@"仅显示运行状态，不包含备忘录正文"];
   UIButton *copy=[UIButton buttonWithType:UIButtonTypeCustom];copy.backgroundColor=[UIColor colorWithRed:.98 green:.61 blue:.77 alpha:1];copy.layer.cornerRadius=13;copy.layer.cornerCurve=kCACornerCurveContinuous;[copy.heightAnchor constraintEqualToConstant:38].active=YES;copy.accessibilityLabel=@"复制诊断";
@@ -541,7 +564,7 @@ static char MangoMemoMediaPreviewKey;
   __weak UIButton *weakCopy=copy;__weak UIImageView *weakIcon=copyIcon;__weak UILabel *weakText=copyText;UIColor *base=copy.backgroundColor,*down=[UIColor colorWithRed:.94 green:.48 blue:.68 alpha:1];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.09 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=down;b.transform=CGAffineTransformMakeScale(.96,.96);} completion:nil];}] forControlEvents:UIControlEventTouchDown];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.15 animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;}];}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
-  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"2.0.22 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];++ws.copyGeneration;
+  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:@"2.0.23 · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];++ws.copyGeneration;
   [UIView performWithoutAnimation:^{weakIcon.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];weakText.text=@"复制成功";b.accessibilityLabel=@"复制成功";[b layoutIfNeeded];}];[UIView animateWithDuration:.24 delay:0 usingSpringWithDamping:.67 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;} completion:nil];
   MangoDiagEvent(@"运行诊断",@"复制成功 · 主动关闭");[ws finishDiagnosticAction];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:copy];
   [self addButton:@"详细诊断 · 复制最近240条" block:^{UIPasteboard.generalPasteboard.string=MangoDiagSharedHistory(YES);MangoDiagEvent(@"运行诊断",@"详细诊断复制成功 · 主动关闭");[ws finishDiagnosticAction];}];
@@ -561,6 +584,7 @@ static char MangoMemoMediaPreviewKey;
    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[ws presentViewController:menu animated:YES completion:nil];
   }];time.backgroundColor=[UIColor colorWithWhite:1 alpha:.64];[self.stack addArrangedSubview:time];
   [self switchRow:@"每10分钟重复提醒" on:![d boolForKey:@"MangoCareRepeatOff"] block:^(BOOL on){[d setBool:!on forKey:@"MangoCareRepeatOff"];}];UIView *repeat=self.stack.arrangedSubviews.lastObject;
+  UIButton *content=[self memoTile:@"提醒内容" subtitle:@"直接写文案 · 编辑标题" symbol:@"text.bubble" block:^{[ws go:1];}];content.backgroundColor=[UIColor colorWithWhite:1 alpha:.64];[self.stack addArrangedSubview:content];
   [self.stack addArrangedSubview:[self caption:@"卡片样式"]];
   NSMutableArray *styles=[NSMutableArray array];NSArray *styleNames=[@[@"心动",@"花漾",@"轻语",@"星河温柔",@"香槟鎏金"] arrayByAddingObjectsFromArray:MangoMagicNames(YES)];for(NSInteger j=0;j<10;j++){NSInteger choice=j;UIButton *b=[self careStyleTile:j name:styleNames[j] selected:MangoCareStyle()==j block:^{[d setInteger:choice forKey:@"MangoCareStyle"];[ws render];}];[styles addObject:b];if(styles.count==5){[self row:styles.copy];[styles removeAllObjects];}}
   UISegmentedControl *deck=[[UISegmentedControl alloc]initWithItems:@[@"单张卡片",@"堆叠卡片"]];deck.selectedSegmentIndex=[d boolForKey:@"MangoCareDeck"]?1:0;deck.selectedSegmentTintColor=[UIColor colorWithRed:1 green:.77 blue:.87 alpha:1];[deck addAction:[UIAction actionWithHandler:^(UIAction *x){[d setBool:((UISegmentedControl *)x.sender).selectedSegmentIndex==1 forKey:@"MangoCareDeck"];} ] forControlEvents:UIControlEventValueChanged];[self.stack addArrangedSubview:deck];
@@ -569,32 +593,31 @@ static char MangoMemoMediaPreviewKey;
   NSDictionary *media=[d objectForKey:@"MangoCareMedia"];BOOL random=MangoCareRandomMode();NSInteger photo=MangoCareResolvedPhoto(NO);NSArray *names=MangoMemoPhotoNames();NSString *mediaName=media?(MangoMemoIsVideo(media)?@"相册视频":@"相册照片"):(MangoValidPhoto(photo)?(random?[NSString stringWithFormat:@"随机 · %@",names[photo-1]]:names[photo-1]):@"未选择");
   UIButton *mediaRow=[self memoTile:@"卡片背景图/视频" subtitle:mediaName symbol:nil block:^{[ws go:13];}];mediaRow.backgroundColor=[UIColor colorWithWhite:1 alpha:.64];[self.stack addArrangedSubview:mediaRow];
   [self attachMemoThumbnail:mediaRow media:media photo:photo];if(MangoMemoIsVideo(media))[self switchRow:@"视频声音" on:MangoVideoSound(media) block:^(BOOL on){MangoSetVideoSound(media,on);}];
-  UIButton *content=[self memoTile:@"提醒内容" subtitle:@[@"内置文案",@"自定义",@"混合随机"][MAX(0,MIN(2,[d integerForKey:@"MangoCareSource"]))] symbol:@"text.bubble" block:^{[ws go:1];}];content.backgroundColor=[UIColor colorWithWhite:1 alpha:.64];[self.stack addArrangedSubview:content];
   UIButton *test=[self button:@"测试" selected:NO block:^{UIWindow *w=mangoVideoControlSource?:ws.targetWindow?:ws.view.window;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.28*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];});}];[self styleTestButton:test];[careSwitch addArrangedSubview:test];[(UILabel *)careSwitch.arrangedSubviews.firstObject setFont:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]];[self pinReminderRows:@[careSwitch,clock,repeat]];
  
- }else if(self.page==1){
-  [self header:@"提醒内容" sub:nil];
-  [self.stack addArrangedSubview:[self caption:@"提醒来源"]];
-  NSInteger source=[d integerForKey:@"MangoCareSource"];NSMutableArray *b=[NSMutableArray array];
-  for(NSInteger i=0;i<3;i++){NSString *name=@[@"内置文案",@"自定义",@"混合随机"][i];[b addObject:[self button:source==i?[@"✓ " stringByAppendingString:name]:name selected:source==i block:^{[d setInteger:i forKey:@"MangoCareSource"];[ws render];}]];}[self row:b];
-  NSString *title=[d stringForKey:@"MangoCareTitle"];[self.stack addArrangedSubview:[self settingLine:@"提醒标题" value:title.length?title:@"小芒关心你" symbol:nil block:^{[ws go:3];}]];
-  [self.stack addArrangedSubview:[self settingLine:@"提醒内容" value:@"暖心文案库" symbol:nil block:^{[ws go:2];}]];
-  [self addButton:@"恢复默认" block:^{for(NSString *k in @[@"MangoCareTitle",@"MangoCareSource",@"MangoCareMinutes",@"MangoCareRepeatOff",@"MangoCareOff"])[d removeObjectForKey:k];MangoCareReset();[ws render];}];
- }else if(self.page==2){
-  NSArray *items=self.editBuiltins?MangoCareBuiltins():MangoCareMessages();[self header:@"暖心文案库" sub:[NSString stringWithFormat:@"%lu 条 · 可编辑",(unsigned long)items.count]];
- [self row:@[[self button:@"自定义文案" selected:!self.editBuiltins block:^{ws.editBuiltins=NO;[ws render];}],[self button:@"内置文案" selected:self.editBuiltins block:^{ws.editBuiltins=YES;[ws render];}]]];
- if(self.editBuiltins)[self addButton:@"恢复内置文案" block:^{[d removeObjectForKey:@"MangoCareBuiltins"];[ws render];}];
-  [self addButton:@"＋ 添加文案" block:^{ws.editIndex=-1;[ws go:4];}];
-  for(NSUInteger i=0;i<items.count;i++){NSString *t=[items[i] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];[self addButton:[NSString stringWithFormat:@"%lu · %@  ›",(unsigned long)i+1,t] block:^{ws.editIndex=(NSInteger)i;[ws go:4];}];}
- 
- }else if(self.page==3){
-  [self header:@"自定义标题" sub:nil];UITextField *f=[self field:[d stringForKey:@"MangoCareTitle"]?:@"小芒关心你" placeholder:@"提醒标题"];
-  __weak UITextField *wf=f;[self row:@[[self button:@"取消" selected:NO block:^{[ws go:1];}],[self button:@"保存" selected:YES block:^{[d setObject:wf.text?:@"" forKey:@"MangoCareTitle"];[ws go:1];}]]];
- }else if(self.page==4){
-  NSArray *items=self.editBuiltins?MangoCareBuiltins():MangoCareMessages();NSInteger i=self.editIndex;BOOL old=i>=0&&i<(NSInteger)items.count;[self header:old?@"编辑暖心文案":@"添加暖心文案" sub:@"支持换行与 Emoji"];
-  self.input=[self editor:old?items[i]:@"" height:120];
-  [self row:@[[self button:@"取消" selected:NO block:^{[ws go:2];}],[self button:@"保存" selected:YES block:^{NSString *t=ws.input.text;if(![t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;NSMutableArray *a=[(ws.editBuiltins?MangoCareBuiltins():MangoCareMessages()) mutableCopy];if(old&&i<(NSInteger)a.count)a[i]=t;else[a addObject:t];[d setObject:a forKey:ws.editBuiltins?@"MangoCareBuiltins":@"MangoCareMessages"];[ws go:2];}]]];
-  if(old)[self addButton:@"删除此条文案" block:^{NSMutableArray *a=[(ws.editBuiltins?MangoCareBuiltins():MangoCareMessages()) mutableCopy];if(i<(NSInteger)a.count)[a removeObjectAtIndex:i];[d setObject:a forKey:ws.editBuiltins?@"MangoCareBuiltins":@"MangoCareMessages"];[ws go:2];}];
+ }else if(self.page==1||self.page==2||self.page==3||self.page==4){
+  self.page=1;[self header:@"提醒内容" sub:nil];self.editIndex=-1;self.editBuiltins=NO;
+  self.careEditorCaption=[self caption:@"我的暖心文案 · 支持换行与 Emoji"];[self.stack addArrangedSubview:self.careEditorCaption];self.input=[self editor:@"" height:92];self.input.accessibilityLabel=@"输入暖心文案";
+  self.careSaveButton=[self button:@"＋ 添加文案" selected:YES block:^{
+   NSString *text=ws.input.text;if(![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;
+   BOOL built=ws.editBuiltins;NSMutableArray *a=[(built?MangoCareBuiltins():MangoCareMessages()) mutableCopy];NSInteger index=ws.editIndex;
+   if(index>=0&&index<(NSInteger)a.count)a[index]=text;else if(index<0)[a addObject:text];else{[ws error:@"文案已变化，请重新选择。"];return;}
+   NSString *key=built?@"MangoCareBuiltinsV2":@"MangoCareMessages";id saved=[d access:key value:a write:YES];if(![saved isEqual:a]){[ws error:@"保存失败，请重试。"];return;}
+   [ws clearCareEditor];[ws refreshCareRows];
+  }];self.careCancelButton=[self button:@"取消" selected:NO block:^{[ws clearCareEditor];}];self.careCancelButton.hidden=NO;
+  UIStackView *saveRow=[[UIStackView alloc]initWithArrangedSubviews:@[self.careSaveButton,self.careCancelButton]];saveRow.axis=UILayoutConstraintAxisHorizontal;saveRow.spacing=6;[self.careCancelButton.widthAnchor constraintEqualToConstant:60].active=YES;[self.stack addArrangedSubview:saveRow];
+  [self.stack addArrangedSubview:[self caption:@"提醒标题"]];NSString *title=[d stringForKey:@"MangoCareTitle"];self.careTitleField=[self field:title.length?title:@"小芒关心你" placeholder:@"小芒关心你"];
+  [self.stack removeArrangedSubview:self.careTitleField];[self.careTitleField removeFromSuperview];
+  UIButton *saveTitle=[self button:@"保存" selected:NO block:^{NSString *value=[ws.careTitleField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(!value.length)value=@"小芒关心你";id saved=[d access:@"MangoCareTitle" value:value write:YES];if(![saved isEqual:value])[ws error:@"标题保存失败，请重试。"];else [ws.careTitleField resignFirstResponder];}];[saveTitle.widthAnchor constraintEqualToConstant:52].active=YES;
+  UIStackView *titleRow=[[UIStackView alloc]initWithArrangedSubviews:@[self.careTitleField,saveTitle]];titleRow.axis=UILayoutConstraintAxisHorizontal;titleRow.alignment=UIStackViewAlignmentCenter;titleRow.spacing=6;[self.stack addArrangedSubview:titleRow];
+  NSArray *sources=@[@"内置文案",@"自定义",@"混合随机"];NSInteger source=MAX(0,MIN(2,[d integerForKey:@"MangoCareSource"]));
+  UIStackView *choices=[UIStackView new];choices.axis=UILayoutConstraintAxisHorizontal;choices.spacing=4;choices.distribution=UIStackViewDistributionFillEqually;choices.hidden=YES;
+  __weak UIStackView *weakChoices=choices;
+  UIButton *sourceRow=[self button:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[source]] selected:NO block:^{weakChoices.hidden=!weakChoices.hidden;}];__weak UIButton *weakSource=sourceRow;
+  [self.stack addArrangedSubview:sourceRow];[self.stack addArrangedSubview:choices];
+  for(NSInteger j=0;j<3;j++){[choices addArrangedSubview:[self button:sources[j] selected:j==source block:^{id saved=[d access:@"MangoCareSource" value:@(j) write:YES];if(![saved isEqual:@(j)]){[ws error:@"文案来源保存失败，请重试。"];return;}[weakSource setTitle:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[j]] forState:UIControlStateNormal];for(NSUInteger k=0;k<weakChoices.arrangedSubviews.count;k++)weakChoices.arrangedSubviews[k].backgroundColor=k==(NSUInteger)j?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[ws pink];weakChoices.hidden=YES;}]];}
+  self.careRows=[UIStackView new];self.careRows.axis=UILayoutConstraintAxisVertical;self.careRows.spacing=5;[self.stack addArrangedSubview:self.careRows];[self refreshCareRows];
+  [self row:@[[self button:@"恢复默认" selected:NO block:^{[d removeObjectForKey:@"MangoCareTitle"];[d removeObjectForKey:@"MangoCareSource"];[d removeObjectForKey:@"MangoCareBuiltins"];[d removeObjectForKey:@"MangoCareBuiltinsV2"];ws.careTitleField.text=@"小芒关心你";[weakSource setTitle:@"文案来源 · 内置文案  ⌄" forState:UIControlStateNormal];weakChoices.hidden=YES;for(NSUInteger k=0;k<weakChoices.arrangedSubviews.count;k++)weakChoices.arrangedSubviews[k].backgroundColor=k==0?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[ws pink];if(ws.editBuiltins)[ws clearCareEditor];[ws refreshCareRows];}],[self button:@"测试" selected:NO block:^{UIWindow *w=mangoVideoControlSource?:ws.targetWindow?:ws.view.window;UIViewController *parent=ws.presentingViewController;BOOL direct=ws.settingsEntry||!ws.parentCard;[ws.view endEditing:YES];if(MangoVideoControlOwns(ws.view.window))[(MangoVideoControlWindow *)ws.view.window restoreInputKey];[ws dismissViewControllerAnimated:NO completion:^{mangoMemoSettingsOpen=NO;if(direct)MangoCareShow(w);else [parent dismissViewControllerAnimated:NO completion:^{MangoCareShow(w);}];}];}]]];
  }else if(self.page==13){
  [self header:@"关心卡片媒体" sub:@"内置照片与备忘录共用 · 相册视频静音"];
  NSDictionary *a=[d objectForKey:@"MangoCareMedia"];NSInteger photo=[d integerForKey:@"MangoCarePhoto"];
