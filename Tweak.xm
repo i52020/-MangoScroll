@@ -5891,10 +5891,109 @@ static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),
  }
  for(UIWindow *w in self.menuLevels.keyEnumerator.allObjects)if(w.hidden||w.alpha<.01){NSNumber *old=[self.menuLevels objectForKey:w];if(w.windowLevel==self.windowLevel+1)w.windowLevel=old.doubleValue;[self.menuLevels removeObjectForKey:w];}
 }
-- (void)sendEvent:(UIEvent *)event{
- UIView *input=nil;if(event.type==UIEventTypeTouches)for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan){UIView *hit=t.view?:[self hitTest:[t locationInView:self] withEvent:event];if(hit)MangoDiagEvent(@"面板交互",[NSString stringWithFormat:@"触摸命中 %@ · 窗口#%@",NSStringFromClass(hit.class),MangoDiagID(self)]);for(UIView *v=hit;v;v=v.superview)if(([v isKindOfClass:UITextField.class]&&((UITextField *)v).enabled)||([v isKindOfClass:UITextView.class]&&((UITextView *)v).editable)){input=v;break;}}
- if(input){if(!self.editingKey){for(UIWindow *w in self.windowScene.windows)if(w.isKeyWindow&&w!=self&&!w.hidden){self.previousKey=w;break;}}self.editingKey=YES;self.inputTarget=input;if(!self.isKeyWindow)[self makeKeyWindow];}
- [super sendEvent:event];if(input){__weak typeof(self) weakSelf=self;__weak UIView *weakInput=input;dispatch_async(dispatch_get_main_queue(),^{if(weakSelf.inputTarget==weakInput)[weakSelf acquireInput:weakInput retry:NO];});}[self syncInputMenu];
+- (void)sendEvent:(UIEvent *)event {
+    UIView *input = nil;
+
+    if (event.type == UIEventTypeTouches) {
+        for (UITouch *touch in event.allTouches) {
+            if (touch.phase != UITouchPhaseBegan) continue;
+
+            UIView *hit = touch.view ?:
+                [self hitTest:[touch locationInView:self]
+                    withEvent:event];
+
+            for (UIView *v = hit; v; v = v.superview) {
+                BOOL textField =
+                    [v isKindOfClass:UITextField.class] &&
+                    ((UITextField *)v).enabled;
+
+                BOOL textView =
+                    [v isKindOfClass:UITextView.class] &&
+                    ((UITextView *)v).editable;
+
+                if (textField || textView) {
+                    input = v;
+                    break;
+                }
+            }
+
+            if (input) break;
+        }
+    }
+
+    if (input && input.window == self) {
+        if (!self.editingKey) {
+            for (UIWindow *w in self.windowScene.windows) {
+                if (w != self && w.isKeyWindow && !w.hidden) {
+                    self.previousKey = w;
+                    break;
+                }
+            }
+        }
+
+        self.editingKey = YES;
+        self.inputTarget = input;
+        self.inputGeneration++;
+        self.inputRetrying = NO;
+
+        if (!self.inputLevelAdjusted) {
+            [self restoreMenuLevels];
+            self.inputSavedWindowLevel = self.windowLevel;
+            self.inputLevelAdjusted = YES;
+            self.windowLevel = UIWindowLevelNormal + 1.0;
+        }
+
+        if (!self.isKeyWindow) {
+            [self makeKeyWindow];
+        }
+
+        MangoDiagEvent(@"原生输入",
+            [NSString stringWithFormat:
+                @"准备输入 %@ · key=%d",
+                NSStringFromClass(input.class),
+                self.isKeyWindow]);
+    }
+
+    [super sendEvent:event];
+
+    if (input) {
+        __weak typeof(self) weakSelf = self;
+        __weak UIView *weakInput = input;
+        NSUInteger generation = self.inputGeneration;
+
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW,
+                          500 * NSEC_PER_MSEC),
+            dispatch_get_main_queue(), ^{
+
+            MangoVideoControlWindow *s = weakSelf;
+            UIView *v = weakInput;
+
+            if (!s || !v ||
+                s.inputGeneration != generation ||
+                s.inputTarget != v ||
+                v.window != s ||
+                !s.editingKey) return;
+
+            MangoDiagEvent(@"原生输入",
+                [NSString stringWithFormat:
+                    @"UIKit 输入结果 · key=%d first=%d keyboard=%d",
+                    s.isKeyWindow,
+                    v.isFirstResponder,
+                    MangoKeyboardVisibleIn(s)]);
+
+            if (!v.isFirstResponder && s.isKeyWindow) {
+                BOOL success = [v becomeFirstResponder];
+
+                MangoDiagEvent(@"原生输入",
+                    [NSString stringWithFormat:
+                        @"补充焦点请求 · result=%d",
+                        success]);
+            }
+        });
+    }
+
+    [self syncInputMenu];
 }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{
  UIViewController *vc=self.rootViewController;while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
