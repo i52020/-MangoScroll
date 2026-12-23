@@ -5763,34 +5763,112 @@ static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),
 @property(nonatomic,strong) NSMapTable<UIWindow *,NSNumber *> *menuLevels;
 @property(nonatomic) NSUInteger inputGeneration;
 @property(nonatomic) BOOL inputRetrying;
+@property(nonatomic) UIWindowLevel inputSavedWindowLevel;
+@property(nonatomic) BOOL inputLevelAdjusted;
 - (void)restoreInputKey;
 - (void)syncInputMenu;
 - (void)acquireInput:(UIView *)input retry:(BOOL)retry;
 @end
+
 #import "MangoCareMemoUI.h"
-// The video feed is never a presenter of Mango controls. The independent
-// scene window stays non-key; native player appearance and focus stay intact.
+
 @implementation MangoVideoControlWindow
-- (BOOL)canBecomeKeyWindow{return self.editingKey;}
-- (void)restoreMenuLevels{for(UIWindow *w in self.menuLevels){NSNumber *level=[self.menuLevels objectForKey:w];if(level&&w.windowLevel==self.windowLevel+1)w.windowLevel=level.doubleValue;}[self.menuLevels removeAllObjects];}
-- (void)restoreInputKey{if(!self.editingKey)return;self.inputGeneration++;self.inputRetrying=NO;[self restoreMenuLevels];UIView *input=self.inputTarget;if(input.isFirstResponder)[input resignFirstResponder];self.inputTarget=nil;self.editingKey=NO;UIWindow *previous=self.previousKey;self.previousKey=nil;if(self.isKeyWindow){[self resignKeyWindow];if(previous&&!previous.hidden&&previous.windowScene==self.windowScene)[previous makeKeyWindow];}MangoDiagEvent(@"键盘焦点",@"编辑会话结束 · 已释放面板焦点");}
-- (void)acquireInput:(UIView *)input retry:(BOOL)retry{
- if(!input||input.window!=self||self.hidden||!input.userInteractionEnabled)return;
- if(!self.editingKey){for(UIWindow *w in self.windowScene.windows)if(w.isKeyWindow&&w!=self&&!w.hidden){self.previousKey=w;break;}}
- self.editingKey=YES;self.inputTarget=input;NSUInteger generation=++self.inputGeneration;
-if(!self.isKeyWindow){
-    [self makeKeyWindow];
+
+- (BOOL)canBecomeKeyWindow {
+    return self.editingKey;
 }
 
-if(retry && input.isFirstResponder){
-    [input resignFirstResponder];
+- (void)restoreMenuLevels {
+    for (UIWindow *w in self.menuLevels) {
+        NSNumber *level = [self.menuLevels objectForKey:w];
+        if (level && w.windowLevel == self.windowLevel + 1) {
+            w.windowLevel = level.doubleValue;
+        }
+    }
+    [self.menuLevels removeAllObjects];
 }
 
-BOOL success = [input becomeFirstResponder];
+- (void)restoreInputKey {
+    if (!self.editingKey) return;
 
-if(success){
-    [input reloadInputViews];
+    self.inputGeneration++;
+    self.inputRetrying = NO;
+
+    [self restoreMenuLevels];
+
+    UIView *input = self.inputTarget;
+    if (input.isFirstResponder) {
+        [input resignFirstResponder];
+    }
+
+    self.inputTarget = nil;
+
+    if (self.inputLevelAdjusted) {
+        self.windowLevel = self.inputSavedWindowLevel;
+        self.inputLevelAdjusted = NO;
+    }
+
+    self.editingKey = NO;
+
+    UIWindow *previous = self.previousKey;
+    self.previousKey = nil;
+
+    if (self.isKeyWindow) {
+        [self resignKeyWindow];
+
+        if (previous && !previous.hidden &&
+            previous.windowScene == self.windowScene) {
+            [previous makeKeyWindow];
+        }
+    }
+
+    MangoDiagEvent(@"键盘焦点",
+                   @"编辑会话结束 · 已恢复窗口层级及焦点");
 }
+
+- (void)acquireInput:(UIView *)input retry:(BOOL)retry {
+    if (!input || input.window != self ||
+        self.hidden || !input.userInteractionEnabled) return;
+
+    if (!self.editingKey) {
+        for (UIWindow *w in self.windowScene.windows) {
+            if (w.isKeyWindow && w != self && !w.hidden) {
+                self.previousKey = w;
+                break;
+            }
+        }
+    }
+
+    self.editingKey = YES;
+    self.inputTarget = input;
+    NSUInteger generation = ++self.inputGeneration;
+
+    if (!self.inputLevelAdjusted) {
+        [self restoreMenuLevels];
+        self.inputSavedWindowLevel = self.windowLevel;
+        self.inputLevelAdjusted = YES;
+        self.windowLevel = UIWindowLevelNormal + 1.0;
+
+        MangoDiagEvent(@"键盘层级",
+            [NSString stringWithFormat:
+                @"进入编辑 · 原层级=%.0f · 当前层级=%.0f",
+                self.inputSavedWindowLevel,
+                self.windowLevel]);
+    }
+
+    if (!self.isKeyWindow) {
+        [self makeKeyWindow];
+    }
+
+    if (retry && input.isFirstResponder) {
+        [input resignFirstResponder];
+    }
+
+    BOOL success = [input becomeFirstResponder];
+
+    if (success) {
+        [input reloadInputViews];
+    }
  MangoDiagEvent(@"键盘焦点",[NSString stringWithFormat:@"%@ key=%d first=%d result=%d retry=%d scene=%ld · %@",NSStringFromClass(input.class),self.isKeyWindow,input.isFirstResponder,success,retry,(long)self.windowScene.activationState,MangoDiagWindow(self)]);
  __weak typeof(self) weakSelf=self;__weak UIView *weakInput=input;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
