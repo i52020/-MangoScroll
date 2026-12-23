@@ -5847,7 +5847,7 @@ static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),
         [self restoreMenuLevels];
         self.inputSavedWindowLevel = self.windowLevel;
         self.inputLevelAdjusted = YES;
-        self.windowLevel = UIWindowLevelNormal + 1.0;
+self.windowLevel = self.inputSavedWindowLevel;
 
         MangoDiagEvent(@"键盘层级",
             [NSString stringWithFormat:
@@ -5940,7 +5940,7 @@ static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),
             [self restoreMenuLevels];
             self.inputSavedWindowLevel = self.windowLevel;
             self.inputLevelAdjusted = YES;
-            self.windowLevel = UIWindowLevelNormal + 1.0;
+self.windowLevel = self.inputSavedWindowLevel;
         }
 
         if (!self.isKeyWindow) {
