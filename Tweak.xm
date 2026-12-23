@@ -5462,37 +5462,229 @@ static UIView *MangoCredits(void){
 @end
 
 static UIButton *MangoPanelCountdown(UIViewController *owner,BOOL (^home)(void),void (^close)(void)){
- UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.translatesAutoresizingMaskIntoConstraints=NO;b.backgroundColor=[UIColor colorWithRed:1 green:.83 blue:.91 alpha:.92];b.layer.cornerRadius=13;b.layer.borderWidth=.7;b.layer.borderColor=UIColor.whiteColor.CGColor;b.tintColor=[UIColor colorWithRed:.65 green:.20 blue:.42 alpha:1];b.titleLabel.font=[UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightSemibold];b.accessibilityLabel=@"控制面板自动关闭倒计时";[b.widthAnchor constraintEqualToConstant:58].active=YES;[b.heightAnchor constraintEqualToConstant:26].active=YES;
- NSMutableDictionary *state=[@{@"last":@(CACurrentMediaTime()),@"held":[NSHashTable weakObjectsHashTable]} mutableCopy];objc_setAssociatedObject(owner.view,&MangoPanelTouchKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
- __weak UIViewController *weakOwner=owner;__weak UIButton *weakButton=b;
- __block NSInteger setting=-1;__block double remaining=0,previous=CACurrentMediaTime();__block BOOL wasHome=NO,wasPaused=NO,expired=NO;
- void (^setSeconds)(NSInteger)=^(NSInteger seconds){[[MangoCareStore shared] setInteger:seconds forKey:@"MangoPanelCloseSeconds"];setting=-1;expired=NO;MangoDiagEvent(@"面板倒计时",[NSString stringWithFormat:@"配置 %ld秒",(long)seconds]);};
- [b addAction:[UIAction actionWithHandler:^(UIAction *a){
-  UIViewController *vc=weakOwner;if(!vc||vc.presentedViewController)return;
-  MangoGlassSheet *menu=[MangoGlassSheet alertControllerWithTitle:@"自动关闭控制面板" message:@"仅在控制面板首页空闲时计时" preferredStyle:UIAlertControllerStyleAlert];
-  NSInteger chosen=[[MangoCareStore shared] integerForKey:@"MangoPanelCloseSeconds"];menu.compactChoices=YES;for(NSNumber *n in @[@0,@5,@10,@15,@30,@60]){NSInteger value=n.integerValue;NSString *name=value?[NSString stringWithFormat:@"%ld 秒",(long)value]:@"关闭";[menu addAction:[MangoGlassAction actionWithTitle:chosen==value?[NSString stringWithFormat:@"✓ %@",name]:name style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){setSeconds(value);}]];}
-  [menu addAction:[MangoGlassAction actionWithTitle:@"自定义" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *x){dispatch_async(dispatch_get_main_queue(),^{
-   UIViewController *v=weakOwner;if(!v)return;MangoGlassSheet *custom=[MangoGlassSheet alertControllerWithTitle:@"自定义关闭时间" message:@"输入 1–3600 秒" preferredStyle:UIAlertControllerStyleAlert];
-   [custom addTextFieldWithConfigurationHandler:^(UITextField *field){field.keyboardType=UIKeyboardTypeNumberPad;field.placeholder=@"秒";}];
-   __weak MangoGlassSheet *wc=custom;[custom addAction:[MangoGlassAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(MangoGlassAction *y){NSInteger value=wc.textFields.firstObject.text.integerValue;if(value>=1&&value<=3600)setSeconds(value);}]];[custom addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[v presentViewController:custom animated:YES completion:nil];
-  });}]];[menu addAction:[MangoGlassAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[vc presentViewController:menu animated:YES completion:nil];
- }] forControlEvents:UIControlEventTouchUpInside];
- NSTimer *timer=[NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *t){
-  UIViewController *vc=weakOwner;UIButton *button=weakButton;if(!vc||!button){[t invalidate];return;}
-  double now=CACurrentMediaTime(),dt=MAX(0,MIN(.5,now-previous));previous=now;
-  NSInteger value=MAX(0,MIN(3600,[[MangoCareStore shared] integerForKey:@"MangoPanelCloseSeconds"]));
-  BOOL homepage=home();button.hidden=!homepage||vc.presentedViewController!=nil;BOOL visible=vc.viewIfLoaded.window&&!vc.viewIfLoaded.window.hidden;
-  BOOL eligible=homepage&&visible&&!vc.presentedViewController&&!vc.isBeingDismissed&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen;
-  if(setting!=value||(!wasHome&&homepage)){setting=value;remaining=value;expired=NO;if(value)MangoDiagEvent(@"面板倒计时",@"首页计时开始");}
-  wasHome=homepage;
-  BOOL paused=!eligible||[(NSHashTable *)state[@"held"] count]>0||now-[state[@"last"] doubleValue]<.7;
-  if(value&&paused!=wasPaused)MangoDiagEvent(@"面板倒计时",paused?@"暂停":@"恢复");wasPaused=paused;
-  if(value&&!paused&&!expired)remaining=MAX(0,remaining-dt);
-  NSString *title=!value?@"关·OFF":paused?@"关 Ⅱ":[NSString stringWithFormat:@"关 %ld秒",(long)ceil(remaining)];
-  if(![button.currentTitle isEqual:title])[button setTitle:title forState:UIControlStateNormal];
-  if(value&&!paused&&!expired&&remaining<=0){expired=YES;MangoDiagEvent(@"面板倒计时",@"到期关闭首页");close();[t invalidate];}
- }];[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
- [b setTitle:@"关·OFF" forState:UIControlStateNormal];return b;
+
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
+    b.translatesAutoresizingMaskIntoConstraints=NO;
+    b.backgroundColor=[UIColor colorWithRed:1 green:.83 blue:.91 alpha:.92];
+    b.layer.cornerRadius=13;
+    b.layer.borderWidth=.7;
+    b.layer.borderColor=UIColor.whiteColor.CGColor;
+    b.tintColor=[UIColor colorWithRed:.65 green:.20 blue:.42 alpha:1];
+    b.titleLabel.font=[UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightSemibold];
+    b.accessibilityLabel=@"控制面板自动关闭倒计时";
+
+    [b.widthAnchor constraintEqualToConstant:58].active=YES;
+    [b.heightAnchor constraintEqualToConstant:26].active=YES;
+
+    NSMutableDictionary *state=[@{
+        @"last":@(CACurrentMediaTime()-1.0),
+        @"held":[NSHashTable weakObjectsHashTable]
+    } mutableCopy];
+
+    objc_setAssociatedObject(owner.view,&MangoPanelTouchKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    __weak UIViewController *weakOwner=owner;
+    __weak UIButton *weakButton=b;
+
+    __block NSInteger setting=-1;
+    __block double remaining=0;
+    __block double previous=CACurrentMediaTime();
+
+    __block BOOL wasHome=NO;
+    __block BOOL wasPaused=NO;
+    __block BOOL expired=NO;
+
+    void (^setSeconds)(NSInteger)=^(NSInteger seconds){
+
+        [[MangoCareStore shared] setInteger:seconds forKey:@"MangoPanelCloseSeconds"];
+
+        setting=-1;
+        expired=NO;
+
+        MangoDiagEvent(@"面板倒计时",
+            [NSString stringWithFormat:@"配置 %ld秒",(long)seconds]);
+    };
+
+    [b addAction:[UIAction actionWithHandler:^(UIAction *a){
+
+        UIViewController *vc=weakOwner;
+
+        if(!vc||vc.presentedViewController)return;
+
+        MangoGlassSheet *menu=[MangoGlassSheet
+            alertControllerWithTitle:@"自动关闭控制面板"
+            message:@"仅在控制面板首页空闲时计时"
+            preferredStyle:UIAlertControllerStyleAlert];
+
+        NSInteger chosen=[[MangoCareStore shared]
+            integerForKey:@"MangoPanelCloseSeconds"];
+
+        menu.compactChoices=YES;
+
+        for(NSNumber *n in @[@0,@5,@10,@15,@30,@60]){
+
+            NSInteger value=n.integerValue;
+
+            NSString *name=value
+                ?[NSString stringWithFormat:@"%ld 秒",(long)value]
+                :@"关闭";
+
+            [menu addAction:[MangoGlassAction
+                actionWithTitle:chosen==value
+                    ?[NSString stringWithFormat:@"✓ %@",name]
+                    :name
+                style:UIAlertActionStyleDefault
+                handler:^(MangoGlassAction *x){
+                    setSeconds(value);
+                }]];
+        }
+
+        [menu addAction:[MangoGlassAction
+            actionWithTitle:@"自定义"
+            style:UIAlertActionStyleDefault
+            handler:^(MangoGlassAction *x){
+
+                dispatch_async(dispatch_get_main_queue(),^{
+
+                    UIViewController *v=weakOwner;
+                    if(!v)return;
+
+                    MangoGlassSheet *custom=[MangoGlassSheet
+                        alertControllerWithTitle:@"自定义关闭时间"
+                        message:@"输入 1–3600 秒"
+                        preferredStyle:UIAlertControllerStyleAlert];
+
+                    [custom addTextFieldWithConfigurationHandler:^(UITextField *field){
+                        field.keyboardType=UIKeyboardTypeNumberPad;
+                        field.placeholder=@"秒";
+                    }];
+
+                    __weak MangoGlassSheet *wc=custom;
+
+                    [custom addAction:[MangoGlassAction
+                        actionWithTitle:@"确定"
+                        style:UIAlertActionStyleDefault
+                        handler:^(MangoGlassAction *y){
+
+                            NSInteger value=wc.textFields.firstObject.text.integerValue;
+
+                            if(value>=1&&value<=3600){
+                                setSeconds(value);
+                            }
+                        }]];
+
+                    [custom addAction:[MangoGlassAction
+                        actionWithTitle:@"取消"
+                        style:UIAlertActionStyleCancel
+                        handler:nil]];
+
+                    [v presentViewController:custom animated:YES completion:nil];
+                });
+            }]];
+
+        [menu addAction:[MangoGlassAction
+            actionWithTitle:@"取消"
+            style:UIAlertActionStyleCancel
+            handler:nil]];
+
+        [vc presentViewController:menu animated:YES completion:nil];
+
+    }] forControlEvents:UIControlEventTouchUpInside];
+
+    NSTimer *timer=[NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *t){
+
+        UIViewController *vc=weakOwner;
+        UIButton *button=weakButton;
+
+        if(!vc||!button){
+            [t invalidate];
+            return;
+        }
+
+        double now=CACurrentMediaTime();
+        double dt=MAX(0,MIN(.5,now-previous));
+
+        previous=now;
+
+        NSInteger value=MAX(0,MIN(3600,
+            [[MangoCareStore shared] integerForKey:@"MangoPanelCloseSeconds"]));
+
+        BOOL homepage=home();
+
+        button.hidden=!homepage||vc.presentedViewController!=nil;
+
+        BOOL visible=vc.viewIfLoaded.window&&!vc.viewIfLoaded.window.hidden;
+
+        BOOL eligible=homepage
+            &&visible
+            &&!vc.presentedViewController
+            &&!vc.isBeingDismissed
+            &&!mangoMemoPreviewOpen
+            &&!mangoMemoFileShareOpen;
+
+        if(setting!=value||(!wasHome&&homepage)){
+
+            setting=value;
+            remaining=value;
+            expired=NO;
+            dt=0;
+
+            if(value&&homepage){
+                MangoDiagEvent(@"面板倒计时",@"首页计时开始");
+            }
+        }
+
+        wasHome=homepage;
+
+        BOOL paused=!eligible
+            ||[(NSHashTable *)state[@"held"] count]>0
+            ||now-[state[@"last"] doubleValue]<.7;
+
+        if(value&&paused!=wasPaused){
+
+            MangoDiagEvent(@"面板倒计时",
+                paused?@"暂停":@"恢复");
+        }
+
+        wasPaused=paused;
+
+        if(value&&!paused&&!expired){
+            remaining=MAX(0,remaining-dt);
+        }
+
+        NSString *title=!value
+            ?@"关·OFF"
+            :[NSString stringWithFormat:@"关 %ld秒",(long)ceil(remaining)];
+
+        if(![button.currentTitle isEqual:title]){
+            [button setTitle:title forState:UIControlStateNormal];
+        }
+
+        if(value&&!paused&&!expired&&remaining<=0){
+
+            expired=YES;
+
+            MangoDiagEvent(@"面板倒计时",@"到期关闭首页");
+
+            close();
+
+            [t invalidate];
+        }
+
+    }];
+
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+
+    NSInteger initialSeconds=MAX(0,MIN(3600,
+        [[MangoCareStore shared] integerForKey:@"MangoPanelCloseSeconds"]));
+
+    NSString *initialTitle=initialSeconds>0
+        ?[NSString stringWithFormat:@"关 %ld秒",(long)initialSeconds]
+        :@"关·OFF";
+
+    [b setTitle:initialTitle forState:UIControlStateNormal];
+
+    return b;
 }
 
 @interface MangoVideoControlWindow : UIWindow
