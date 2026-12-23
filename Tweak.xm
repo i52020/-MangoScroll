@@ -7252,7 +7252,18 @@ static void MangoInstallTT(void){
 %end
 %ctor{
  NSString *bid=NSBundle.mainBundle.bundleIdentifier;
- if(!bid||(!MangoDesktopProcess()&&(![NSBundle.mainBundle.bundlePath.pathExtension.lowercaseString isEqualToString:@"app"]||!NSClassFromString(@"UIApplication"))))return;
+
+ if (!bid.length) return;
+
+ if ([bid isEqualToString:@"com.apple.InputUI"]) {
+     return;
+ }
+
+ if (!MangoDesktopProcess() &&
+     (![NSBundle.mainBundle.bundlePath.pathExtension.lowercaseString isEqualToString:@"app"] ||
+      !NSClassFromString(@"UIApplication"))) {
+     return;
+ }
  if(MangoDesktopProcess()){MangoInstallNoticeStart();%init(MangoDesktopPulse);}
  if(!MangoDesktopProcess()){
   driver=[MangoScrollDriver new]; %init; if(MangoShareFeatureEnabled&&MangoDouyin()){ %init(MangoShareGesture); } MangoInstallTT();MangoInstallAWE();
