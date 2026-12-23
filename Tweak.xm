@@ -6940,63 +6940,6 @@ static BOOL MangoRectValid(CGRect r){
  CFTimeInterval now=CACurrentMediaTime();if(now-self.panelRequestAt<.35)return;self.panelRequestAt=now;
  UIWindow *w=self.desktopWindow;if(!w.windowScene)return;
  NSString *front=MangoGlobalBackTarget();BOOL app=MangoReturnApp(front)&&!MangoSwitcherVisible();
-// Native keyboard isolation test
-if (!app) {
-    UIWindow *systemWindow = nil;
-
-    for (UIWindow *candidate in w.windowScene.windows) {
-        if (candidate.hidden ||
-            !candidate.rootViewController) continue;
-
-        if ([NSStringFromClass(candidate.class)
-                isEqualToString:@"SBHomeScreenWindow"]) {
-            systemWindow = candidate;
-            break;
-        }
-    }
-
-    UIViewController *presenter =
-        systemWindow.rootViewController;
-
-    while (presenter.presentedViewController) {
-        presenter = presenter.presentedViewController;
-    }
-
-    if (presenter &&
-        presenter.viewIfLoaded.window == systemWindow &&
-        !presenter.isBeingDismissed) {
-
-        UIAlertController *test =
-            [UIAlertController
-                alertControllerWithTitle:@"原生键盘测试"
-                message:@"请点击输入框，检查系统键盘是否弹出。"
-                preferredStyle:UIAlertControllerStyleAlert];
-
-        [test addTextFieldWithConfigurationHandler:
-            ^(UITextField *field) {
-                field.placeholder = @"请输入测试文字";
-                field.keyboardType = UIKeyboardTypeDefault;
-            }];
-
-        [test addAction:
-            [UIAlertAction
-                actionWithTitle:@"结束测试"
-                style:UIAlertActionStyleCancel
-                handler:nil]];
-
-        [presenter presentViewController:test
-            animated:YES
-            completion:^{
-                MangoDiagEvent(@"键盘隔离测试",
-                    @"T1 系统桌面窗口原生输入框已显示");
-            }];
-
-        return;
-    }
-
-    MangoDiagEvent(@"键盘隔离测试",
-        @"T1 未找到可用系统桌面控制器");
-}
  MangoVideoControlWindow *host=[[MangoVideoControlWindow alloc]initWithWindowScene:w.windowScene];host.frame=w.windowScene.coordinateSpace.bounds;host.backgroundColor=UIColor.clearColor;host.windowLevel=UIWindowLevelStatusBar+4;
  mangoVideoControlHost=host;mangoVideoControlWindow=host;mangoVideoControlSource=w;
  UIViewController *root;
