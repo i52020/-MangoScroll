@@ -5050,7 +5050,76 @@ static void MangoReturnObserveEvent(UIEvent *event){
  if(event.type!=UIEventTypeTouches)return;
  for(UITouch *t in event.allTouches)if(t.phase==UITouchPhaseBegan&&t.window){MangoPublishSplitFocus(t.window,YES);break;}
 }
-static BOOL MangoExternalSplitVisible(void){for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){if(![scene isKindOfClass:UIWindowScene.class])continue;for(UIWindow *w in ((UIWindowScene *)scene).windows)if(!w.hidden&&w.alpha>.05&&[NSStringFromClass(w.class) isEqual:@"XMFloatingWindow"]&&w.rootViewController&&CGRectIntersectsRect([w convertRect:w.bounds toCoordinateSpace:w.screen.coordinateSpace],w.screen.coordinateSpace.bounds))return YES;}return NO;}
+static BOOL MangoExternalSplitVisible(void){
+
+    BOOL visible=NO;
+    NSMutableArray<NSString *> *details=[NSMutableArray new];
+
+    for(UIScene *scene in
+        UIApplication.sharedApplication.connectedScenes){
+
+        if(![scene isKindOfClass:UIWindowScene.class])
+            continue;
+
+        for(UIWindow *w in ((UIWindowScene *)scene).windows){
+
+            if(![NSStringFromClass(w.class)
+                isEqualToString:@"XMFloatingWindow"])
+                continue;
+
+            if(!w.screen)continue;
+
+            CGRect screen=w.screen.coordinateSpace.bounds;
+
+            CGRect actual=[w convertRect:w.bounds
+                toCoordinateSpace:w.screen.coordinateSpace];
+
+            CGRect intersection=CGRectIntersection(actual,screen);
+
+            BOOL shown=!w.hidden&&
+                w.alpha>.05&&
+                w.rootViewController&&
+                !CGRectIsNull(intersection)&&
+                !CGRectIsEmpty(intersection);
+
+            if(shown)visible=YES;
+
+            NSString *controller=w.rootViewController
+                ?NSStringFromClass(w.rootViewController.class)
+                :@"无";
+
+            [details addObject:[NSString stringWithFormat:
+                @"宿主#%@ · hidden=%d · alpha=%.2f · "
+                @"level=%.0f · frame=%@ · "
+                @"可见区域=%@ · controller=%@ · "
+                @"scene=%ld · visible=%d",
+                MangoDiagID(w),
+                w.hidden,
+                w.alpha,
+                w.windowLevel,
+                NSStringFromCGRect(actual),
+                NSStringFromCGRect(intersection),
+                controller,
+                (long)scene.activationState,
+                shown]];
+        }
+    }
+
+    static NSString *lastDetails=nil;
+
+    NSString *currentDetails=details.count
+        ?[details componentsJoinedByString:@"\n"]
+        :@"未发现分屏宿主";
+
+    if(![lastDetails isEqualToString:currentDetails]){
+
+        lastDetails=[currentDetails copy];
+
+        MangoDiagEvent(@"分屏诊断",currentDetails);
+    }
+
+    return visible;
+}
 static NSString *mangoReturnSystemFront;
 static CFTimeInterval mangoReturnFrontChangedAt;
 static void MangoReturnTrackFront(NSString *front){
