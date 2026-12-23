@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mangoscroll-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   prepare:
     name: Validate 43 existing offline photographs
@@ -15,10 +19,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Validate existing offline assets (no new images)
         run: python3 tools/prepare_memo_photos.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: MangoScroll-offline-photos
           path: layout/Library/Application Support/MangoScroll/Backgrounds/
@@ -39,9 +43,17 @@ jobs:
             theos_repo: roothide/theos
             architecture: iphoneos-arm64e
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Cache Theos and SDKs
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/theos
+            ${{ runner.temp }}/theos-sdks
+          key: mangoscroll-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.scheme }}
+
       - name: Install toolchain
         env:
           THEOS_REPO: ${{ matrix.theos_repo }}
@@ -50,13 +62,21 @@ jobs:
           brew install ldid dpkg make
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           export THEOS="$RUNNER_TEMP/theos"
-          git clone --recursive "https://github.com/$THEOS_REPO.git" "$THEOS"
-          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+
+          if [ ! -d "$THEOS/.git" ]; then
+            git clone --recursive "https://github.com/$THEOS_REPO.git" "$THEOS"
+          fi
+
+          if [ ! -d "$RUNNER_TEMP/theos-sdks/.git" ]; then
+            git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+          fi
+
           mkdir -p "$THEOS/sdks"
           for sdk in "$RUNNER_TEMP/theos-sdks/"*.sdk; do
             [ -d "$sdk" ] || continue
-            ln -s "$sdk" "$THEOS/sdks/$(basename "$sdk")"
+            ln -sfn "$sdk" "$THEOS/sdks/$(basename "$sdk")"
           done
+
           test -f "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/Preferences.framework/Preferences.tbd"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           xcodebuild -version
@@ -70,7 +90,7 @@ jobs:
             sips -s format png -z "$1" "$1" prefs/Resources/MangoScrollIcon.jpg --out "prefs/Resources/$2" >/dev/null
             cp "prefs/Resources/$2" "$dest/$2"
           done
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: MangoScroll-offline-photos
           path: layout/Library/Application Support/MangoScroll/Backgrounds
@@ -109,13 +129,16 @@ jobs:
           test -x "$scripts/postrm"
           sh -n "$scripts/postinst"
           sh -n "$scripts/postrm"
-                    grep -F '2.0.24' "$scripts/postinst"
+          expected_version="$(awk '$1 == "Version:" {print $2; exit}' control)"
+          test -n "$expected_version"
+          grep -F "$expected_version" "$scripts/postinst"
           test "$(dpkg-deb -f "$deb" Package)" = com.mango.scroll
           test "$(dpkg-deb -f "$deb" Name)" = "芒果自动滑动"
           test "$(dpkg-deb -f "$deb" Description)" = "Mango 为大家开发了芒果自动滑动的插件，支持 iOS16 及以上系统"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
-          test "$version" = "2.0.24"
+          test "$version" = "$expected_version"
+          echo "MANGO_VERSION=$version" >> "$GITHUB_ENV"
           dpkg-deb -c "$deb"
           dpkg-deb -c "$deb" | grep -F "Library/libSandy/com.mango.scroll.carememo.plist"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
@@ -131,8 +154,9 @@ jobs:
           test "$(dpkg-deb -f "$deb" Author)" = Mango
           find "$RUNNER_TEMP/package" -name MangoScrollIcon.jpg -print | grep .
           shasum -a 256 "$deb"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: MangoScroll-2.0.24-${{ matrix.scheme }}
+          name: MangoScroll-${{ env.MANGO_VERSION }}-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
+          compression-level: 0
