@@ -6938,7 +6938,33 @@ static BOOL MangoRectValid(CGRect r){
  if(mangoVideoControlHost){MangoDiagEvent(@"控制面板",@"已有全局面板，保持当前页面");return;}
  if(mangoManagerActive||mangoManagerPhase!=0){MangoDiagEvent(@"防重入",@"备忘录管理器活动");return;}
  CFTimeInterval now=CACurrentMediaTime();if(now-self.panelRequestAt<.35)return;self.panelRequestAt=now;
- UIWindow *w=self.desktopWindow;if(!w.windowScene)return;
+ UIWindow *w = self.desktopWindow;
+for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class] ||
+        scene.activationState != UISceneActivationStateForegroundActive) {
+        continue;
+    }
+
+    for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+        if (candidate.hidden || candidate.alpha < .01 ||
+            !candidate.rootViewController) {
+            continue;
+        }
+
+        if ([NSStringFromClass(candidate.class)
+             isEqualToString:@"SBHomeScreenWindow"]) {
+            w = candidate;
+            break;
+        }
+    }
+
+    if ([NSStringFromClass(w.class)
+         isEqualToString:@"SBHomeScreenWindow"]) {
+        break;
+    }
+}
+
+if (!w.windowScene) return;
  NSString *front=MangoGlobalBackTarget();BOOL app=MangoReturnApp(front)&&!MangoSwitcherVisible();
  MangoVideoControlWindow *host=[[MangoVideoControlWindow alloc]initWithWindowScene:w.windowScene];host.frame=w.windowScene.coordinateSpace.bounds;host.backgroundColor=UIColor.clearColor;host.windowLevel=UIWindowLevelStatusBar+4;
  mangoVideoControlHost=host;mangoVideoControlWindow=host;mangoVideoControlSource=w;
