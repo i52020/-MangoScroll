@@ -294,9 +294,60 @@ static char MangoMemoMediaPreviewKey;
  __weak UIImageView *wi=iv;dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{UIImage *image=MangoMemoMediaThumb(a,photo);dispatch_async(dispatch_get_main_queue(),^{wi.image=image?:[UIImage systemImageNamed:video?@"play.rectangle":@"photo"];});});
 }
 - (UIButton *)memoThemeTile:(NSInteger)theme{
- NSArray *names=[@[@"经典",@"手账",@"画廊",@"星海",@"秘境"] arrayByAddingObjectsFromArray:MangoMagicNames(NO)];
- UIButton *b=[self miniatureStyle:theme name:names[theme] care:NO selected:MangoMemoTheme()==theme];
- __weak typeof(self) ws=self;[b addAction:[UIAction actionWithHandler:^(UIAction *x){[[MangoCareStore shared] setInteger:theme forKey:@"MangoMemoTheme"];[ws render];}] forControlEvents:UIControlEventTouchUpInside];[b addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(previewMemoTheme:)]];return b;
+    NSArray *names=[@[@"经典",@"手账",@"画廊",@"星海",@"秘境"] arrayByAddingObjectsFromArray:MangoMagicNames(NO)];
+
+    UIButton *b=[self miniatureStyle:theme
+                               name:names[theme]
+                               care:NO
+                           selected:MangoMemoTheme()==theme];
+
+    __weak typeof(self) ws=self;
+
+    [b addAction:[UIAction actionWithHandler:^(UIAction *x){
+        if(!ws)return;
+
+        NSInteger oldTheme=MangoMemoTheme();
+        if(oldTheme==theme)return;
+
+        [[MangoCareStore shared] setInteger:theme
+                                   forKey:@"MangoMemoTheme"];
+
+        [UIView performWithoutAnimation:^{
+            for(UIView *row in [ws.stack.arrangedSubviews copy]){
+                if(![row isKindOfClass:UIStackView.class])continue;
+
+                UIStackView *styleRow=(UIStackView *)row;
+
+                if(styleRow.arrangedSubviews.count!=5)continue;
+
+                for(UIView *item in [styleRow.arrangedSubviews copy]){
+                    if(![item isKindOfClass:UIButton.class])continue;
+
+                    NSInteger index=item.tag;
+
+                    if(index<0 || index>=(NSInteger)names.count)continue;
+                    if(index!=oldTheme && index!=theme)continue;
+                    if(![item.accessibilityLabel isEqualToString:names[index]])continue;
+
+                    NSUInteger position=[styleRow.arrangedSubviews indexOfObject:item];
+
+                    if(position==NSNotFound)continue;
+
+                    UIButton *replacement=[ws memoThemeTile:index];
+
+                    [styleRow removeArrangedSubview:item];
+                    [item removeFromSuperview];
+                    [styleRow insertArrangedSubview:replacement atIndex:position];
+                }
+            }
+        }];
+    }] forControlEvents:UIControlEventTouchUpInside];
+
+    [b addGestureRecognizer:[[UILongPressGestureRecognizer alloc]
+        initWithTarget:self
+        action:@selector(previewMemoTheme:)]];
+
+    return b;
 }
 - (void)previewMemoTheme:(UILongPressGestureRecognizer *)g{
  if(g.state!=UIGestureRecognizerStateBegan)return;NSInteger theme=MAX(0,MIN(9,g.view.tag));UIViewController *p=[UIViewController new];p.modalPresentationStyle=UIModalPresentationOverFullScreen;p.view.backgroundColor=[UIColor colorWithWhite:0 alpha:.22];UIView *v=[UIView new];v.translatesAutoresizingMaskIntoConstraints=NO;v.backgroundColor=[UIColor colorWithCGColor:(__bridge CGColorRef)MangoMemoThemeColors(theme)[0]];v.layer.cornerRadius=theme==1?12:theme==2?30:22;[p.view addSubview:v];if(theme>=3){CAGradientLayer *g=[CAGradientLayer layer];g.frame=CGRectMake(0,0,218,220);g.colors=MangoMemoThemeColors(theme);g.cornerRadius=22;[v.layer insertSublayer:g atIndex:0];MangoMemoAnimateTheme(g,theme);MangoMemoThemeOrnaments(v,theme,g.frame);}
