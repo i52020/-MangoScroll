@@ -11,7 +11,7 @@ permissions:
 jobs:
   prepare:
     name: Validate 43 existing offline photographs
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
