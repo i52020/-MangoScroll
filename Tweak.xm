@@ -6331,7 +6331,7 @@ static void MangoCloseVideoControl(void){
 }
 - (void)returnFromQuickPage{if(self.editingTimer)[self backFromTimer];else [self close];}
 - (void)backFromTimer{
- self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.panelScrollTrailing.constant=0;self.fixedTitle.text=@"芒果自动滑动";[self.panelScroll setContentOffset:CGPointZero animated:NO];
+self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.panelScrollTrailing.constant=0;self.fixedTitle.text=@"";[self.panelScroll setContentOffset:CGPointZero animated:NO];
  for(UIView *v in self.mainRows)v.hidden=NO;
  [self refreshWatchChoice];[self refreshSlideControls];
  [self.view setNeedsLayout];
@@ -6364,7 +6364,7 @@ static void MangoCloseVideoControl(void){
  UIButton *navClose=[UIButton buttonWithType:UIButtonTypeSystem];[navClose setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];navClose.tintColor=navBack.tintColor;navClose.accessibilityLabel=@"关闭芒果面板";navClose.translatesAutoresizingMaskIntoConstraints=NO;[navClose addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[nav addSubview:navClose];
  __weak typeof(self) countdownOwner=self;UIButton *countdown=MangoPanelCountdown(self,^BOOL{return countdownOwner&&!countdownOwner.editingTimer;},^{[countdownOwner close];});[nav addSubview:countdown];
  [NSLayoutConstraint activateConstraints:@[[countdown.trailingAnchor constraintEqualToAnchor:navClose.leadingAnchor constant:-2],[countdown.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor]]];
- UILabel *navTitle=[self label:@"芒果自动滑动" size:14 bold:YES];navTitle.translatesAutoresizingMaskIntoConstraints=NO;navTitle.numberOfLines=1;[nav addSubview:navTitle];self.fixedTitle=navTitle;
+ UILabel *navTitle=[self label:@"" size:14 bold:YES];navTitle.translatesAutoresizingMaskIntoConstraints=NO;navTitle.numberOfLines=1;[nav addSubview:navTitle];self.fixedTitle=navTitle;
  [NSLayoutConstraint activateConstraints:@[[nav.topAnchor constraintEqualToAnchor:self.glassCard.contentView.topAnchor],[nav.leadingAnchor constraintEqualToAnchor:self.glassCard.contentView.leadingAnchor],[nav.trailingAnchor constraintEqualToAnchor:self.glassCard.contentView.trailingAnchor],[nav.heightAnchor constraintEqualToConstant:46],[navClose.trailingAnchor constraintEqualToAnchor:nav.trailingAnchor constant:-6],[navClose.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navClose.widthAnchor constraintEqualToConstant:44],[navClose.heightAnchor constraintEqualToConstant:44],[navTitle.centerYAnchor constraintEqualToAnchor:nav.centerYAnchor],[navTitle.leadingAnchor constraintEqualToAnchor:nav.leadingAnchor constant:50],[navTitle.trailingAnchor constraintEqualToAnchor:countdown.leadingAnchor constant:-3]]];
  UILabel *icon=[self label:@"🥭" size:32 bold:NO];icon.layer.shadowColor=[UIColor colorWithRed:.55 green:.22 blue:.28 alpha:1].CGColor;icon.layer.shadowOpacity=.32;icon.layer.shadowRadius=4;icon.layer.shadowOffset=CGSizeMake(0,3);MangoFloatAnimation(icon.layer,YES);
  UILabel *title=[self label:@"芒果自动滑动" size:21 bold:YES];
