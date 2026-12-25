@@ -4273,7 +4273,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
   v=feed;
  }
  if(MangoPrivatePlayback(v)){mangoDMVisitedDetail=YES;stop();mangoAWELastStart=@"私信分享视频独立播放页，暂停自动滑动";mangoGestureStatus=mangoAWELastStart;return NO;}
- stop();mangoSlideAdOnly=NO;active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
+ if(MangoDouyin()&&MangoDouyinMode(v)==4&&!MangoFrontMediaOwns(v)){stop();mangoAWELastStart=@"未确认前台媒体容器，禁止启动自动滑动";mangoGestureStatus=mangoAWELastStart;return NO;}stop();mangoSlideAdOnly=NO;active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)||MangoWechatMoments(v)|| (m==4&&MangoChatSurface(v)))m=0;
  if(MangoWechatProcess()&&!axisX){for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;if([n containsString:@"webview"]||[n containsString:@"webscroll"]||[n containsString:@"timeline"]||[n containsString:@"moments"]||[n containsString:@"sns"]){m=0;break;}if([r isKindOfClass:UIWindow.class])break;}}
  if(MangoDouyin()){
@@ -4334,7 +4334,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
 }
 - (void)tick:(CADisplayLink *)s{
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){MangoSuspendForeground();return;}
- if(MangoNativeMenuActive()){stop();return;}
+ if(MangoNativeMenuActive()){stop();return;}if(MangoDouyin()&&mode==4&&active&&s.timestamp>=mangoFrontCheck&&!MangoFrontMediaOwns(active)){MangoBoundaryStop(@"前台媒体容器失效，停止自动滑动");return;}
  static CFTimeInterval lastPolicyCheck=0;if(s.timestamp-lastPolicyCheck>=.12){lastPolicyCheck=s.timestamp;MangoSlideSync();if(!mangoDisplayLink)return;if(!MangoPluginEnabled()||(!MangoOrdinaryAllowed()&&!mangoSlideAdOnly)){stop();return;}}
  if(mangoCustomHost){
   UIView *host=mangoCustomHost;UIWindow *w=host.window;
@@ -5021,7 +5021,7 @@ static void MangoPublishSplitFocus(UIWindow *w,BOOL touched){
  if(!MangoReturnWrite(MangoReturnLiveKey(bid),record)||!MangoReturnWrite(@"focus",record)){MangoDiagEvent(@"小芒返回",@"实际触摸焦点未保存");return;}
  BOOL changed=w!=mangoLastRealTouchWindow||now-mangoLastRealTouchAt>3;
  mangoLastRealTouchWindow=w;mangoLastRealTouchAt=now;mangoReturnFocusID=nonce;
- if(changed)MangoDiagEvent(@"小芒返回",[NSString stringWithFormat:@"实际触摸焦点 %@ · 窗口 %@ · compact=%d",bid,NSStringFromClass(w.class),MangoCompactActiveScene(w)]);
+ if(changed)MangoDiagEvent(@"小芒返回",[NSString stringWithFormat:@"实际触摸焦点 %@ · 窗口 %@ · compact=%d · screen=%@ · scene=%@ · actual=%@ · state=%ld",bid,NSStringFromClass(w.class),MangoCompactActiveScene(w),NSStringFromCGRect(w.screen.coordinateSpace.bounds),NSStringFromCGRect(w.windowScene.coordinateSpace.bounds),NSStringFromCGRect([w convertRect:w.bounds toCoordinateSpace:w.screen.coordinateSpace]),(long)w.windowScene.activationState]);
 }
 static UIWindow *MangoReturnCompactWindow(void){
  if(MangoDesktopProcess())return nil;UIWindow *best=nil;CGFloat area=0;
@@ -5218,7 +5218,7 @@ static UIViewController *MangoBackLeaf(UIWindow *w,UIViewController **modalOut,U
   for(UIViewController *candidate in vc.childViewControllers.reverseObjectEnumerator){UIView *v=candidate.viewIfLoaded;if(MangoBackVisibleView(v,w)){child=candidate;break;}}
   if(child&&child!=vc){vc=child;continue;}break;
  }
- if(modalOut)*modalOut=modal;if(navOut)*navOut=vc.navigationController?:nav;return vc;
+ if(!nav&&vc){for(UIViewController *p=vc;p;p=p.parentViewController){if([p isKindOfClass:UINavigationController.class]){nav=(UINavigationController *)p;break;}if(p.navigationController){nav=p.navigationController;break;}}}if(modalOut)*modalOut=modal;if(navOut)*navOut=vc.navigationController?:nav;return vc;
 }
 static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewController *modal){
  UIView *root=modal.viewIfLoaded?:w;
