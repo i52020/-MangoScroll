@@ -7116,12 +7116,20 @@ static void MangoManualSchedule(void){
 }
 static void MangoBeginTouch(UITouch *t){
  if(mangoFlutterDispatching)return;
+if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
+if(!MangoOrdinaryAllowed()){
+    if(mangoDisplayLink)stop();
+    mangoSlideAdOnly=NO;
+    mangoGestureAllowed=NO;
+    mangoTrackedTouch=nil;
+    mangoManualContinuation=nil;
+    return;
+}
  if(MangoVideoControlOwns(t.window)||MangoVideoControlOwns(t.view.window))return;
  if(t.window){BOOL chrome=NO;for(UIView *v=t.view;v&&v!=t.window;v=v.superview){NSString *n=NSStringFromClass(v.class).lowercaseString;if([v isKindOfClass:UINavigationBar.class]||[n containsString:@"splitheader"]||[n containsString:@"floatingheader"]||[n containsString:@"windowtitlebar"]){chrome=YES;break;}}if(chrome){if(mangoDisplayLink)stop();MangoSlideCancelPending();gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}}
  if(MangoProtectedMediaView(t.view)||MangoProtectedMediaWindow(t.window)||MangoWechatSelectionWindow(t.window)){MangoSlideCancelPending();if(mangoDisplayLink)stop();mangoGestureStatus=@"媒体保护：禁止自动滑动";MangoDiagEvent(@"媒体保护",@"拦截预览/编辑手势");gestureGeneration++;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
  if(MangoEditingSurface(t.view)||MangoEditingWindow(t.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen){if(mangoDisplayLink){MangoSlideFreeze();stop();}MangoSlideCancelPending();mangoGestureStatus=@"文字/编辑保护 · 保持停止";MangoDiagEvent(@"交互保护",@"输入、编辑或附件区域禁止启动");return;}
- if(MangoCareCloseTouch(t)||MangoQuickPanelView(t.view))return;
- if(!MangoOrdinaryAllowed()){if(mangoDisplayLink)stop();mangoSlideAdOnly=NO;mangoGestureAllowed=NO;mangoTrackedTouch=nil;mangoManualContinuation=nil;return;}
+ 
  for(UIView *v=t.view;v;v=v.superview)if([v isKindOfClass:MangoGlassButton.class])return;
  // User interaction always wins over any pending recent-share navigation.
  mangoShareRecentAutoToken=0;
