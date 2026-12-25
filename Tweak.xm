@@ -5365,7 +5365,42 @@ static NSDictionary *MangoGlobalAppConfig(NSString *bid){
 }
 // Resolve the top visible layer before touching an underlying navigation stack.
 static BOOL MangoBackOverlayName(NSString *name){
- name=name.lowercaseString;for(NSString *part in @[@"drawer",@"sidebar",@"sidepanel",@"slidemenu",@"bottomsheet",@"halfscreen",@"commentpanel",@"commentcontainer",@"overlaypanel",@"sheetcontainer",@"actionpanel",@"imagebrowser",@"imagepreview",@"imageviewer",@"photobrowser",@"photopreview",@"photoviewer",@"picturebrowser",@"picturepreview",@"mediapreview",@"videopreview",@"videoplayercontroller",@"attachmentpreview",@"qlpreview",@"documentpreview"])if([name containsString:part])return YES;return NO;
+    if(!name.length)return NO;
+    name=name.lowercaseString;
+
+    NSArray<NSString *> *parts=@[
+        @"drawer",
+        @"sidebar",
+        @"sidepanel",
+        @"slidemenu",
+        @"bottomsheet",
+        @"halfscreen",
+        @"commentpanel",
+        @"commentcontainer",
+        @"overlaypanel",
+        @"sheetcontainer",
+        @"actionpanel",
+        @"imagebrowser",
+        @"imagepreview",
+        @"imageviewer",
+        @"photobrowser",
+        @"photopreview",
+        @"photoviewer",
+        @"picturebrowser",
+        @"picturepreview",
+        @"mediapreview",
+        @"videopreview",
+        @"attachmentpreview",
+        @"qlpreview",
+        @"documentpreview",
+        @"reliablefileimporterpresenter",
+        @"uiactivitycontentviewcontroller"
+    ];
+
+    for(NSString *part in parts){
+        if([name containsString:part])return YES;
+    }
+    return NO;
 }
 static BOOL MangoBackVisibleView(UIView *v,UIWindow *w){
  if(!v||v.window!=w||v.hidden||v.alpha<.05)return NO;
@@ -5413,7 +5448,27 @@ static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewControl
   if(shape&&MangoBackOverlayName(NSStringFromClass(v.class))&&MangoBackHit(v,w,r)){if(!best||[best isDescendantOfView:v])best=v;}
   [q addObjectsFromArray:v.subviews.reverseObjectEnumerator.allObjects];
  }
- if(!best){for(UIViewController *p=leaf;p;p=p.parentViewController){if(MangoBackOverlayName(NSStringFromClass(p.class))&&MangoBackVisibleView(p.viewIfLoaded,w))best=p.viewIfLoaded;if(p==modal)break;}}
+  if(!best){
+  for(UIViewController *p=leaf;p;p=p.parentViewController){
+   UIView *v=p.viewIfLoaded;
+   NSString *name=NSStringFromClass(p.class);
+   if(MangoBackOverlayName(name)&&
+      MangoBackVisibleView(v,w)&&
+      ![p isKindOfClass:UINavigationController.class]&&
+      ![p isKindOfClass:UITabBarController.class]&&
+      ![p isKindOfClass:UISplitViewController.class]){
+    CGRect r=[v convertRect:v.bounds toView:w];
+    BOOL partial=r.size.width<w.bounds.size.width*.94||
+                 r.size.height<w.bounds.size.height*.88;
+    BOOL shape=r.size.width>=100&&r.size.height>=100;
+    if(partial&&shape&&MangoBackHit(v,w,r)){
+     best=v;
+     break;
+    }
+   }
+   if(p==modal)break;
+  }
+ }
  return best;
 }
 static NSInteger MangoBackSemantic(NSString *label,NSString *ident,BOOL overlay){
@@ -5444,19 +5499,92 @@ static BOOL MangoBackActualEditor(UIViewController *vc,UIViewController *modal,U
 }
 static BOOL MangoNativeBack(UIWindow *w){
  if(!MangoReturnWindow(w))return NO;
- for(UIWindow *menu in w.windowScene.windows)if(!menu.hidden&&menu.alpha>.05&&(MangoNativeMenuClass(menu)||MangoNativeMenuClass(menu.rootViewController))){BOOL ok=[menu accessibilityPerformEscape]||[menu.rootViewController accessibilityPerformEscape];MangoDiagEvent(@"小芒返回",ok?@"原生菜单关闭请求":@"原生菜单保护");return ok;}
+  for(UIWindow *menu in w.windowScene.windows){
+  if(menu.hidden||menu.alpha<=.05)continue;
+  UIViewController *root=menu.rootViewController;
+  if(!MangoNativeMenuClass(menu)&&
+     !MangoNativeMenuClass(root))continue;
+  BOOL ok=[menu accessibilityPerformEscape];
+  if(!ok&&root){
+   UIViewController *presented=root.presentedViewController;
+   if(presented&&!presented.isBeingDismissed){
+    ok=[presented accessibilityPerformEscape];
+   }
+   if(!ok)ok=[root accessibilityPerformEscape];
+  }
+  MangoDiagEvent(@"小芒返回",
+   [NSString stringWithFormat:@"原生菜单%@ · window=%@ · root=%@",
+    ok?@"关闭请求":@"安全保护",
+    NSStringFromClass(menu.class),
+    root?NSStringFromClass(root.class):@"无"]);
+  return ok;
+ }
  if(MangoBackKeyboardVisible(w)){BOOL requested=[w endEditing:YES];MangoDiagEvent(@"小芒返回",[NSString stringWithFormat:@"键盘优先 · 已请求收起=%d",requested]);return requested;}
 
  UIViewController *modal=nil;UINavigationController *nav=nil;UIViewController *vc=MangoBackLeaf(w,&modal,&nav);UIView *overlay=MangoBackOverlay(w,vc,modal);
  if(!vc||[vc isKindOfClass:UIAlertController.class]||[modal isKindOfClass:UIAlertController.class]||nav.transitionCoordinator||modal.transitionCoordinator)return NO;
- UIView *scope=overlay?:modal.viewIfLoaded?:w;BOOL layered=overlay!=nil||modal!=nil;BOOL editing=MangoBackActualEditor(vc,modal,overlay);
+   for(UIViewController *p=vc;p;p=p.parentViewController){
+  NSString *name=NSStringFromClass(p.class);
+  if([name isEqualToString:@"_UIContextMenuActionsOnlyViewController"]&&
+     MangoBackVisibleView(p.viewIfLoaded,w)){
+   BOOL ok=[p accessibilityPerformEscape];
+   if(ok){
+    MangoSlideCancelPending();
+    stop();
+   }
+   MangoDiagEvent(@"小芒返回",
+    ok?@"原生上下文菜单关闭请求":@"原生上下文菜单安全保护");
+   return ok;
+  }
+  if(p==modal)break;
+ }
+if(!overlay&&nav.viewControllers.count<=1){
+  for(UIViewController *p=vc;p;p=p.parentViewController){
+   UINavigationController *candidate=
+    [p isKindOfClass:UINavigationController.class]?
+    (UINavigationController *)p:p.navigationController;
+   if(candidate&&
+      candidate.viewControllers.count>1&&
+      !candidate.transitionCoordinator&&
+      MangoBackVisibleView(candidate.viewIfLoaded,w)){
+    UIViewController *top=candidate.topViewController;
+    BOOL contains=NO;
+    for(UIViewController *child=vc;child;child=child.parentViewController){
+     if(child==top){
+      contains=YES;
+      break;
+     }
+     if(child==modal)break;
+    }
+    if(contains){
+     nav=candidate;
+     break;
+    }
+   }
+   if(p==modal)break;
+  }
+ }
+UIView *scope=overlay?:modal.viewIfLoaded?:w;BOOL layered=overlay!=nil||modal!=nil;BOOL editing=MangoBackActualEditor(vc,modal,overlay);
  NSMutableArray<UIControl *> *backs=[NSMutableArray new],*closes=[NSMutableArray new];NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:scope];NSUInteger n=0;
  while(q.count&&n++<1000){UIView *v=q.lastObject;[q removeLastObject];if(!MangoBackVisibleView(v,w)||!v.userInteractionEnabled)continue;
   if([v isKindOfClass:UIControl.class]&&((UIControl *)v).enabled){
    NSString *label=v.accessibilityLabel?:([v isKindOfClass:UIButton.class]?((UIButton *)v).currentTitle:nil);
    NSInteger type=MangoBackSemantic(label,v.accessibilityIdentifier,layered);
    if(!type&&[NSStringFromClass(v.class) isEqual:@"_UIButtonBarButton"]&&[label hasPrefix:@"返回"])type=1;
-   if(!type&&[NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.AppStore"]){NSString *name=NSStringFromClass(v.class).lowercaseString;if([name containsString:@"closebutton"]||[name containsString:@"dismissbutton"])type=2;}
+      if(!type&&nav&&nav.viewControllers.count>1&&
+      !nav.navigationBarHidden&&
+      [v isDescendantOfView:nav.navigationBar]){
+    NSString *identifier=
+     (v.accessibilityIdentifier?:@"").lowercaseString;
+    NSString *className=
+     NSStringFromClass(v.class).lowercaseString;
+    if([className containsString:@"backbutton"]||
+       [identifier isEqualToString:@"backbutton"]||
+       [identifier isEqualToString:@"navigationbackbutton"]){
+     type=1;
+    }
+   }
+if(!type&&[NSBundle.mainBundle.bundleIdentifier isEqual:@"com.apple.AppStore"]){NSString *name=NSStringFromClass(v.class).lowercaseString;if([name containsString:@"closebutton"]||[name containsString:@"dismissbutton"])type=2;}
    CGRect r=[v convertRect:v.bounds toView:w],sr=[scope convertRect:scope.bounds toView:w];BOOL top=CGRectGetMidY(r)<CGRectGetMinY(sr)+MAX(100,w.safeAreaInsets.top+85);
    BOOL leading=CGRectGetMidX(r)<CGRectGetMinX(sr)+sr.size.width*.42,trailing=CGRectGetMidX(r)>CGRectGetMinX(sr)+sr.size.width*.58;
    // Done/Cancel only in navigation/header area, never form-body controls.
@@ -5504,7 +5632,14 @@ static void MangoGlobalReceiveLane(NSString *bid,BOOL back){
  NSDictionary *r=MangoGlobalRead(MangoGlobalCommandKey(bid,back),back);
  static NSMutableDictionary *seen;if(!seen)seen=[NSMutableDictionary new];NSString *nonce=r[@"id"];double age=CACurrentMediaTime()-[r[@"at"] doubleValue];
  if(!nonce.length||![r[@"bid"] isEqual:bid]||age<0||age>(back?1.8:2.5))return;NSDictionary *prior=seen[@(back)];if([prior[@"id"] isEqual:nonce]){if([prior[@"pending"] boolValue])return;NSDictionary *persisted=MangoGlobalRead(MangoGlobalAckKey(bid,back),back);if(![persisted[@"id"] isEqual:nonce])MangoGlobalWrite(MangoGlobalAckKey(bid,back),prior,back);return;}
- NSString *action=r[@"action"];UIWindow *candidate=MangoContentWindow();BOOL foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+  MangoDiagEvent(@"全局通信",
+  [NSString stringWithFormat:
+   @"指令已接收 · action=%@ · id=%@ · age=%.3fs · state=%ld",
+   r[@"action"]?:@"未知",
+   nonce,
+   age,
+   (long)UIApplication.sharedApplication.applicationState]);
+NSString *action=r[@"action"];UIWindow *candidate=MangoContentWindow();BOOL foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  NSDictionary *focus=back?MangoReturnRead(@"focus"):nil;
  BOOL focusMatches=back&&[focus[@"bid"] isEqual:bid]&&[focus[@"id"] isEqual:mangoReturnFocusID]&&MangoReturnWindow(mangoLastRealTouchWindow)&&CACurrentMediaTime()-mangoLastRealTouchAt<30;
  BOOL hostedBack=back&&[r[@"split"] boolValue]&&focusMatches&&[r[@"focus"] isEqual:mangoReturnFocusID];
@@ -7642,7 +7777,36 @@ static void MangoInstallTT(void){
    }];
   }
   if(!MangoDesktopProcess()){
-   int command=-1;notify_register_dispatch(MangoGlobalCommandNotification,&command,dispatch_get_main_queue(),^(int changed){MangoGlobalReceive();});
+   static int command=-1;
+uint32_t commandStatus=notify_register_dispatch(
+ MangoGlobalCommandNotification,
+ &command,
+ dispatch_get_main_queue(),
+ ^(int changed){
+  MangoGlobalReceive();
+ }
+);
+MangoDiagEvent(@"全局通信",
+ [NSString stringWithFormat:@"指令监听%@ · status=%u",
+  commandStatus==NOTIFY_STATUS_OK?@"注册成功":@"注册失败",
+  (unsigned int)commandStatus]);
+NSTimer *commandTimer=[NSTimer
+ timerWithTimeInterval:0.35
+ repeats:YES
+ block:^(NSTimer *t){
+  CFTimeInterval focusAge=CACurrentMediaTime()-mangoLastRealTouchAt;
+BOOL recentFocus=mangoReturnFocusID.length>0&&
+    focusAge>=0&&focusAge<30.0&&
+    MangoReturnWindow(mangoLastRealTouchWindow);
+
+if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive||
+    recentFocus||
+    MangoReturnCompactWindow()){
+   MangoGlobalReceive();
+  }
+ }];
+[NSRunLoop.mainRunLoop addTimer:commandTimer
+ forMode:NSRunLoopCommonModes];
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoGlobalExplicitStart" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;if(w&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive){BOOL started=[driver startFromWindow:w direction:1];NSMutableDictionary *result=n.userInfo[@"result"];if([result isKindOfClass:NSMutableDictionary.class])result[@"ok"]=@(started);MangoDiagEvent(@"启动保护",started?@"全局面板显式启动成功":@"全局面板显式启动未找到有效容器");}}];
   }else{
    int returnAck=-1;notify_register_dispatch(MangoReturnAckNotification,&returnAck,dispatch_get_main_queue(),^(int changed){for(NSString *bid in mangoReturnPending.allKeys.copy){NSString *nonce=mangoReturnPending[bid];NSDictionary *ack=MangoReturnRead(MangoGlobalAckKey(bid,YES));if([ack[@"id"] isEqual:nonce])MangoGlobalCheckAck(bid,@"back",nonce,0);}});
