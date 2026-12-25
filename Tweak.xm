@@ -3974,7 +3974,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 - (void)careTileTap:(UITapGestureRecognizer *)g{
  if(g.state!=UIGestureRecognizerStateRecognized||!self.expanded||self.closing)return;
  NSUInteger idx=[self.cards indexOfObjectIdenticalTo:g.view];if(idx==NSNotFound)return;
- self.focusedIndex=self.focusedIndex==(NSInteger)idx?-1:(NSInteger)idx;self.deadline=CACurrentMediaTime()+5;
+if(self.focusedIndex==(NSInteger)idx){MangoCareTile *card=(MangoCareTile *)g.view;NSString *message=card.body.text;if(!message.length)return;[UIPasteboard generalPasteboard].string=message;[[[UISelectionFeedbackGenerator alloc]init] selectionChanged];self.deadline=CACurrentMediaTime()+5;MangoDiagEvent(@"关心提醒",@"文案已复制");return;}self.focusedIndex=(NSInteger)idx;self.deadline=CACurrentMediaTime()+5;
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();if(reduce)[self layoutCareDeck];else{[self layoutCareDeck];UIView *tile=g.view;CGAffineTransform target=tile.transform;tile.transform=CGAffineTransformScale(target,.94,.94);[[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleSoft] impactOccurred];[UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.76 initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{tile.transform=target;} completion:nil];}
  MangoDiagEvent(@"关心提醒",self.focusedIndex>=0?@"单卡放大":@"返回四宫格");
 }
