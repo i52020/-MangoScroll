@@ -570,8 +570,8 @@ static char MangoMemoMediaPreviewKey;
   BOOL edgeLeft=[d boolForKey:@"MangoEdgeLeft"];UILabel *sideLabel=[self caption:edgeLeft?@"‹ 芒果悬浮 · 左侧":@"芒果悬浮 · 右侧 ›"];sideLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];UISwitch *sideSwitch=[MangoGlassToggle new];sideSwitch.on=edgeLeft;[sideSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];sideSwitch.accessibilityLabel=@"悬浮位置";sideSwitch.accessibilityValue=edgeLeft?@"左侧":@"右侧";__weak UILabel *weakSideLabel=sideLabel;
   [sideSwitch addAction:[UIAction actionWithHandler:^(UIAction *a){UISwitch *sw=(UISwitch *)a.sender;[d setBool:sw.on forKey:@"MangoEdgeLeft"];weakSideLabel.text=sw.on?@"‹ 芒果悬浮 · 左侧":@"芒果悬浮 · 右侧 ›";sw.accessibilityValue=sw.on?@"左侧":@"右侧";MangoDiagEvent(@"芒果悬浮",sw.on?@"设置左侧":@"设置右侧");}] forControlEvents:UIControlEventValueChanged];
   UIStackView *sideRow=[[UIStackView alloc]initWithArrangedSubviews:@[sideLabel,sideSwitch]];sideRow.axis=UILayoutConstraintAxisHorizontal;sideRow.alignment=UIStackViewAlignmentCenter;sideRow.spacing=8;[sideRow.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;[self.stack addArrangedSubview:sideRow];
-  UIButton *slideSettings=[self button:@"◈ 自动滑动与视频设置  ›" selected:NO block:^{[ws go:21];}];slideSettings.enabled=MangoPluginEnabled();slideSettings.alpha=slideSettings.enabled?1:.45;[self.stack addArrangedSubview:slideSettings];
-  [self addButton:@"▧ 系统相册智能翻页  ›" block:^{ws.settingsBid=@"com.apple.mobileslideshow";ws.settingsName=@"照片 · 系统相册";[ws go:22];}];
+  UIButton *slideSettings=[self button:@"◈ 自动滑动  ›" selected:NO block:^{[ws go:21];}];slideSettings.enabled=MangoPluginEnabled();slideSettings.alpha=slideSettings.enabled?1:.45;[self.stack addArrangedSubview:slideSettings];
+  // 系统相册智能翻页入口已移除
   [self addButton:@"♡ 小芒关心你  ›" block:^{[ws go:0];}];
   [self addButton:@"▤ 小芒备忘录  ›" block:^{[ws go:5];}];
   if(!MangoMemoShared())[self.stack addArrangedSubview:[self caption:@"备忘录独立保存已开启；此处管理系统设置内的独立备忘录，其他应用请在各自悬浮面板管理。"]];
