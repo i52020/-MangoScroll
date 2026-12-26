@@ -3929,6 +3929,8 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 @property(nonatomic) CGRect deckCanvas;
 @property(nonatomic) CGRect lastSafe,pendingSafe;
 @property(nonatomic) CFTimeInterval safeChangedAt;
+@property(nonatomic) BOOL geometryHold;
+@property(nonatomic) CFTimeInterval geometryRemaining;
 @property(nonatomic) NSInteger focusedIndex,basePhoto,careStyle;
 @property(nonatomic,copy) NSString *sessionID,*careHeading;
 @property(nonatomic,strong) NSDictionary *careMedia;
@@ -4010,7 +4012,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
 }
 - (NSDictionary *)carePayload{
  NSMutableArray *messages=[NSMutableArray array],*picks=[NSMutableArray array],*positions=[NSMutableArray array];for(MangoCareTile *tile in self.cards){[messages addObject:tile.body.text?:@""];[picks addObject:@(tile.expandedPick)];[positions addObject:@{@"placed":@(tile.deckPlaced),@"x":@(tile.deckPosition.x),@"y":@(tile.deckPosition.y),@"angle":@(tile.deckAngle),@"scale":@(tile.deckScale)}];}
- NSMutableDictionary *d=[@{@"id":self.sessionID?:@"",@"messages":messages,@"picks":picks,@"positions":positions,@"layoutSeed":@(self.layoutSeed),@"heading":self.careHeading?:@"小芒关心你",@"style":@(self.careStyle),@"photo":@(self.basePhoto),@"expanded":@(self.expanded),@"focus":@(self.focusedIndex),@"current":@(self.current),@"remaining":@(MAX(0,MIN(5,self.deadline-CACurrentMediaTime()))),@"hold":@(self.expanded||self.moving),@"stamp":@(CACurrentMediaTime())} mutableCopy];if(self.careMedia)d[@"media"]=self.careMedia;return d;
+ NSMutableDictionary *d=[@{@"id":self.sessionID?:@"",@"messages":messages,@"picks":picks,@"positions":positions,@"layoutSeed":@(self.layoutSeed),@"heading":self.careHeading?:@"小芒关心你",@"style":@(self.careStyle),@"photo":@(self.basePhoto),@"expanded":@(self.expanded),@"focus":@(self.focusedIndex),@"current":@(self.current),@"remaining":@(self.geometryHold?self.geometryRemaining:MAX(0,MIN(5,self.deadline-CACurrentMediaTime()))),@"hold":@(self.expanded||self.moving||self.geometryHold),@"stamp":@(CACurrentMediaTime())} mutableCopy];if(self.careMedia)d[@"media"]=self.careMedia;return d;
 }
 - (void)careTileTap:(UITapGestureRecognizer *)g{
  if(g.state!=UIGestureRecognizerStateRecognized||self.closing)return;
@@ -4208,9 +4210,14 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(self.closing)return;
  if(self.superview&&self.window&&!self.moving){CGRect safe=MangoCareSafe(self.window);CFTimeInterval now=CACurrentMediaTime();
  if(!CGRectEqualToRect(safe,self.pendingSafe)){self.pendingSafe=safe;self.safeChangedAt=now;}
- if(safe.size.width<100||safe.size.height<100){self.hidden=YES;}
- else if((self.hidden||!CGRectEqualToRect(safe,self.lastSafe))&&now-self.safeChangedAt>=.20){
- [UIView performWithoutAnimation:^{[self layoutCareDeck];}];}}
+ if(safe.size.width<100||safe.size.height<100){
+  if(!self.geometryHold){self.geometryHold=YES;self.geometryRemaining=MAX(0,MIN(5,self.deadline-now));MangoDiagEvent(@"横竖屏提醒",@"关心显示空间不足 · 保留剩余倒计时");}
+  self.hidden=YES;
+ }else if((self.hidden||self.geometryHold||!CGRectEqualToRect(safe,self.lastSafe))&&now-self.safeChangedAt>=.20){
+  [UIView performWithoutAnimation:^{[self layoutCareDeck];}];
+  if(self.geometryHold&&!self.hidden){self.deadline=now+self.geometryRemaining;self.geometryHold=NO;MangoDiagEvent(@"横竖屏提醒",@"关心恢复显示 · 继续剩余倒计时");}
+ }}
+ if(self.geometryHold)return;
  if(self.expanded||self.moving||mangoMemoPreviewOpen||mangoMemoFileShareOpen)self.deadline=CACurrentMediaTime()+5;
  NSInteger remaining=(NSInteger)MAX(0,ceil(self.deadline-CACurrentMediaTime()));
  self.clock.text=[NSString stringWithFormat:@"%lds",(long)remaining];for(UILabel *clock in self.clocks)clock.text=self.clock.text;for(MangoCareTile *tile in self.cards){[CATransaction begin];[CATransaction setDisableActions:YES];tile.ring.strokeEnd=MAX(0,MIN(1,(self.deadline-CACurrentMediaTime())/5));[CATransaction commit];}
@@ -5390,6 +5397,7 @@ static NSString *mangoAnonymousWindowID;
 static CFTimeInterval mangoAnonymousSeenAt=0;
 static CFTimeInterval mangoAnonymousLastValidAt=0;
 static BOOL mangoUnresolvedRemoteHost=NO;
+static BOOL MangoUIExternalSplitPresent(void){return mangoExpandedHostCount>0||mangoUnresolvedRemoteHost;}
 static CFTimeInterval mangoLastRemotePresence=0;
 static NSString *mangoReturnSystemFront;
 static CFTimeInterval mangoReturnFrontChangedAt;
@@ -8435,6 +8443,7 @@ static BOOL MangoRectValid(CGRect r){
   NSString *front=MangoCareFront();MangoReturnTrackFront(front);BOOL locked=[front isEqual:@"locked"];
   static NSString *priorFront;if(![priorFront isEqual:front]){priorFront=[front copy];MangoDiagEvent(@"全局窗口",[NSString stringWithFormat:@"界面=%@ · 面板#%@ · 悬浮#%@",switching?@"后台多任务":front,MangoDiagID(mangoVideoControlHost),MangoDiagID(self.button)]);}
   if(mangoVideoControlHost&&mangoVideoControlHost.hidden!=locked)mangoVideoControlHost.hidden=locked;
+  if(!locked){MangoUIWindowSync(mangoVideoControlHost);MangoUIWindowSync(mangoMemoPreviewWindow);}
   if(locked){if(self.desktopWindow)self.desktopWindow.hidden=YES;if(mangoMemoPreviewWindow)mangoMemoPreviewWindow.hidden=YES;return;}
   if(mangoMemoPreviewWindow&&mangoMemoPreviewWindow.hidden)mangoMemoPreviewWindow.hidden=NO;
   if(!self.desktopWindow&&!content.windowScene)return;
@@ -8445,8 +8454,7 @@ static BOOL MangoRectValid(CGRect r){
   if(!show){if(self.desktopWindow)self.desktopWindow.hidden=YES;self.eligible=NO;return;}
   if(!self.eligible){self.eligible=YES;if(!self.button)self.desktopExpanded=NO;}
   if(MangoReadOwner()!=(uint64_t)getpid())MangoClaimOwner();
-  if(mangoVideoControlHost)MangoUIWindowSync(mangoVideoControlHost);
-  if(mangoMemoPreviewWindow)MangoUIWindowSync(mangoMemoPreviewWindow);
+  // Existing global panel and preview synchronized before visibility checks.
  }
  if(!desktop&&MangoOrdinaryAllowed()&&MangoDouyin()&&mangoDMReturnScroll){
  UIView *front=MangoPageView(content);UIScrollView *saved=mangoDMReturnScroll;UIView *savedPage=mangoDMReturnPage;
@@ -9136,7 +9144,7 @@ if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive||
   }
   NSTimer *timer=[NSTimer timerWithTimeInterval:.5 repeats:YES block:^(NSTimer *t){if(MangoDesktopProcess()){static CFTimeInterval lastSplitPoll=0;CFTimeInterval stamp=CACurrentMediaTime();if(stamp-lastSplitPoll>=.5){lastSplitPoll=stamp;(void)MangoGlobalBackTarget();}MangoDiagWatchPulse(MangoVideoControlVisible(),MangoDiagID(mangoVideoControlHost));[mangoVideoControlHost syncInputMenu];if(mangoVideoControlHost.editingKey&&(!mangoVideoControlHost.inputTarget||mangoVideoControlHost.inputTarget.window!=mangoVideoControlHost))[mangoVideoControlHost restoreInputKey];}MangoCareClockPulse();MangoSlideSync();if(!MangoDesktopProcess()){MangoPublishSplitFocus(MangoContentWindow(),NO);MangoReturnPublishCompact();if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive||mangoReturnFocusID.length||MangoReturnCompactWindow()){mangoStoreCacheGeneration++;MangoGlobalReceiveLane(NSBundle.mainBundle.bundleIdentifier,YES);}}MangoInstallTT();MangoInstallAWE();[edge refresh];}];
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
-  [[NSNotificationCenter defaultCenter] addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(MangoDesktopProcess()){MangoUIWindowSync(mangoGlobalReminderWindow);MangoUIWindowSync(mangoVideoControlHost);MangoUIWindowSync(mangoMemoPreviewWindow);}else MangoGlobalReceive();[edge refresh];}];
+  [[NSNotificationCenter defaultCenter] addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(MangoDesktopProcess()){MangoUIWindowSync(mangoGlobalReminderWindow);MangoUIWindowSync(mangoVideoControlHost);MangoUIWindowSync(mangoMemoPreviewWindow);}else{MangoUIWindowSync(mangoMemoPreviewWindow);MangoGlobalReceive();}[edge refresh];}];
   [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
   for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationWillResignActiveNotification,UIApplicationDidEnterBackgroundNotification,UIApplicationWillEnterForegroundNotification,UIWindowDidBecomeKeyNotification,UIWindowDidBecomeVisibleNotification,UISceneDidActivateNotification,UISceneWillDeactivateNotification]){
    [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){

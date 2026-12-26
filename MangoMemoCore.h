@@ -547,6 +547,8 @@ static BOOL MangoMemoSessionSave(NSDictionary *s){return [s writeToFile:MangoMem
 static uint32_t MangoDeckNextSeed(uint32_t previous){uint32_t seed=arc4random();return seed&&seed!=previous?seed:(previous^0x9e3779b9U)?:1U;}
 static CGFloat MangoDeckJitter(uint32_t seed,NSUInteger index,uint32_t salt){uint32_t v=seed^(uint32_t)(index*0x9e3779b9U)^salt*0x85ebca6bU;v^=v>>16;v*=0x7feb352dU;v^=v>>15;v*=0x846ca68bU;v^=v>>16;return (CGFloat)(v&0xffffU)/32767.5-1.0;}
 @interface MangoMemoBanner : UIView <UIGestureRecognizerDelegate>
+@property(nonatomic) NSInteger layoutColumns;
+@property(nonatomic) CGFloat layoutRowPitch;
 @property(nonatomic,strong) NSArray *items;
 @property(nonatomic,strong) NSMutableArray<UIView *> *cards;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *clocks;
@@ -580,7 +582,7 @@ static CGFloat MangoDeckJitter(uint32_t seed,NSUInteger index,uint32_t salt){uin
 @property(nonatomic,strong) NSHashTable<UITouch *> *heldTouches;
 @end
 @implementation MangoMemoBanner
-- (NSDictionary *)memoPayload{return @{@"id":self.sessionID?:@"",@"owner":MangoMemoSessionOwner(),@"items":self.items?:@[],@"theme":@(self.theme),@"layoutSeed":@(self.layoutSeed),@"remaining":@(MAX(0,self.remaining)),@"index":@(self.index),@"expanded":@(self.expanded),@"hold":@(self.expanded||self.heldTouches.count>0||mangoMemoPreviewOpen||mangoMemoFileShareOpen),@"offset":@(self.expandedScroll.contentOffset.y),@"stamp":@(CACurrentMediaTime())};}
+- (NSDictionary *)memoPayload{return @{@"id":self.sessionID?:@"",@"owner":MangoMemoSessionOwner(),@"items":self.items?:@[],@"theme":@(self.theme),@"layoutSeed":@(self.layoutSeed),@"remaining":@(MAX(0,self.remaining)),@"index":@(self.index),@"expanded":@(self.expanded),@"hold":@(self.hidden||self.expanded||self.heldTouches.count>0||mangoMemoPreviewOpen||mangoMemoFileShareOpen),@"offset":@(self.expandedScroll.contentOffset.y),@"stamp":@(CACurrentMediaTime())};}
 - (void)publishMemoSession{if(!self.sessionID.length||self.closing)return;int fd=MangoMemoSessionLock();if(fd<0)return;NSDictionary *s=[NSDictionary dictionaryWithContentsOfFile:MangoMemoSessionPath()];if([s[@"id"] isEqual:self.sessionID]&&[s[@"owner"] isEqual:MangoMemoSessionOwner()])MangoMemoSessionSave([self memoPayload]);MangoMemoSessionUnlock(fd);self.sessionWrite=CACurrentMediaTime();}
 - (void)clearMemoSession{if(!self.sessionID.length)return;int fd=MangoMemoSessionLock();if(fd<0)return;NSDictionary *s=[NSDictionary dictionaryWithContentsOfFile:MangoMemoSessionPath()];if([s[@"id"] isEqual:self.sessionID]&&[s[@"owner"] isEqual:MangoMemoSessionOwner()])[NSFileManager.defaultManager removeItemAtPath:MangoMemoSessionPath() error:nil];MangoMemoSessionUnlock(fd);}
 - (void)close{
@@ -660,27 +662,31 @@ static CGFloat MangoDeckJitter(uint32_t seed,NSUInteger index,uint32_t salt){uin
  if(self.expanded&&n>1){
   self.transform=CGAffineTransformIdentity;CGFloat width=MAX(1,safe.size.width-8),gap=6;
   NSInteger columns=MAX(1,MIN(n,width>=650?4:width>=460?3:width>=250?2:1));gap=12;CGFloat scale=MIN(1.02,MAX(.1,(width-(columns+1)*gap)/(columns*self.width))),cw=self.width*scale,ch=self.height*scale;
-  NSInteger rows=(n+columns-1)/columns;CGFloat available=MAX(80,safe.size.height-16-extra),contentHeight=rows*ch+(rows-1)*gap;
+  NSInteger anchor=0;CGFloat fraction=0;
+  if(self.layoutColumns>0&&self.layoutRowPitch>0&&self.expandedScroll){CGFloat row=MAX(0,self.expandedScroll.contentOffset.y)/self.layoutRowPitch;anchor=(NSInteger)floor(row)*self.layoutColumns;fraction=row-floor(row);}
+  self.layoutColumns=columns;self.layoutRowPitch=ch+gap;
+  NSInteger rows=(n+columns-1)/columns;CGFloat available=MAX(1,safe.size.height-16-extra),contentHeight=rows*ch+(rows-1)*gap;
   CGFloat listHeight=MIN(available,contentHeight);
   self.bounds=CGRectMake(0,0,width,listHeight+extra);self.center=CGPointMake(CGRectGetMidX(safe),CGRectGetMidY(safe));
   if(!self.expandedScroll){self.expandedScroll=[UIScrollView new];self.expandedScroll.showsVerticalScrollIndicator=YES;self.expandedScroll.clipsToBounds=NO;[self addSubview:self.expandedScroll];}
   self.clipsToBounds=NO;self.expandedScroll.clipsToBounds=NO;self.expandedScroll.hidden=NO;self.expandedScroll.frame=CGRectMake(0,0,width,listHeight);self.expandedScroll.contentSize=CGSizeMake(width,contentHeight);
-  CGFloat x0=(width-columns*cw-(columns-1)*gap)/2;
-  for(NSInteger j=0;j<n;j++){NSInteger i=(self.index+j)%n;UIView *v=self.cards[i];if(v.superview!=self.expandedScroll)[self.expandedScroll addSubview:v];v.transform=CGAffineTransformIdentity;v.hidden=NO;v.userInteractionEnabled=YES;v.bounds=CGRectMake(0,0,self.width,self.height);CGFloat x=(columns==1||(j==n-1&&n%columns==1))?width/2:x0+(j%columns)*(cw+gap)+cw/2;CGFloat dx=MangoDeckJitter(self.layoutSeed,i,1)*5,dy=MangoDeckJitter(self.layoutSeed,i,2)*5;CGFloat a=UIAccessibilityIsReduceMotionEnabled()?0:MangoDeckJitter(self.layoutSeed,i,3)*.085,ss=scale*(.94+.04*MangoDeckJitter(self.layoutSeed,i,4));v.center=CGPointMake(MAX(cw/2,MIN(width-cw/2,x+dx)),(j/columns)*(ch+gap)+ch/2+dy);v.transform=CGAffineTransformScale(CGAffineTransformMakeRotation(a),ss,ss);}
-  self.expandedScroll.contentOffset=CGPointMake(0,MAX(0,MIN(self.expandedScroll.contentOffset.y,contentHeight-listHeight)));
-  self.expandButton.frame=CGRectMake(width/2-112,listHeight+5,104,30);self.expandButton.hidden=NO;MangoDisclosureButton(self.expandButton,YES,YES);
-  self.closeAllButton.frame=CGRectMake(width/2+8,listHeight+5,104,30);self.closeAllButton.hidden=NO;[self bringSubviewToFront:self.expandButton];[self bringSubviewToFront:self.closeAllButton];[self updateExpandedCards];return;
+  
+  for(NSInteger j=0;j<n;j++){NSInteger i=(self.index+j)%n;UIView *v=self.cards[i];if(v.superview!=self.expandedScroll)[self.expandedScroll addSubview:v];v.transform=CGAffineTransformIdentity;v.hidden=NO;v.userInteractionEnabled=YES;v.bounds=CGRectMake(0,0,self.width,self.height);NSInteger rowItems=MIN(columns,n-(j/columns)*columns);CGFloat rowOrigin=(width-rowItems*cw-(rowItems-1)*gap)/2;CGFloat x=rowOrigin+(j%columns)*(cw+gap)+cw/2;CGFloat dx=MangoDeckJitter(self.layoutSeed,i,1)*5,dy=MangoDeckJitter(self.layoutSeed,i,2)*5;CGFloat a=UIAccessibilityIsReduceMotionEnabled()?0:MangoDeckJitter(self.layoutSeed,i,3)*.085,ss=scale*(.94+.04*MangoDeckJitter(self.layoutSeed,i,4));v.center=CGPointMake(MAX(cw/2,MIN(width-cw/2,x+dx)),(j/columns)*(ch+gap)+ch/2+dy);v.transform=CGAffineTransformScale(CGAffineTransformMakeRotation(a),ss,ss);}
+  CGFloat offset=(floor((double)MAX(0,MIN(anchor,n-1))/columns)+fraction)*(ch+gap);self.expandedScroll.contentOffset=CGPointMake(0,MAX(0,MIN(offset,contentHeight-listHeight)));
+  CGFloat buttonWidth=MIN(104,MAX(1,(width-24)/2));self.expandButton.frame=CGRectMake(width/2-6-buttonWidth,listHeight+5,buttonWidth,30);self.expandButton.hidden=NO;MangoDisclosureButton(self.expandButton,YES,YES);
+  self.closeAllButton.frame=CGRectMake(width/2+6,listHeight+5,buttonWidth,30);self.closeAllButton.hidden=NO;[self bringSubviewToFront:self.expandButton];[self bringSubviewToFront:self.closeAllButton];[self updateExpandedCards];return;
  }
- self.expanded=NO;for(UIView *v in self.cards)if(v.superview!=self)[self addSubview:v];self.expandedScroll.hidden=YES;
+ self.expanded=NO;self.layoutColumns=0;self.layoutRowPitch=0;for(UIView *v in self.cards)if(v.superview!=self)[self addSubview:v];self.expandedScroll.hidden=YES;
  CGFloat factor=MIN(1,MIN((safe.size.width-16)/MAX(1,total),(safe.size.height-16)/MAX(1,self.height+extra)));factor=MAX(.1,factor);
  self.transform=CGAffineTransformIdentity;self.bounds=CGRectMake(0,0,total,self.height+extra);self.center=CGPointMake(CGRectGetMaxX(safe)-8-total*factor/2,MAX(CGRectGetMinY(safe)+(self.height+extra)*factor/2+8,MIN(CGRectGetMaxY(safe)-(self.height+extra)*factor/2-8,CGRectGetMidY(safe))));
  self.transform=CGAffineTransformMakeScale(factor,factor);self.expandButton.frame=CGRectMake(MAX(0,(total-190)/2),self.height+10,82,30);self.expandButton.hidden=n<=1;MangoDisclosureButton(self.expandButton,NO,YES);self.closeAllButton.frame=CGRectMake(MAX(0,(total-190)/2)+88,self.height+10,102,30);[self layoutDeck:0];
 }
 - (void)tick:(NSTimer *)timer{
+ BOOL wasHidden=self.hidden;
  if(!self.moving&&self.superview&&(self.hidden||!CGRectEqualToRect(self.lastSafe,MangoUIViewport(self.superview,YES))))[self reflow];
  if(!MangoMemoOn()){self.diagCloseReason=@"总开关关闭";[self close];return;}
  if(self.expanded&&!self.moving)[self updateExpandedCards];
- CFTimeInterval now=CACurrentMediaTime();double elapsed=MAX(0,now-self.last);double dt=MangoGlobalReminderProcess()?elapsed:MIN(.3,elapsed);self.last=now;
+ CFTimeInterval now=CACurrentMediaTime();double elapsed=MAX(0,now-self.last);double dt=MangoGlobalReminderProcess()?elapsed:MIN(.3,elapsed);self.last=now;if(wasHidden)dt=0;
  BOOL preview=mangoMemoPreviewOpen||mangoMemoFileShareOpen;if(preview||self.wasPreview){dt=0;}self.wasPreview=preview;
  BOOL scrolling=NO;
  NSMutableArray<UIView *> *queue=[NSMutableArray array];

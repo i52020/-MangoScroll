@@ -3,6 +3,7 @@
 // orientation changes on the system or a foreground application's scene.
 static NSString *MangoCareFront(void);
 static BOOL MangoSwitcherVisible(void);
+static BOOL MangoUIExternalSplitPresent(void);
 static NSDictionary *MangoReturnRead(NSString *key);
 static char mangoUIOrientationKey,mangoUIExtraInsetsKey;
 static BOOL MangoUIRectOK(CGRect r){
@@ -33,9 +34,13 @@ static NSDictionary *MangoUIAppGeometry(UIWindow *w){
  if(MangoUIRectOK(keyboard))record[@"keyboard"]=@[@(keyboard.origin.x),@(keyboard.origin.y),@(keyboard.size.width),@(keyboard.size.height)];
  return record;
 }
+static NSString *MangoUIFront(void){
+ static NSString *cached;static CFTimeInterval readAt;CFTimeInterval now=CACurrentMediaTime();
+ if(!cached||now-readAt>=.15){cached=[MangoCareFront() copy];readAt=now;}return cached;
+}
 static NSDictionary *MangoUIFrontGeometry(UIWindow *w){
- if(!MangoGlobalReminderProcess()||!w.windowScene||MangoSwitcherVisible())return nil;
- NSString *front=MangoCareFront();
+ if(!MangoGlobalReminderProcess()||!w.windowScene||MangoSwitcherVisible()||MangoUIExternalSplitPresent())return nil;
+ NSString *front=MangoUIFront();
  if(!front.length||[@[@"home",@"locked",@"unknown"] containsObject:front])return nil;
  static NSString *lastBid;static NSDictionary *record;static CFTimeInterval lastRead;
  CFTimeInterval now=CACurrentMediaTime();
@@ -98,7 +103,6 @@ static CGFloat MangoUIPanelWidth(CGRect safe,CGFloat wideLimit){
 @interface MangoUIHostController : UIViewController
 @end
 @implementation MangoUIHostController
-- (BOOL)shouldAutorotate{return YES;}
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations{return UIInterfaceOrientationMaskAllButUpsideDown;}
 @end
 static void MangoUIRootInsets(UIViewController *root,UIWindow *w,BOOL manual,UIEdgeInsets required){
@@ -110,7 +114,7 @@ static void MangoUIRootInsets(UIViewController *root,UIWindow *w,BOOL manual,UIE
   UIEdgeInsets next=UIEdgeInsetsZero;
   if(manual&&vc.view.window==w){
    UIEdgeInsets actual=vc.view.safeAreaInsets;
-   next=UIEdgeInsetsMake(MAX(0,required.top-actual.top+added.top),MAX(0,required.left-actual.left+added.left),MAX(0,required.bottom-actual.bottom+added.bottom),MAX(0,required.right-actual.right+added.right));
+   next=UIEdgeInsetsMake(MIN(required.top,MAX(0,required.top-actual.top+added.top)),MIN(required.left,MAX(0,required.left-actual.left+added.left)),MIN(required.bottom,MAX(0,required.bottom-actual.bottom+added.bottom)),MIN(required.right,MAX(0,required.right-actual.right+added.right)));
   }
   if(!UIEdgeInsetsEqualToEdgeInsets(next,added)){
    vc.additionalSafeAreaInsets=UIEdgeInsetsMake(base.top+next.top,base.left+next.left,base.bottom+next.bottom,base.right+next.right);
@@ -149,6 +153,7 @@ static void MangoUIWindowSync(UIWindow *w){
  MangoUIRootInsets(w.rootViewController,w,manual,a);
  if(changed){
   for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController)[vc.viewIfLoaded setNeedsLayout];
-  MangoDiagEvent(@"横竖屏布局",[NSString stringWithFormat:@"%@#%@ · native=%ld · target=%ld · fallback=%d · scene=%@ · bounds=%@ · safe=%@",NSStringFromClass(w.class),MangoDiagID(w),(long)native,(long)target,manual,NSStringFromCGRect(frame),NSStringFromCGRect(w.bounds),NSStringFromUIEdgeInsets(a)]);
+  UIView *badge=[w viewWithTag:924021];if(badge&&badge.superview==w){CGRect safe=MangoUIViewport(w,YES);if(MangoUIRectOK(safe)){CGFloat width=MIN(190,MAX(1,safe.size.width-20));badge.bounds=CGRectMake(0,0,width,34);badge.center=CGPointMake(CGRectGetMidX(safe),CGRectGetMidY(safe));}}
+  MangoDiagEvent(@"横竖屏布局",[NSString stringWithFormat:@"%@#%@ · native=%ld · target=%ld · fallback=%d · scene=%@ · bounds=%@ · root=%@ · safe=%@",NSStringFromClass(w.class),MangoDiagID(w),(long)native,(long)target,manual,NSStringFromCGRect(frame),NSStringFromCGRect(w.bounds),NSStringFromCGRect(w.rootViewController.viewIfLoaded.bounds),NSStringFromCGRect(MangoUIViewport(w,NO))]);
  }
 }
