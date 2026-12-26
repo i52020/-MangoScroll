@@ -38,6 +38,19 @@ static NSDictionary *MangoCareClockSettings(void){
  return d?:@{};
 }
 static id MangoCareValue(NSDictionary *d,NSString *key){id v=d[key];return [v isKindOfClass:NSDictionary.class]&&[v[@"MangoDeleted"] boolValue]?nil:v;}
+static BOOL MangoCareClockSnooze(NSString *sessionID,NSInteger minutes){
+ if(!MangoGlobalReminderProcess()||!sessionID.length||(minutes!=20&&minutes!=30))return NO;
+ int fd=MangoCareClockLock();if(fd<0)return NO;BOOL saved=NO;
+ @try{
+  NSMutableDictionary *s=[MangoCareClockState() mutableCopy];NSDictionary *cfg=MangoCareClockSettings();
+  if(s&&cfg&&![MangoCareValue(cfg,@"MangoCareOff") boolValue]&&[s[@"activeCard"][@"id"] isEqual:sessionID]){
+   s[@"snoozeUntil"]=@(NSDate.date.timeIntervalSince1970+minutes*60);
+   s[@"elapsed"]=@0;s[@"pending"]=@NO;s[@"phase"]=@"snoozed";
+   [s removeObjectForKey:@"activeCard"];saved=MangoCareClockSave(s);
+  }
+ }@finally{flock(fd,LOCK_UN);close(fd);}
+ return saved;
+}
 static NSInteger MangoCareClockMinutes(NSDictionary *d){NSInteger n=[MangoCareValue(d,@"MangoCareMinutes") integerValue];return n>=1&&n<=120?n:20;}
 static void MangoCareClockAdvance(void){
  static CFTimeInterval lastPulse=0;static NSString *writer;if(!writer)writer=NSUUID.UUID.UUIDString;CFTimeInterval now=CACurrentMediaTime();
@@ -57,7 +70,9 @@ static void MangoCareClockAdvance(void){
   NSString *prior=old[@"front"]?:@"unknown";BOOL sameBoot=prev>0&&now>=prev;BOOL sameWriter=[old[@"writer"] isEqual:writer];double dt=sameBoot&&sameWriter&&now-prev<=3?now-prev:0;if(sameBoot&&!sameWriter&&home>0&&[prior isEqual:@"home"]&&[front isEqual:@"home"])home+=now-prev;
   double elapsed=reset?0:MAX(0,[old[@"elapsed"] doubleValue]);BOOL sent=!reset&&[old[@"sent"] boolValue],pending=!reset&&[old[@"pending"] boolValue];
   if(!sameBoot||reset||![prior isEqual:@"home"])home=0;
-  if(!reset&&!off&&!(sent&&repeatOff)&&!pending&&dt>0){
+  if(reset||off)[s removeObjectForKey:@"snoozeUntil"];
+  double snoozeUntil=[s[@"snoozeUntil"] doubleValue];
+  if(!reset&&!off&&snoozeUntil<=0&&!(sent&&repeatOff)&&!pending&&dt>0){
    if(MangoCareIsApp(prior)&&![front isEqual:@"locked"])elapsed+=dt;
    else if([prior isEqual:@"home"]&&home>0&&![front isEqual:@"locked"])elapsed+=MAX(0,MIN(dt,home+120-prev));
   }
@@ -65,7 +80,8 @@ static void MangoCareClockAdvance(void){
   NSInteger limit=sent?600:minutes*60;
   if(off){elapsed=0;sent=NO;pending=NO;}else if(sent&&repeatOff){pending=NO;elapsed=0;}
   else if(elapsed>=limit){elapsed=limit;pending=YES;}
-  NSString *phase=off?@"off":sent&&repeatOff?@"done":pending?@"due":MangoCareIsApp(front)||([front isEqual:@"home"]&&now-home<120)?@"running":[front isEqual:@"locked"]?@"locked":[front isEqual:@"home"]?@"homePaused":@"unknown";
+  if(!off&&snoozeUntil>0){elapsed=0;pending=NSDate.date.timeIntervalSince1970>=snoozeUntil;}
+  NSString *phase=off?@"off":snoozeUntil>0?(pending?@"due":@"snoozed"):sent&&repeatOff?@"done":pending?@"due":MangoCareIsApp(front)||([front isEqual:@"home"]&&now-home<120)?@"running":[front isEqual:@"locked"]?@"locked":[front isEqual:@"home"]?@"homePaused":@"unknown";
   [s addEntriesFromDictionary:@{@"writer":writer,@"stamp":@(now),@"front":front,@"homeSince":@(home),@"elapsed":@(elapsed),@"sent":@(sent),@"pending":@(pending),@"off":@(off),@"repeatOff":@(repeatOff),@"minutes":@(minutes),@"revision":revision,@"phase":phase,@"limit":@(limit)}];
   if(reset||(off&&![s[@"activeCard"][@"manual"] boolValue]))[s removeObjectForKey:@"activeCard"];
   if(!MangoCareClockSave(s))MangoDiagEvent(@"关心提醒",@"共享计时保存失败");
@@ -103,10 +119,11 @@ static void MangoCareClockDeliver(void){
    @try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;mangoCareResumePayload=nil;}
    local=MangoCareLocal();if([local.sessionID isEqual:sid]&&local.superview){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;if([a[@"manual"] boolValue])p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);MangoDiagEvent(@"关心提醒",@"全局会话接续 · 不重复入场");}return;
   }
-  if(![s[@"pending"] boolValue]||mangoReminderBanner.superview||([s[@"sent"] boolValue]&&[MangoCareValue(cfg,@"MangoCareRepeatOff") boolValue]))return;
+  if(![s[@"pending"] boolValue]||mangoReminderBanner.superview||([s[@"sent"] boolValue]&&[MangoCareValue(cfg,@"MangoCareRepeatOff") boolValue]&&[s[@"snoozeUntil"] doubleValue]<=0))return;
   mangoCareNewSessionID=NSUUID.UUID.UUIDString;mangoCareScheduledShow=YES;@try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;mangoCareNewSessionID=nil;}
   if([mangoReminderBanner isKindOfClass:MangoCareBanner.class]&&mangoReminderBanner.superview){
    [s addEntriesFromDictionary:@{@"elapsed":@0,@"sent":@YES,@"pending":@NO,@"limit":@600,@"lastDelivered":@(NSDate.date.timeIntervalSince1970),@"phase":[s[@"repeatOff"] boolValue]?@"done":@"running",@"stamp":@(CACurrentMediaTime())}];
+   [s removeObjectForKey:@"snoozeUntil"];
    NSMutableDictionary *p=[[MangoCareLocal() carePayload] mutableCopy];p[@"owner"]=owner;s[@"activeCard"]=p;
    if(!MangoCareClockSave(s))MangoDiagEvent(@"关心提醒",@"已显示但共享确认失败");
    else MangoDiagEvent(@"关心提醒",@"全局周期已确认显示");
@@ -135,6 +152,7 @@ static NSString *MangoCareStatusText(void){
  NSDictionary *s=MangoCareClockState();CFTimeInterval now=CACurrentMediaTime();double stamp=[s[@"stamp"] doubleValue];
  if(!s||stamp<=0||now<stamp||now-stamp>4)return @"等待全局计时服务";
  if([s[@"pending"] boolValue])return @"已到提醒时间 · 等待卡片显示";
+ double snooze=[s[@"snoozeUntil"] doubleValue];if(snooze>0){NSInteger remain=(NSInteger)ceil(MAX(0,snooze-NSDate.date.timeIntervalSince1970));return [NSString stringWithFormat:@"稍后提醒 · 剩余 %ld分%02ld秒",(long)(remain/60),(long)(remain%60)];}
  if([s[@"phase"] isEqual:@"done"])return @"首次提醒已完成 · 重复提醒已关闭";
  NSInteger remain=(NSInteger)ceil(MAX(0,[s[@"limit"] doubleValue]-[s[@"elapsed"] doubleValue]));
  NSString *prefix=[s[@"phase"] isEqual:@"running"]?@"距离下次提醒还有":[s[@"phase"] isEqual:@"homePaused"]?@"桌面已暂停 · 剩余":[s[@"phase"] isEqual:@"locked"]?@"锁屏已暂停 · 剩余":@"等待前台 · 剩余";

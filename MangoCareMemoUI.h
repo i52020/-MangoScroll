@@ -66,7 +66,11 @@ static NSString *MangoMemoManagerSummary(void){
 @property(nonatomic,copy) void (^diagnosticActionClose)(void);
 @property(nonatomic) NSUInteger copyGeneration;
 @property(nonatomic) BOOL editBuiltins,closeManagerAndParent;
-@property(nonatomic) BOOL careBuiltinsExpanded;
+@property(nonatomic) BOOL careBuiltinsExpanded,careCustomExpanded;
+@property(nonatomic,strong) UIView *careEditorHost;
+@property(nonatomic,strong) NSLayoutConstraint *careEditorWidth,*careEditorHeight;
+- (void)resizeCareEditor;
+- (void)careEditorChanged:(NSNotification *)note;
 @property(nonatomic,strong) UIStackView *careRows;
 @property(nonatomic,strong) UITextField *careTitleField;
 @property(nonatomic,strong) UIButton *careSaveButton,*careCancelButton;
@@ -112,7 +116,7 @@ static char MangoMemoMediaPreviewKey;
 - (UIButton *)button:(NSString *)s selected:(BOOL)selected block:(void (^)(void))block{
  UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.backgroundColor=selected?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[self pink];b.layer.cornerRadius=13;b.layer.cornerCurve=kCACornerCurveContinuous;b.layer.borderWidth=.6;b.layer.borderColor=[UIColor colorWithWhite:1 alpha:.68].CGColor;
  [b setTitle:s forState:UIControlStateNormal];[b setTitleColor:[self ink] forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];b.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.72;
- [b.heightAnchor constraintEqualToConstant:(self.page==6||self.page==3||self.page==4)?46:(self.page==5?34:38)].active=YES;
+ [b.heightAnchor constraintEqualToConstant:(self.page==6||self.page==3||self.page==4)?46:(self.page==5?34:self.page==1?32:38)].active=YES;
  __block UIColor *normal=nil;UIColor *pressed=[UIColor colorWithRed:.88 green:.46 blue:.64 alpha:1];[b addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *v=(UIButton *)a.sender;if([v.accessibilityIdentifier isEqual:@"MangoTestButton"])return;normal=v.backgroundColor;v.backgroundColor=pressed;if(!UIAccessibilityIsReduceMotionEnabled())v.transform=CGAffineTransformMakeScale(.97,.97);}] forControlEvents:UIControlEventTouchDown|UIControlEventTouchDragEnter];[b addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *v=(UIButton *)a.sender;if([v.accessibilityIdentifier isEqual:@"MangoTestButton"]||!normal)return;[UIView animateWithDuration:.20 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{v.backgroundColor=normal;v.transform=CGAffineTransformIdentity;} completion:nil];}] forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchCancel|UIControlEventTouchUpOutside|UIControlEventTouchDragExit];[b addAction:[UIAction actionWithHandler:^(UIAction *a){if(block)block();}] forControlEvents:UIControlEventTouchUpInside];return b;
 }
 - (UIButton *)miniatureStyle:(NSInteger)style name:(NSString *)name care:(BOOL)care selected:(BOOL)selected{
@@ -159,20 +163,35 @@ static char MangoMemoMediaPreviewKey;
 - (UITextField *)field:(NSString *)s placeholder:(NSString *)placeholder{
  UITextField *f=[UITextField new];f.text=s?:@"";f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:15];f.textColor=[self ink];f.tintColor=[self ink];f.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];f.layer.cornerRadius=12;f.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,12,1)];f.leftViewMode=UITextFieldViewModeAlways;[f.heightAnchor constraintEqualToConstant:42].active=YES;[self.stack addArrangedSubview:f];return f;
 }
-- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.targetWindow?:self.view.window?:self.presentingViewController.view.window?:mangoVideoControlSource;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[self installNavigation];[self render];}
+- (void)viewDidLoad{[super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;self.targetWindow=self.targetWindow?:self.view.window?:self.presentingViewController.view.window?:mangoVideoControlSource;self.view.backgroundColor=UIColor.clearColor;mangoMemoSettingsOpen=YES;self.memoOuterStack=self.stack;[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(careEditorChanged:) name:UITextViewTextDidChangeNotification object:nil];[self installNavigation];[self render];}
+- (void)resizeCareEditor{
+ if(self.page!=1||!self.input||!self.careEditorHost.superview)return;
+ CGFloat available=self.careEditorHost.bounds.size.width;if(available<=1)available=self.stack.bounds.size.width;if(available<=1)available=MAX(1,self.widthRule.constant-36-self.returnRailWidth);
+ UIFont *font=self.input.font?:[UIFont systemFontOfSize:15];NSString *value=self.input.text?:@"";
+ CGFloat widest=0;for(NSString *line in [value componentsSeparatedByString:@"\n"])widest=MAX(widest,[line sizeWithAttributes:@{NSFontAttributeName:font}].width);
+ CGFloat width=MIN(available,MAX(available*.78,ceil(widest)+28));
+ CGFloat measured=ceil([[value stringByAppendingString:@" "] boundingRectWithSize:CGSizeMake(MAX(1,width-26),CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:font} context:nil].size.height)+16;
+ CGFloat height=MAX(36,MIN(140,measured));BOOL changed=NO;
+ if(fabs(self.careEditorWidth.constant-width)>.5){self.careEditorWidth.constant=width;changed=YES;}
+ if(fabs(self.careEditorHeight.constant-height)>.5){self.careEditorHeight.constant=height;changed=YES;}
+ BOOL scroll=measured>140;if(self.input.scrollEnabled!=scroll){self.input.scrollEnabled=scroll;changed=YES;}
+ if(changed)[self.view setNeedsLayout];
+}
+- (void)careEditorChanged:(NSNotification *)note{if(note.object==self.input&&self.page==1)[self resizeCareEditor];}
 - (void)clearCareEditor{
- self.input.text=@"";self.editIndex=-1;self.editBuiltins=NO;self.careEditorCaption.text=@"我的暖心文案 · 支持换行与 Emoji";[self.careSaveButton setTitle:@"＋ 添加文案" forState:UIControlStateNormal];self.careCancelButton.hidden=NO;
+ self.input.text=@"";self.editIndex=-1;self.editBuiltins=NO;self.careEditorCaption.text=@"我的暖心文案";[self.careSaveButton setTitle:@"＋ 添加文案" forState:UIControlStateNormal];self.careCancelButton.hidden=NO;[self resizeCareEditor];
 }
 - (void)refreshCareRows{
  UIStackView *rows=self.careRows;if(!rows)return;for(UIView *v in rows.arrangedSubviews.copy){[rows removeArrangedSubview:v];[v removeFromSuperview];}
  __weak typeof(self) ws=self;MangoCareStore *d=[MangoCareStore shared];NSArray *custom=MangoCareMessages(),*builtin=MangoCareBuiltins();
- [rows addArrangedSubview:[self caption:[NSString stringWithFormat:@"我的暖心文案 · %lu 条",(unsigned long)custom.count]]];
- if(!custom.count)[rows addArrangedSubview:[self caption:@"暂无自定义文案"]];
+ NSInteger source=MAX(0,MIN(2,[d integerForKey:@"MangoCareSource"]));
  for(NSInteger group=0;group<2;group++){
-  if(group==1){[rows addArrangedSubview:[self button:[NSString stringWithFormat:@"内置文案 · %lu 条  %@",(unsigned long)builtin.count,self.careBuiltinsExpanded?@"⌃":@"⌄"] selected:NO block:^{ws.careBuiltinsExpanded=!ws.careBuiltinsExpanded;[ws refreshCareRows];}]];if(!self.careBuiltinsExpanded)break;}
+  if((group==0&&source==0)||(group==1&&source==1))continue;
+  if(group==0){[rows addArrangedSubview:[self button:[NSString stringWithFormat:@"我的文案 · %lu 条  %@",(unsigned long)custom.count,self.careCustomExpanded?@"⌃":@"⌄"] selected:NO block:^{ws.careCustomExpanded=!ws.careCustomExpanded;[ws refreshCareRows];}]];if(!self.careCustomExpanded)continue;}
+  if(group==1){[rows addArrangedSubview:[self button:[NSString stringWithFormat:@"内置文案 · %lu 条  %@",(unsigned long)builtin.count,self.careBuiltinsExpanded?@"⌃":@"⌄"] selected:NO block:^{ws.careBuiltinsExpanded=!ws.careBuiltinsExpanded;[ws refreshCareRows];}]];if(!self.careBuiltinsExpanded)continue;}
   NSArray *items=group?builtin:custom;BOOL built=group==1;
   for(NSUInteger i=0;i<items.count;i++){NSString *text=items[i];NSString *shortText=[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-   UIButton *edit=[self button:shortText selected:NO block:^{if(ws.input.text.length&&(ws.editIndex!=(NSInteger)i||ws.editBuiltins!=built)){[ws error:@"请先保存或取消当前文案。"];return;}ws.editBuiltins=built;ws.editIndex=(NSInteger)i;ws.input.text=text;ws.careEditorCaption.text=built?@"编辑内置文案":@"编辑我的文案";[ws.careSaveButton setTitle:@"保存修改" forState:UIControlStateNormal];ws.careCancelButton.hidden=NO;[ws.contentScroll scrollRectToVisible:[ws.input convertRect:ws.input.bounds toView:ws.contentScroll] animated:YES];}];edit.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;if(edit.configuration){UIButtonConfiguration *cfg=edit.configuration;cfg.contentInsets=NSDirectionalEdgeInsetsMake(0,10,0,5);edit.configuration=cfg;}
+   UIButton *edit=[self button:shortText selected:NO block:^{if(ws.input.text.length&&(ws.editIndex!=(NSInteger)i||ws.editBuiltins!=built)){[ws error:@"请先保存或取消当前文案。"];return;}ws.editBuiltins=built;ws.editIndex=(NSInteger)i;ws.input.text=text;[ws resizeCareEditor];ws.careEditorCaption.text=built?@"编辑内置文案":@"编辑我的文案";[ws.careSaveButton setTitle:@"保存修改" forState:UIControlStateNormal];ws.careCancelButton.hidden=NO;[ws.contentScroll scrollRectToVisible:[ws.input convertRect:ws.input.bounds toView:ws.contentScroll] animated:YES];}];edit.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;if(edit.configuration){UIButtonConfiguration *cfg=edit.configuration;cfg.contentInsets=NSDirectionalEdgeInsetsMake(0,10,0,5);edit.configuration=cfg;}
    UIButton *del=[self button:@"删除" selected:NO block:^{NSArray *latest=built?MangoCareBuiltins():MangoCareMessages();if(i>=latest.count||![latest[i] isEqual:text]){[ws refreshCareRows];return;}NSMutableArray *a=[latest mutableCopy];[a removeObjectAtIndex:i];NSString *key=built?@"MangoCareBuiltinsV2":@"MangoCareMessages";id saved=[d access:key value:a write:YES];if(![saved isEqual:a]){[ws error:@"保存失败，请重试。"];return;}if(ws.editBuiltins==built&&ws.editIndex==(NSInteger)i)[ws clearCareEditor];else if(ws.editBuiltins==built&&ws.editIndex>(NSInteger)i)ws.editIndex--;[ws refreshCareRows];}];[del.widthAnchor constraintEqualToConstant:48].active=YES;
    UIStackView *line=[[UIStackView alloc]initWithArrangedSubviews:@[edit,del]];line.axis=UILayoutConstraintAxisHorizontal;line.spacing=5;[rows addArrangedSubview:line];
   }
@@ -385,7 +404,7 @@ static char MangoMemoMediaPreviewKey;
 }
 - (void)header:(NSString *)title sub:(NSString *)sub{
  for(UIView *v in self.stack.arrangedSubviews.copy){[self.stack removeArrangedSubview:v];[v removeFromSuperview];}
- self.stack.spacing=self.page==5?5:7;
+ self.stack.spacing=self.page==5?5:self.page==1?4:7;
  self.navTitle.text=title.length?title:@"芒果设置";[self setSideReturnVisible:self.page!=9&&self.page!=20];
  if(sub.length)[self.stack addArrangedSubview:[self caption:sub]];
 }
@@ -497,6 +516,7 @@ static char MangoMemoMediaPreviewKey;
 }
 - (void)viewDidLayoutSubviews{
  [self layoutReminderPinned];[self layoutMemoListViewport];
+ if(self.page==1)[self resizeCareEditor];
  [super viewDidLayoutSubviews];
  if(self.page==5&&self.contentScroll.hidden){
   if(self.memoListScroll)MangoUpdateSideReturnForViewport(self.sideReturnButton,self.contentScroll,self.memoListScroll);
@@ -648,7 +668,11 @@ static char MangoMemoMediaPreviewKey;
  
  }else if(self.page==1||self.page==2||self.page==3||self.page==4){
   self.page=1;[self header:@"提醒内容" sub:nil];self.editIndex=-1;self.editBuiltins=NO;
-  self.careEditorCaption=[self caption:@"我的暖心文案 · 支持换行与 Emoji"];[self.stack addArrangedSubview:self.careEditorCaption];self.input=[self editor:@"" height:92];self.input.accessibilityLabel=@"输入暖心文案";
+  self.careEditorCaption=[self caption:@"我的暖心文案"];[self.stack addArrangedSubview:self.careEditorCaption];
+   self.careEditorHost=[UIView new];[self.stack addArrangedSubview:self.careEditorHost];
+   self.input=[UITextView new];self.input.translatesAutoresizingMaskIntoConstraints=NO;self.input.font=[UIFont systemFontOfSize:15];self.input.textColor=[self ink];self.input.tintColor=[self ink];self.input.backgroundColor=[UIColor colorWithWhite:1 alpha:.85];self.input.layer.cornerRadius=12;self.input.textContainerInset=UIEdgeInsetsMake(7,8,7,8);self.input.scrollEnabled=NO;self.input.accessibilityLabel=@"输入暖心文案，支持换行与 Emoji";[self.careEditorHost addSubview:self.input];
+   self.careEditorWidth=[self.input.widthAnchor constraintEqualToConstant:180];self.careEditorWidth.priority=UILayoutPriorityDefaultHigh;self.careEditorHeight=[self.input.heightAnchor constraintEqualToConstant:36];
+   [NSLayoutConstraint activateConstraints:@[self.careEditorWidth,self.careEditorHeight,[self.input.leadingAnchor constraintEqualToAnchor:self.careEditorHost.leadingAnchor],[self.input.trailingAnchor constraintLessThanOrEqualToAnchor:self.careEditorHost.trailingAnchor],[self.input.topAnchor constraintEqualToAnchor:self.careEditorHost.topAnchor],[self.input.bottomAnchor constraintEqualToAnchor:self.careEditorHost.bottomAnchor]]];
   self.careSaveButton=[self button:@"＋ 添加文案" selected:YES block:^{
    NSString *text=ws.input.text;if(![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;
    BOOL built=ws.editBuiltins;NSMutableArray *a=[(built?MangoCareBuiltins():MangoCareMessages()) mutableCopy];NSInteger index=ws.editIndex;
@@ -666,8 +690,8 @@ static char MangoMemoMediaPreviewKey;
   __weak UIStackView *weakChoices=choices;
   UIButton *sourceRow=[self button:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[source]] selected:NO block:^{weakChoices.hidden=!weakChoices.hidden;}];__weak UIButton *weakSource=sourceRow;
   [self.stack addArrangedSubview:sourceRow];[self.stack addArrangedSubview:choices];
-  for(NSInteger j=0;j<3;j++){[choices addArrangedSubview:[self button:sources[j] selected:j==source block:^{id saved=[d access:@"MangoCareSource" value:@(j) write:YES];if(![saved isEqual:@(j)]){[ws error:@"文案来源保存失败，请重试。"];return;}[weakSource setTitle:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[j]] forState:UIControlStateNormal];for(NSUInteger k=0;k<weakChoices.arrangedSubviews.count;k++)weakChoices.arrangedSubviews[k].backgroundColor=k==(NSUInteger)j?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[ws pink];weakChoices.hidden=YES;}]];}
-self.careBuiltinsExpanded = NO;
+  for(NSInteger j=0;j<3;j++){[choices addArrangedSubview:[self button:sources[j] selected:j==source block:^{id saved=[d access:@"MangoCareSource" value:@(j) write:YES];if(![saved isEqual:@(j)]){[ws error:@"文案来源保存失败，请重试。"];return;}[weakSource setTitle:[NSString stringWithFormat:@"文案来源 · %@  ⌄",sources[j]] forState:UIControlStateNormal];for(NSUInteger k=0;k<weakChoices.arrangedSubviews.count;k++)weakChoices.arrangedSubviews[k].backgroundColor=k==(NSUInteger)j?[UIColor colorWithRed:.98 green:.76 blue:.86 alpha:.85]:[ws pink];weakChoices.hidden=YES;[ws refreshCareRows];}]];}
+self.careBuiltinsExpanded = NO;self.careCustomExpanded=NO;
 
 self.careRows = [UIStackView new];
 self.careRows.axis = UILayoutConstraintAxisVertical;
