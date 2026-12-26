@@ -287,7 +287,11 @@ static BOOL MangoBackTapInvoke(UIWindow *w,UIViewController *leaf,UIView *overla
    NSString *reason=nil;MangoShareTapBinding *b=MangoBackTapBindingInfo(g,&reason);
    if(!b){if(details.count<10&&(v==overlay||[v isDescendantOfView:overlay]||MangoBackTapMask(NSStringFromClass(v.class))))[details addObject:reason?:@"绑定失败"];continue;}
    NSString *signature=MangoBackTapSignature(b);if(!signature.length)continue;
-   BOOL related=MangoBackTapRelated(b,overlay,leaf,w);BOOL match=[learned isEqual:signature]&&related,explicitName=MangoBackTapExplicit(NSStringFromSelector(b.action))&&related;
+   BOOL related=MangoBackTapRelated(b,overlay,leaf,w);
+   // Observed on Douyin 41.7: this particular sidebar's actual native tap
+   // dismissal uses dismissAnimation:. Do not whitelist the generic name.
+   BOOL sidebar=[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.ss.iphone.ugc.Aweme"]&&[NSStringFromClass(leaf.class) isEqualToString:@"AWELeftSideBarViewController"]&&b.target==leaf&&[NSStringFromSelector(b.action) isEqualToString:@"dismissAnimation:"]&&![v isKindOfClass:UIScrollView.class]&&leaf.viewIfLoaded.window==w;
+   BOOL match=[learned isEqual:signature]&&related,explicitName=(MangoBackTapExplicit(NSStringFromSelector(b.action))||sidebar)&&related;
    if(details.count<10&&(match||explicitName||MangoBackTapMask(NSStringFromClass(v.class))||v==overlay||[v isDescendantOfView:overlay]))[details addObject:signature];
    if((!match&&!explicitName)||!MangoBackOverlayHit(v,w,[v convertRect:v.bounds toView:w]))continue;
    if(match)[verified addObject:b];else [named addObject:b];

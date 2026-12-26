@@ -62,6 +62,8 @@ static NSString *MangoMemoManagerSummary(void){
 @property(nonatomic,strong) UILabel *navTitle;
 @property(nonatomic,strong) UIButton *navBack;
 @property(nonatomic,copy) NSString *diagnosticText;
+@property(nonatomic,copy) NSString *(^diagnosticProvider)(void);
+- (void)render;
 @property(nonatomic) BOOL diagnosticCopied;
 @property(nonatomic,copy) void (^diagnosticActionClose)(void);
 @property(nonatomic) NSUInteger copyGeneration;
@@ -526,6 +528,9 @@ static char MangoMemoMediaPreviewKey;
  [b addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *v=(UIButton *)a.sender;v.backgroundColor=deep;[UIView animateWithDuration:.26 delay:0 usingSpringWithDamping:.72 initialSpringVelocity:.2 options:UIViewAnimationOptionBeginFromCurrentState animations:^{v.backgroundColor=light;v.transform=CGAffineTransformIdentity;} completion:nil];}] forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchCancel|UIControlEventTouchUpOutside|UIControlEventTouchDragExit];
 }
 - (void)viewDidLayoutSubviews{
+ // The sizing helpers and inherited sheet must consume one oriented
+ // canvas; resolve the card before resizing embedded editors and rails.
+ MangoUIPanelCanvasSync(self.view);
  [self layoutReminderPinned];[self layoutMemoListViewport];
  [super viewDidLayoutSubviews];
  if(self.page==1)[self resizeCareEditor];
@@ -646,7 +651,7 @@ static char MangoMemoMediaPreviewKey;
   __weak UIButton *weakCopy=copy;__weak UIImageView *weakIcon=copyIcon;__weak UILabel *weakText=copyText;UIColor *base=copy.backgroundColor,*down=[UIColor colorWithRed:.94 green:.48 blue:.68 alpha:1];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.09 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=down;b.transform=CGAffineTransformMakeScale(.96,.96);} completion:nil];}] forControlEvents:UIControlEventTouchDown];
   [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;[UIView animateWithDuration:.15 animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;}];}] forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
-  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *raw=ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:MANGO_VERSION @" · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];++ws.copyGeneration;
+  [copy addAction:[UIAction actionWithHandler:^(UIAction *a){UIButton *b=weakCopy;if(!b)return;NSString *latest=ws.diagnosticProvider?ws.diagnosticProvider():nil;NSString *raw=latest.length?latest:ws.diagnosticText.length?ws.diagnosticText:[NSString stringWithFormat:MANGO_VERSION @" · %@%@%@",NSBundle.mainBundle.bundleIdentifier?:@"未知",MangoMemoDiagnostics(),[MangoStoreDiagnostics() stringByAppendingString:MangoCareDiagnostics()]];UIPasteboard.generalPasteboard.string=[[raw stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];++ws.copyGeneration;
   [UIView performWithoutAnimation:^{weakIcon.image=[UIImage systemImageNamed:@"checkmark.circle.fill"];weakText.text=@"复制成功";b.accessibilityLabel=@"复制成功";[b layoutIfNeeded];}];[UIView animateWithDuration:.24 delay:0 usingSpringWithDamping:.67 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{b.backgroundColor=base;b.transform=CGAffineTransformIdentity;} completion:nil];
   MangoDiagEvent(@"运行诊断",@"复制成功 · 主动关闭");[ws finishDiagnosticAction];}] forControlEvents:UIControlEventTouchUpInside];[self.stack addArrangedSubview:copy];
   [self addButton:@"详细诊断 · 复制最近240条" block:^{UIPasteboard.generalPasteboard.string=MangoDiagSharedHistory(YES);MangoDiagEvent(@"运行诊断",@"详细诊断复制成功 · 主动关闭");[ws finishDiagnosticAction];}];

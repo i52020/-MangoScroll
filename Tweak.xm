@@ -5249,8 +5249,16 @@ static NSDictionary *MangoReturnRead(NSString *key){
 }
 static BOOL MangoReturnWrite(NSString *key,NSDictionary *record){
  MangoApplyStoreAccess();NSString *p=MangoReturnRecordPath(key);if(!p||!record)return NO;
- if(![NSFileManager.defaultManager createDirectoryAtPath:p.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil])return NO;
- return [record writeToFile:p atomically:YES];
+ NSError *error=nil;BOOL important=[key hasPrefix:@"back.request."]||[key hasPrefix:@"back.ack."]||[key hasPrefix:@"MangoGlobalCommand."]||[key hasPrefix:@"MangoGlobalAck."]||[key hasPrefix:@"diagnostic."];
+ BOOL directory=[NSFileManager.defaultManager createDirectoryAtPath:p.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:&error];
+ NSData *data=directory?[NSPropertyListSerialization dataWithPropertyList:record format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error]:nil;
+ if(data){
+  for(NSUInteger attempt=0;attempt<(important?2u:1u);attempt++){
+   error=nil;if([data writeToFile:p options:NSDataWritingAtomic error:&error])return YES;
+  }
+ }
+ if(important)MangoDiagEvent(@"独立通信存储",[NSString stringWithFormat:@"%@ · %@ · code=%ld",key,error.domain?:@"unknown",(long)error.code]);
+ return NO;
 }
 static BOOL MangoReturnApp(NSString *bid){
  return MangoCareIsApp(bid)&&![@[@"com.apple.springboard",@"com.apple.InputUI",@"com.apple.MediaRemoteUI",@"com.apple.UIKitSystemApp"] containsObject:bid];
@@ -5862,10 +5870,11 @@ static void MangoPostTargetCommand(NSString *bid,BOOL back,BOOL fallback){
 static NSString *MangoBackReceiptKey(NSString *bid){return [@"back.receipt." stringByAppendingString:bid?:@""];}
 static NSString *MangoGlobalCommandKey(NSString *bid,BOOL back){return [(back?@"back.request.":@"MangoGlobalCommand.") stringByAppendingString:bid?:@""];}
 static NSString *MangoGlobalAckKey(NSString *bid,BOOL back){return [(back?@"back.ack.":@"MangoGlobalAck.") stringByAppendingString:bid?:@""];}
-static NSDictionary *MangoGlobalRead(NSString *key,BOOL back){return back?MangoReturnRead(key):[[MangoCareStore shared] objectForKey:key];}
+// Both lanes use independent atomic files; their distinct keys preserve
+// isolation without competing with care/memo's settings transaction.
+static NSDictionary *MangoGlobalRead(NSString *key,BOOL back){(void)back;return MangoReturnRead(key);}
 static BOOL MangoGlobalWrite(NSString *key,NSDictionary *record,BOOL back){
- if(back)return MangoReturnWrite(key,record);
- id saved=[[MangoCareStore shared] access:key value:record write:YES];return [saved isKindOfClass:NSDictionary.class]&&[saved[@"id"] isEqual:record[@"id"]];
+ (void)back;return MangoReturnWrite(key,record);
 }
 static NSMutableDictionary *mangoReturnPending,*mangoReturnQueued;
 static BOOL MangoGlobalSend(NSString *bid,NSString *action,NSInteger value);
@@ -7202,6 +7211,9 @@ static UIView *MangoCredits(void){
  if(fabs(self.panelCenterXRule.constant-cx)>.5)self.panelCenterXRule.constant=cx;
  if(fabs(self.panelCenterYRule.constant-cy)>.5)self.panelCenterYRule.constant=cy;
  if(fabs(self.heightRule.constant-target)>.5)self.heightRule.constant=target;
+ // Resolve the same canvas/card constraint transaction before measuring
+ // the rail or publishing diagnostics. The root is UIKit-managed.
+ [canvas setNeedsLayout];[canvas layoutIfNeeded];[self.card layoutIfNeeded];
  MangoUpdateSideReturn(self.sideReturnButton,self.returnScroll);
  MangoUIPanelLayoutLog(self,safe,self.card,self.returnScroll);
 }
@@ -8129,6 +8141,7 @@ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.pa
  CGFloat desired=self.editingTimer?(measured>20?measured+66:540):MAX(424,measured+66);
  CGFloat height=MAX(1,MIN(MAX(160,desired),safe.size.height-24));
  CGRect next=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);if(!CGRectEqualToRect(next,self.glassCard.frame))self.glassCard.frame=next;
+ [self.glassCard setNeedsLayout];[self.glassCard layoutIfNeeded];
  MangoUpdateSideReturn(self.fixedBack,self.panelScroll);
  MangoUIPanelLayoutLog(self,safe,self.glassCard,self.panelScroll);
 }
@@ -8163,8 +8176,11 @@ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.pa
  NSDictionary *request=MangoGlobalRead(MangoGlobalCommandKey(bid,NO),NO);
  NSString *summary=[record[@"summary"] isKindOfClass:NSString.class]?record[@"summary"]:nil;
  double age=NSDate.date.timeIntervalSince1970-[record[@"at"] doubleValue];
- BOOL fresh=summary.length&&[record[@"version"] isEqual:MANGO_VERSION]&&[record[@"id"] isEqual:request[@"id"]]&&[request[@"action"] isEqual:@"diagnostic"]&&age>=0&&age<=30;
- NSString *state=fresh?@"实时（本次请求）":@"诊断未刷新 · 历史缓存";
+ NSDictionary *presence=MangoReturnRead([@"process." stringByAppendingString:bid]);
+ double heartbeatAge=CACurrentMediaTime()-[presence[@"at"] doubleValue];
+ BOOL live=presence&&heartbeatAge>=0&&heartbeatAge<5&&[presence[@"pid"] intValue]>0&&[presence[@"state"] integerValue]!=UIApplicationStateBackground;
+ BOOL fresh=summary.length&&live&&[presence[@"pid"] isEqual:record[@"pid"]]&&[presence[@"version"] isEqual:record[@"version"]]&&[record[@"version"] isEqual:MANGO_VERSION]&&[record[@"id"] isEqual:request[@"id"]]&&[request[@"action"] isEqual:@"diagnostic"]&&age>=0&&age<=30;
+ NSString *state=fresh?@"实时（本次请求）":@"诊断未刷新 · 以下为历史缓存";
  if(!summary.length){
   id legacy=[[MangoCareStore shared] objectForKey:[@"MangoGlobalStatus." stringByAppendingString:bid]];
   if([legacy isKindOfClass:NSString.class])summary=legacy;
@@ -8173,15 +8189,31 @@ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.pa
  NSString *targetVersion=[record[@"version"] isKindOfClass:NSString.class]?record[@"version"]:@"未知";
  NSString *time=record[@"at"]?[NSDate dateWithTimeIntervalSince1970:[record[@"at"] doubleValue]].description:@"未知";
  NSString *head=[NSString stringWithFormat:@"当前插件版本：%@\n目标：%@ · 进程版本：%@ · PID：%@\n诊断状态：%@\n生成时间：%@\n",MANGO_VERSION,bid,targetVersion,record[@"pid"]?:@"未知",state,time];
+ if(live&&!fresh)head=[head stringByAppendingFormat:@"当前活跃进程：%@ · PID：%@（历史内容不代表该进程）\n",presence[@"version"]?:@"未知",presence[@"pid"]];
  return [head stringByAppendingString:summary?:self.diagnostics?:@"暂无诊断"];
+}
+- (void)refreshDiagnosticPanel:(MangoCareMemoPanel *)report attempt:(NSUInteger)attempt{
+ if(self.presentedViewController!=report||report.isBeingDismissed||report.page!=10)return;
+ NSString *current=[[self mangoDiagnosticReport] stringByAppendingString:MangoStoreDiagnostics()];
+ BOOL fresh=[current containsString:@"诊断状态：实时（本次请求）"];
+ if(fresh||attempt>=9){
+  if(![report.diagnosticText isEqual:current]){report.diagnosticText=current;[report render];}
+  UIPasteboard.generalPasteboard.string=[[current stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
+  return;
+ }
+ __weak typeof(self) ws=self;__weak MangoCareMemoPanel *wr=report;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{if(ws&&wr)[ws refreshDiagnosticPanel:wr attempt:attempt+1];});
 }
 - (void)showDiagnostics{
  if(self.presentedViewController)return;
+ if(self.targetBid.length&&[MangoGlobalBackTarget() isEqual:self.targetBid])MangoGlobalSend(self.targetBid,@"diagnostic",0);
  NSString *info=[[self mangoDiagnosticReport] stringByAppendingString:MangoStoreDiagnostics()];
  UIPasteboard.generalPasteboard.string=[[info stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];
  MangoCareMemoPanel *report=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];
+ __weak typeof(self) ws=self;
+ report.diagnosticProvider=^NSString *{return ws?[[ws mangoDiagnosticReport] stringByAppendingString:MangoStoreDiagnostics()]:nil;};
  report.page=10;report.diagnosticText=info;report.diagnosticCopied=YES;report.targetWindow=self.view.window;report.parentCard=self.glassCard;if(MangoVideoControlVisible()&&mangoVideoControlHost.rootViewController==self)report.diagnosticActionClose=^{MangoCloseVideoControl();};
- [self presentViewController:report animated:NO completion:^{if(report.viewIfLoaded.window)self.glassCard.hidden=YES;}];
+ [self presentViewController:report animated:NO completion:^{if(report.viewIfLoaded.window){self.glassCard.hidden=YES;[self refreshDiagnosticPanel:report attempt:0];}}];
 }
 - (void)copyInfo:(UILongPressGestureRecognizer *)g{
  if(g.state==UIGestureRecognizerStateBegan){UIPasteboard.generalPasteboard.string=[[[[self mangoDiagnosticReport] stringByAppendingString:MangoStoreDiagnostics()] stringByAppendingString:MangoMemoManagerSummary()] stringByAppendingString:MangoDiagHistory()];[self close];}

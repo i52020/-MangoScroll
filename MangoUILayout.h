@@ -20,6 +20,19 @@ static BOOL MangoUIFullDisplay(CGSize size,UIScreen *screen){
  CGFloat a=MIN(size.width,size.height),b=MAX(size.width,size.height),x=MIN(fixed.width,fixed.height),y=MAX(fixed.width,fixed.height);
  return x>0&&y>0&&a>=x*.94&&a<=x*1.06&&b>=y*.94&&b<=y*1.06;
 }
+// Capture actual oriented axes in the invariant physical display space.
+static CGAffineTransform MangoUIBasis(id<UICoordinateSpace> space,id<UICoordinateSpace> fixed){
+ CGPoint p=[space convertPoint:CGPointZero toCoordinateSpace:fixed];
+ CGPoint x=[space convertPoint:CGPointMake(100,0) toCoordinateSpace:fixed],y=[space convertPoint:CGPointMake(0,100) toCoordinateSpace:fixed];
+ return CGAffineTransformMake((x.x-p.x)/100,(x.y-p.y)/100,(y.x-p.x)/100,(y.y-p.y)/100,0,0);
+}
+static BOOL MangoUIBasisOK(CGAffineTransform m){
+ CGFloat det=m.a*m.d-m.b*m.c;
+ return isfinite(m.a)&&isfinite(m.b)&&isfinite(m.c)&&isfinite(m.d)&&isfinite(det)&&det>.1&&det<10;
+}
+static BOOL MangoUITransformNear(CGAffineTransform a,CGAffineTransform b){
+ return fabs(a.a-b.a)<.0001&&fabs(a.b-b.b)<.0001&&fabs(a.c-b.c)<.0001&&fabs(a.d-b.d)<.0001&&fabs(a.tx-b.tx)<.01&&fabs(a.ty-b.ty)<.01;
+}
 static NSDictionary *MangoUIAppGeometry(UIWindow *w){
  UIWindowScene *scene=w.windowScene;
  if(!w||!scene||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||scene.activationState!=UISceneActivationStateForegroundActive)return nil;
@@ -27,6 +40,8 @@ static NSDictionary *MangoUIAppGeometry(UIWindow *w){
  if(!MangoUIOrientationOK(orientation,size)||!MangoUIFullDisplay(size,scene.screen)||!MangoUIFullDisplay(w.bounds.size,scene.screen)||(w.bounds.size.width>w.bounds.size.height)!=(size.width>size.height))return nil;
  UIEdgeInsets a=w.safeAreaInsets;
  NSMutableDictionary *record=[@{@"orientation":@(orientation),@"width":@(size.width),@"height":@(size.height),@"safe":@[@(a.top),@(a.left),@(a.bottom),@(a.right)]} mutableCopy];
+ CGAffineTransform axes=MangoUIBasis(scene.coordinateSpace,scene.screen.fixedCoordinateSpace);
+ if(MangoUIBasisOK(axes))record[@"axes"]=@[@(axes.a),@(axes.b),@(axes.c),@(axes.d)];
  CGRect guide=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
  CGRect keyboard=CGRectNull;
  if(MangoUIRectOK(guide)&&guide.size.height>MAX(12,a.bottom+8))keyboard=guide;
@@ -241,15 +256,29 @@ static BOOL MangoUIPanelCanvasSync(UIView *root){
  UIView *canvas=objc_getAssociatedObject(root,&mangoUIPanelCanvasKey);
  if(!canvas||!MangoUIRectOK(root.bounds))return NO;
  UIWindow *w=root.window;NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
- BOOL owned=w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"manual"] boolValue];
+ BOOL owned=w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue];
  CGSize size=root.bounds.size;CGAffineTransform transform=CGAffineTransformIdentity;
+ CGPoint center=CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds));
  if(owned){
-  UIInterfaceOrientation native=(UIInterfaceOrientation)[meta[@"native"] integerValue],target=(UIInterfaceOrientation)[meta[@"orientation"] integerValue];
+  UIInterfaceOrientation target=(UIInterfaceOrientation)[meta[@"orientation"] integerValue];
   CGSize targetSize=CGSizeMake([meta[@"width"] doubleValue],[meta[@"height"] doubleValue]);
-  if(MangoUIOrientationOK(native,size)&&MangoUIOrientationOK(target,targetSize)){size=targetSize;transform=CGAffineTransformMakeRotation(MangoUIAngle(target)-MangoUIAngle(native));}
+  id<UICoordinateSpace> fixed=w.screen.fixedCoordinateSpace;
+  if(!fixed||!MangoUIOrientationOK(target,targetSize)||!MangoUIRectOK(fixed.bounds))return NO;
+  CGAffineTransform parent=MangoUIBasis(root,fixed),desired=CGAffineTransformIdentity;
+  NSArray *axes=meta[@"axes"];
+  if([axes isKindOfClass:NSArray.class]&&axes.count==4)
+   desired=CGAffineTransformMake([axes[0] doubleValue],[axes[1] doubleValue],[axes[2] doubleValue],[axes[3] doubleValue],0,0);
+  else desired=CGAffineTransformMakeRotation(MangoUIAngle(target));
+  if(!MangoUIBasisOK(parent)||!MangoUIBasisOK(desired))return NO;
+  // Absolute target axes divided by the parent's actual axes, not by a
+  // nominal orientation enum or by the parent's transient aspect ratio.
+  transform=CGAffineTransformConcat(desired,CGAffineTransformInvert(parent));
+  center=[root convertPoint:CGPointMake(CGRectGetMidX(fixed.bounds),CGRectGetMidY(fixed.bounds)) fromCoordinateSpace:fixed];
+  if(!isfinite(center.x)||!isfinite(center.y)||!MangoUIBasisOK(transform))return NO;
+  size=targetSize;
  }
- CGPoint center=CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds));CGRect bounds=(CGRect){CGPointZero,size};
- if(CGRectEqualToRect(canvas.bounds,bounds)&&CGPointEqualToPoint(canvas.center,center)&&CGAffineTransformEqualToTransform(canvas.transform,transform))return NO;
+ CGRect bounds=(CGRect){CGPointZero,size};
+ if(CGRectEqualToRect(canvas.bounds,bounds)&&fabs(canvas.center.x-center.x)<.01&&fabs(canvas.center.y-center.y)<.01&&MangoUITransformNear(canvas.transform,transform))return NO;
  [UIView performWithoutAnimation:^{canvas.transform=transform;canvas.bounds=bounds;canvas.center=center;[canvas setNeedsLayout];}];return YES;
 }
 static CGRect MangoUIPanelViewport(UIView *v,BOOL avoidKeyboard){
@@ -258,8 +287,8 @@ static CGRect MangoUIPanelViewport(UIView *v,BOOL avoidKeyboard){
  if(!canvas)return MangoUIViewport(v,avoidKeyboard);
  MangoUIPanelCanvasSync(v);
  UIWindow *w=v.window;NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
- BOOL manual=w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"manual"] boolValue];
- CGRect full=manual?UIEdgeInsetsInsetRect(canvas.bounds,MangoUISafeRecord(meta,canvas.bounds.size)):CGRectIntersection(canvas.bounds,[v convertRect:UIEdgeInsetsInsetRect(v.bounds,v.safeAreaInsets) toView:canvas]);
+ BOOL authoritative=w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"frontSafe"] boolValue];
+ CGRect full=authoritative?UIEdgeInsetsInsetRect(canvas.bounds,MangoUISafeRecord(meta,canvas.bounds.size)):CGRectIntersection(canvas.bounds,[v convertRect:UIEdgeInsetsInsetRect(v.bounds,v.safeAreaInsets) toView:canvas]);
  if(!MangoUIRectOK(full))full=canvas.bounds;
  if(!avoidKeyboard||!w||!MangoUIRectOK(full))return full;
  NSDictionary *keyboard=MangoReminderKeyboardState();NSString *kind=keyboard[@"state"];
@@ -279,7 +308,13 @@ static CGRect MangoUIPanelViewport(UIView *v,BOOL avoidKeyboard){
 }
 static void MangoUIPanelLayoutLog(UIViewController *vc,CGRect safe,UIView *card,UIScrollView *scroll){
  if(!vc.view.window||![objc_getAssociatedObject(vc.view.window,&mangoUIPanelWindowKey) boolValue]||!MangoUIRectOK(safe))return;
- UIView *canvas=objc_getAssociatedObject(vc.view,&mangoUIPanelCanvasKey);NSString *state=[NSString stringWithFormat:@"orientation=%ld · root=%@ · canvas=%@ · safe=%@ · card=%@ · scroll=%@ · content=%@",(long)MangoUIWindowOrientation(vc.view.window),NSStringFromCGRect(vc.view.bounds),NSStringFromCGRect(canvas.bounds),NSStringFromCGRect(safe),NSStringFromCGRect(card.frame),NSStringFromCGRect(scroll.bounds),NSStringFromCGSize(scroll.contentSize)];
+ UIView *canvas=objc_getAssociatedObject(vc.view,&mangoUIPanelCanvasKey);
+ id<UICoordinateSpace> fixed=vc.view.window.screen.fixedCoordinateSpace;
+ CGRect physical=card&&fixed?[card convertRect:card.bounds toCoordinateSpace:fixed]:CGRectNull;
+ CGRect visible=fixed?CGRectIntersection(physical,fixed.bounds):CGRectNull;
+ CGAffineTransform effective=canvas&&fixed?MangoUIBasis(canvas,fixed):CGAffineTransformIdentity;
+ CALayer *presentation=canvas.layer.presentationLayer;CGAffineTransform rendered=presentation&&CATransform3DIsAffine(presentation.transform)?CATransform3DGetAffineTransform(presentation.transform):canvas.transform;
+ NSString *state=[NSString stringWithFormat:@"orientation=%ld · root=%@ · canvas=%@ · safe=%@ · card=%@ · scroll=%@ · content=%@ · rootT=%@ · canvasT=%@ · renderedT=%@ · effective=%@ · center=%@ · fixedCard=%@ · visible=%@",(long)MangoUIWindowOrientation(vc.view.window),NSStringFromCGRect(vc.view.bounds),NSStringFromCGRect(canvas.bounds),NSStringFromCGRect(safe),NSStringFromCGRect(card.frame),NSStringFromCGRect(scroll.bounds),NSStringFromCGSize(scroll.contentSize),NSStringFromCGAffineTransform(vc.view.transform),NSStringFromCGAffineTransform(canvas.transform),NSStringFromCGAffineTransform(rendered),NSStringFromCGAffineTransform(effective),NSStringFromCGPoint(canvas.center),NSStringFromCGRect(physical),NSStringFromCGRect(visible)];
  if(![objc_getAssociatedObject(vc,&mangoUIPanelDiagnosticKey) isEqual:state]){
   objc_setAssociatedObject(vc,&mangoUIPanelDiagnosticKey,state,OBJC_ASSOCIATION_COPY_NONATOMIC);
   MangoDiagEvent(@"面板实际布局",[NSString stringWithFormat:@"%@#%@ · %@",NSStringFromClass(vc.class),MangoDiagID(vc),state]);
@@ -317,7 +352,7 @@ static void MangoUIPanelReconcile(UIWindow *w){
  for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController){
   if(![vc isKindOfClass:MangoUIHostController.class]||vc.isBeingDismissed)break;
   UIView *v=vc.viewIfLoaded;if(!v||v.window!=w)continue;
-  if(MangoUIPanelCanvasSync(v))[v setNeedsLayout];
+  if(MangoUIPanelCanvasSync(v)){[v setNeedsLayout];[v layoutIfNeeded];}
  }
 }
 static void MangoUIWindowSync(UIWindow *w){
@@ -335,13 +370,21 @@ static void MangoUIWindowSync(UIWindow *w){
   NSString *bid=MangoUIFront();CFTimeInterval now=CACurrentMediaTime();
   if(!front&&[prior[@"manual"] boolValue]&&[prior[@"front"] isEqual:bid]&&![bid isEqual:@"home"]&&![bid isEqual:@"locked"]&&now-[prior[@"confirmedAt"] doubleValue]<1.5){target=(UIInterfaceOrientation)[prior[@"orientation"] integerValue];manual=target!=native;}
   CGSize size=frame.size;if(manual&&UIInterfaceOrientationIsLandscape(native)!=UIInterfaceOrientationIsLandscape(target))size=CGSizeMake(size.height,size.width);
-  UIEdgeInsets a=manual?MangoUISafeRecord(front?:prior,size):UIEdgeInsetsZero;
-  NSDictionary *meta=@{@"orientation":@(target),@"native":@(native),@"manual":@(manual),@"width":@(size.width),@"height":@(size.height),@"safe":@[@(a.top),@(a.left),@(a.bottom),@(a.right)],@"front":bid?:@"",@"confirmedAt":front?@(now):(prior[@"confirmedAt"]?:@0)};
-  BOOL changed=![prior[@"orientation"] isEqual:meta[@"orientation"]]||![prior[@"native"] isEqual:meta[@"native"]]||![prior[@"safe"] isEqual:meta[@"safe"]]||![prior[@"width"] isEqual:meta[@"width"]]||![prior[@"height"] isEqual:meta[@"height"]];
+  BOOL frontSafe=front!=nil||(manual&&[prior[@"front"] isEqual:bid]&&[prior[@"frontSafe"] boolValue]);
+  UIEdgeInsets a=frontSafe?MangoUISafeRecord(front?:prior,size):UIEdgeInsetsZero;
+  NSArray *axes=front[@"axes"];
+  if(!axes&&manual&&[prior[@"front"] isEqual:bid]&&[prior[@"orientation"] integerValue]==target)axes=prior[@"axes"];
+  if(!axes){
+   CGAffineTransform basis=manual?CGAffineTransformMakeRotation(MangoUIAngle(target)):MangoUIBasis(scene.coordinateSpace,scene.screen.fixedCoordinateSpace);
+   if(MangoUIBasisOK(basis))axes=@[@(basis.a),@(basis.b),@(basis.c),@(basis.d)];
+  }
+  NSDictionary *meta=@{@"orientation":@(target),@"native":@(native),@"manual":@(manual),@"width":@(size.width),@"height":@(size.height),@"safe":@[@(a.top),@(a.left),@(a.bottom),@(a.right)],@"frontSafe":@(frontSafe),@"axes":axes?:@[],@"front":bid?:@"",@"confirmedAt":front?@(now):(prior[@"confirmedAt"]?:@0)};
+  BOOL changed=![prior[@"orientation"] isEqual:meta[@"orientation"]]||![prior[@"native"] isEqual:meta[@"native"]]||![prior[@"safe"] isEqual:meta[@"safe"]]||![prior[@"width"] isEqual:meta[@"width"]]||![prior[@"height"] isEqual:meta[@"height"]]||![prior[@"axes"] isEqual:meta[@"axes"]]||![prior[@"frontSafe"] isEqual:meta[@"frontSafe"]];
   objc_setAssociatedObject(w,&mangoUIOrientationKey,meta,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  if(!CGAffineTransformIsIdentity(w.transform)||!CGRectEqualToRect(w.frame,frame)){[UIView performWithoutAnimation:^{w.transform=CGAffineTransformIdentity;w.frame=frame;}];changed=YES;}
+  // UIKit owns the window and presentation container: never fight its frame
+  // updates while mounting a sheet or changing the foreground application.
   MangoUIPanelReconcile(w);
-  if(changed){for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController){if(![vc isKindOfClass:MangoUIHostController.class])break;[vc.viewIfLoaded setNeedsLayout];}MangoDiagEvent(@"面板方向",[NSString stringWithFormat:@"native=%ld · target=%ld · window=%@ · canvas=%@ · 来源=%@",(long)native,(long)target,NSStringFromCGRect(w.bounds),NSStringFromCGSize(size),bid?:@""]);}
+  if(changed){for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController){if(![vc isKindOfClass:MangoUIHostController.class])break;UIView *v=vc.viewIfLoaded;if(v.window==w){[v setNeedsLayout];[v layoutIfNeeded];}}MangoDiagEvent(@"面板方向",[NSString stringWithFormat:@"native=%ld · target=%ld · window=%@ · canvas=%@ · 来源=%@",(long)native,(long)target,NSStringFromCGRect(w.bounds),NSStringFromCGSize(size),bid?:@""]);}
   return;
  }
  // Do not rotate a system picker, share sheet, or other unowned controller.
