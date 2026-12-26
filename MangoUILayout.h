@@ -5,6 +5,9 @@ static NSString *MangoCareFront(void);
 static BOOL MangoSwitcherVisible(void);
 static BOOL MangoUIExternalSplitPresent(void);
 static NSDictionary *MangoReturnRead(NSString *key);
+static BOOL MangoReturnWrite(NSString *key,NSDictionary *record);
+static NSString *MangoReminderKeyboardScope(void);
+static BOOL MangoReminderOwnKeyboard(void);
 static char mangoUIOrientationKey,mangoUIExtraInsetsKey;
 static BOOL MangoUIRectOK(CGRect r){
  return !CGRectIsNull(r)&&!CGRectIsInfinite(r)&&!CGRectIsEmpty(r)&&isfinite(r.origin.x)&&isfinite(r.origin.y)&&isfinite(r.size.width)&&isfinite(r.size.height);
@@ -96,6 +99,130 @@ static CGRect MangoUIViewport(UIView *v,BOOL avoidKeyboard){
   if(MangoUIRectOK(obstacle))safe.size.height=MAX(0,CGRectGetMinY(obstacle)-CGRectGetMinY(safe)-20);
  }
  return safe;
+}
+// Dedicated reminder placement state: a disappearing layout guide or a
+// heartbeat without a keyboard sample is not proof of keyboard dismissal.
+static NSDictionary *mangoReminderKeyboardLocal;
+static BOOL mangoReminderKeyboardHidePending,mangoReminderKeyboardDirty;
+static CFTimeInterval mangoReminderKeyboardReadAt;
+static NSString *MangoReminderKeyboardKey(NSString *bid){return [@"reminderKeyboard." stringByAppendingString:bid?:@""];}
+static CGRect MangoReminderReadRect(NSArray *a){
+ if(![a isKindOfClass:NSArray.class]||a.count!=4)return CGRectNull;
+ for(id n in a)if(![n isKindOfClass:NSNumber.class])return CGRectNull;
+ CGRect r=CGRectMake([a[0] doubleValue],[a[1] doubleValue],[a[2] doubleValue],[a[3] doubleValue]);
+ return MangoUIRectOK(r)?r:CGRectNull;
+}
+static void MangoReminderKeyboardFlush(void){
+ if(!mangoReminderKeyboardDirty||!mangoReminderKeyboardLocal||MangoGlobalReminderProcess())return;
+ NSString *bid=NSBundle.mainBundle.bundleIdentifier;if(!bid.length)return;
+ if(MangoReturnWrite(MangoReminderKeyboardKey(bid),mangoReminderKeyboardLocal)){
+  mangoReminderKeyboardDirty=NO;notify_post("com.mango.scroll.global.keyboard.v1");
+ }
+}
+static void MangoReminderKeyboardSet(NSString *state,CGRect fixed,NSString *reason){
+ NSMutableDictionary *next=[@{@"pid":@(getpid()),@"state":state,@"at":@(CACurrentMediaTime()),@"reason":reason?:@"未知"} mutableCopy];
+ if(MangoUIRectOK(fixed))next[@"fixed"]=@[@(fixed.origin.x),@(fixed.origin.y),@(fixed.size.width),@(fixed.size.height)];
+ if(MangoGlobalReminderProcess())next[@"scope"]=MangoCareFront()?:@"";
+ BOOL same=[mangoReminderKeyboardLocal[@"state"] isEqual:state]&&((!next[@"fixed"]&&!mangoReminderKeyboardLocal[@"fixed"])||[next[@"fixed"] isEqual:mangoReminderKeyboardLocal[@"fixed"]])&&(!MangoGlobalReminderProcess()||[next[@"scope"] isEqual:mangoReminderKeyboardLocal[@"scope"]]);
+ if(!same){
+  mangoReminderKeyboardLocal=[next copy];mangoReminderKeyboardDirty=!MangoGlobalReminderProcess();
+  mangoReminderKeyboardReadAt=0;MangoDiagEvent(@"提醒键盘状态",[NSString stringWithFormat:@"%@ · %@ · fixed=%@",state,reason,NSStringFromCGRect(fixed)]);
+ }
+ MangoReminderKeyboardFlush();
+}
+static CGRect MangoReminderFixedFrame(UIWindow *w,CGRect screenFrame){
+ if(!w||!MangoUIRectOK(screenFrame))return CGRectNull;
+ UIScreen *screen=w.screen;
+ CGRect fixed=[screen.fixedCoordinateSpace convertRect:screenFrame fromCoordinateSpace:screen.coordinateSpace];
+ CGRect visible=CGRectIntersection(fixed,screen.fixedCoordinateSpace.bounds);
+ if(!MangoUIRectOK(visible))return CGRectNull;
+ CGRect local=[w convertRect:visible fromCoordinateSpace:screen.fixedCoordinateSpace];
+ if(!MangoUIRectOK(local)||local.size.height<=MAX(12,w.safeAreaInsets.bottom+8))return CGRectNull;
+ return visible;
+}
+static void MangoReminderKeyboardEvent(NSNotification *note,UIWindow *w){
+ NSString *name=note.name;
+ if([name isEqual:UIKeyboardWillHideNotification]){mangoReminderKeyboardHidePending=YES;return;}
+ if([name isEqual:UIKeyboardDidHideNotification]){
+  mangoReminderKeyboardHidePending=NO;MangoReminderKeyboardSet(@"hidden",CGRectNull,@"DidHide");return;
+ }
+ BOOL willShow=[name isEqual:UIKeyboardWillShowNotification],didShow=[name isEqual:UIKeyboardDidShowNotification],didFrame=[name isEqual:UIKeyboardDidChangeFrameNotification];
+ if(willShow||didShow)mangoReminderKeyboardHidePending=NO;
+ if(mangoReminderKeyboardHidePending)return;
+ if(!MangoGlobalReminderProcess()&&UIApplication.sharedApplication.applicationState==UIApplicationStateBackground)return;
+ NSValue *end=note.userInfo[UIKeyboardFrameEndUserInfoKey];if(!end||!w)return;
+ CGRect fixed=MangoReminderFixedFrame(w,end.CGRectValue);
+ if(MangoUIRectOK(fixed)){
+  MangoReminderKeyboardSet(@"visible",fixed,didFrame?@"DidChangeFrame":didShow?@"DidShow":willShow?@"WillShow":@"WillChangeFrame");
+ }else if(didFrame&&MangoUIRectOK(end.CGRectValue)){
+  CGRect physical=[w.screen.fixedCoordinateSpace convertRect:end.CGRectValue fromCoordinateSpace:w.screen.coordinateSpace];
+  CGRect overlap=CGRectIntersection(physical,w.screen.fixedCoordinateSpace.bounds);
+  if(CGRectIsNull(overlap)||CGRectIsEmpty(overlap))MangoReminderKeyboardSet(@"hidden",CGRectNull,@"DidChangeFrame offscreen");
+ }
+}
+static void MangoReminderKeyboardBootstrap(UIWindow *w){
+ if(MangoGlobalReminderProcess())return;
+ if(w&&UIApplication.sharedApplication.applicationState!=UIApplicationStateBackground&&!mangoReminderKeyboardHidePending){
+  NSString *state=mangoReminderKeyboardLocal[@"state"];
+  if(!state.length||[state isEqual:@"inactive"]){
+   CGRect guide=CGRectIntersection(w.keyboardLayoutGuide.layoutFrame,w.bounds);
+   if(MangoUIRectOK(guide)&&guide.size.height>MAX(12,w.safeAreaInsets.bottom+8)){
+    CGRect fixed=CGRectIntersection([w convertRect:guide toCoordinateSpace:w.screen.fixedCoordinateSpace],w.screen.fixedCoordinateSpace.bounds);
+    if(MangoUIRectOK(fixed))MangoReminderKeyboardSet(@"visible",fixed,@"首次实际键盘布局");
+   }
+  }
+ }
+ MangoReminderKeyboardFlush();
+}
+static NSDictionary *MangoReminderKeyboardState(void){
+ if(!MangoGlobalReminderProcess())return mangoReminderKeyboardLocal;
+ if(MangoReminderOwnKeyboard()&&mangoReminderKeyboardLocal)return mangoReminderKeyboardLocal;
+ static NSString *scope;static NSDictionary *confirmed;static NSNumber *confirmedPID;
+ CFTimeInterval now=CACurrentMediaTime();
+ if(!mangoReminderKeyboardReadAt||now-mangoReminderKeyboardReadAt>=.12){
+  mangoReminderKeyboardReadAt=now;NSString *next=MangoReminderKeyboardScope();
+  if(![scope isEqual:next]){scope=[next copy];confirmed=nil;confirmedPID=nil;}
+  if(scope.length){
+   NSDictionary *presence=MangoReturnRead([@"process." stringByAppendingString:scope]),*record=MangoReturnRead(MangoReminderKeyboardKey(scope));
+   NSNumber *pid=presence[@"pid"];double age=now-[presence[@"at"] doubleValue];
+   BOOL fresh=pid.intValue>0&&presence[@"state"]&&age>=0&&age<5&&[presence[@"state"] integerValue]!=UIApplicationStateBackground;
+   if(pid&&confirmedPID&&![pid isEqual:confirmedPID]){confirmed=nil;confirmedPID=nil;}
+   if([presence[@"state"] integerValue]==UIApplicationStateBackground&&[pid isEqual:confirmedPID]){confirmed=nil;confirmedPID=nil;}
+   if(fresh&&[record[@"pid"] isEqual:pid]&&record[@"at"]&&[record[@"at"] doubleValue]<=now){
+    NSString *state=record[@"state"];
+    if([state isEqual:@"inactive"]){confirmed=nil;confirmedPID=nil;}
+    else if([state isEqual:@"hidden"]||([state isEqual:@"visible"]&&MangoUIRectOK(MangoReminderReadRect(record[@"fixed"])))){
+     if(!confirmed||[record[@"at"] doubleValue]>=[confirmed[@"at"] doubleValue]){
+      if(![confirmed isEqualToDictionary:record])MangoDiagEvent(@"提醒键盘定位",[NSString stringWithFormat:@"来源=%@ · pid=%@ · %@ · %@",scope,pid,state,record[@"reason"]?:@""]);
+      confirmed=record;confirmedPID=pid;
+     }
+    }
+   }
+   // Read failures and heartbeat expiry alone never clear a confirmed state.
+  }
+ }
+ if(confirmed)return confirmed;
+ if([mangoReminderKeyboardLocal[@"scope"] isEqual:MangoUIFront()])return mangoReminderKeyboardLocal;
+ return nil;
+}
+static CGRect MangoUIReminderViewport(UIView *v){
+ CGRect safe=MangoUIViewport(v,NO);if(!v)return safe;
+ UIWindow *w=[v isKindOfClass:UIWindow.class]?(UIWindow *)v:v.window;if(!w)return safe;
+ NSDictionary *state=MangoReminderKeyboardState();NSString *kind=state[@"state"];
+ if([kind isEqual:@"hidden"])return safe;
+ if([kind isEqual:@"visible"]){
+  CGRect fixed=MangoReminderReadRect(state[@"fixed"]);
+  if(MangoUIRectOK(fixed)){
+   CGRect local=[w convertRect:fixed fromCoordinateSpace:w.screen.fixedCoordinateSpace];if(v!=w)local=[w convertRect:local toView:v];
+   CGRect obstacle=CGRectIntersection(safe,local);
+   if(MangoUIRectOK(obstacle))safe.size.height=MAX(0,CGRectGetMinY(obstacle)-CGRectGetMinY(safe)-20);
+   return safe;
+  }
+ }
+ return MangoUIViewport(v,YES); // Unconfirmed producer: native geometry only.
+}
+static BOOL MangoReminderVerticalReflow(CGRect old,CGRect next){
+ return MangoUIRectOK(old)&&MangoUIRectOK(next)&&fabs(old.size.width-next.size.width)<1&&fabs(old.origin.x-next.origin.x)<1&&fabs(old.origin.y-next.origin.y)<1&&fabs(old.size.height-next.size.height)>1;
 }
 static CGFloat MangoUIPanelWidth(CGRect safe,CGFloat wideLimit){
  return MAX(1,MIN(safe.size.width>safe.size.height*1.2?wideLimit:350,safe.size.width-24));

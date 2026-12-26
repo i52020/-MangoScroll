@@ -3865,7 +3865,7 @@ static NSString *MangoCareDraw(NSSet *excluded){
  if(!choices.count)choices=[bag mutableCopy];NSString *next=choices[arc4random_uniform((uint32_t)choices.count)];[bag removeObject:next];return next;
 }
 static NSInteger MangoCareStyle(void){return MAX(0,MIN(9,[[MangoCareStore shared] integerForKey:@"MangoCareStyle"]));}
-static CGRect MangoCareSafe(UIWindow *w){if(w==mangoCareHostWindow&&mangoCareSourceWindow)w=mangoCareSourceWindow;return MangoUIViewport(w,YES);}
+static CGRect MangoCareSafe(UIWindow *w){if(w==mangoCareHostWindow&&mangoCareSourceWindow)w=mangoCareSourceWindow;return MangoUIReminderViewport(w);}
 static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  NSInteger p=MAX(0,MIN(2,[[MangoCareStore shared] integerForKey:@"MangoCarePosition"]));
  CGFloat half=size.height*factor*.5+8;
@@ -4214,7 +4214,10 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
   if(!self.geometryHold){self.geometryHold=YES;self.geometryRemaining=MAX(0,MIN(5,self.deadline-now));MangoDiagEvent(@"横竖屏提醒",@"关心显示空间不足 · 保留剩余倒计时");}
   self.hidden=YES;
  }else if((self.hidden||self.geometryHold||!CGRectEqualToRect(safe,self.lastSafe))&&now-self.safeChangedAt>=.20){
-  [UIView performWithoutAnimation:^{[self layoutCareDeck];}];
+  CGRect previous=self.lastSafe;BOOL animate=!self.hidden&&!self.expanded&&!UIAccessibilityIsReduceMotionEnabled()&&MangoReminderVerticalReflow(previous,safe);
+  if(animate)[UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{[self layoutCareDeck];} completion:nil];
+  else [UIView performWithoutAnimation:^{[self layoutCareDeck];}];
+  MangoDiagEvent(@"提醒卡片定位",[NSString stringWithFormat:@"关心#%@ · %@ → %@",MangoDiagID(self),NSStringFromCGRect(previous),NSStringFromCGRect(self.lastSafe)]);
   if(self.geometryHold&&!self.hidden){self.deadline=now+self.geometryRemaining;self.geometryHold=NO;MangoDiagEvent(@"横竖屏提醒",@"关心恢复显示 · 继续剩余倒计时");}
  }}
  if(self.geometryHold)return;
@@ -4293,7 +4296,7 @@ static void MangoCareShow(UIWindow *w){
  MangoCareBanner *banner=[[MangoCareBanner alloc]initWithEffect:nil];banner.contentView.backgroundColor=[UIColor colorWithRed:1 green:.95 blue:.97 alpha:1];
  banner.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);banner.center=MangoCareCenter(safe,banner.bounds.size,1);banner.layer.cornerRadius=style==2?35:style==1?30:28;banner.layer.cornerCurve=kCACornerCurveContinuous;banner.clipsToBounds=YES;banner.userInteractionEnabled=YES;banner.layer.borderWidth=1;banner.layer.borderColor=[UIColor colorWithWhite:1 alpha:.85].CGColor;
  NSDictionary *media=resume?resume[@"media"]:[d objectForKey:@"MangoCareMedia"];NSInteger photo=resume?[resume[@"photo"] integerValue]:MangoCareResolvedPhoto(YES);
- banner.sessionID=resume[@"id"]?:mangoCareNewSessionID;banner.careMedia=media;banner.basePhoto=photo;banner.careHeading=heading;banner.careStyle=style;banner.focusedIndex=-1;banner.lastSafe=safe;
+ banner.sessionID=resume[@"id"]?:mangoCareNewSessionID;banner.careMedia=media;banner.basePhoto=photo;banner.careHeading=heading;banner.careStyle=style;banner.focusedIndex=-1;banner.lastSafe=safe;banner.pendingSafe=safe;banner.safeChangedAt=CACurrentMediaTime();
  banner.deckEnabled=messages.count>1;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.cardSize=CGSizeMake(width,height);
  if(style>=5){banner.clipsToBounds=NO;banner.contentView.clipsToBounds=NO;}
  banner.contentView.backgroundColor=UIColor.clearColor;banner.layer.cornerRadius=0;banner.layer.borderWidth=0;banner.clipsToBounds=NO;
@@ -5772,6 +5775,23 @@ static NSString *MangoGlobalBackTarget(void){
  }
  return MangoReturnApp(front)?front:nil;
 }
+// Only consult the existing verified split selection; never invoke or
+// change return routing for reminder placement.
+static NSString *MangoReminderKeyboardScope(void){
+ NSString *front=MangoUIFront();
+ if([front isEqual:@"locked"]||MangoSwitcherVisible())return nil;
+ if(!mangoUnresolvedRemoteHost&&mangoSelectedSplit&&mangoSelectedSplitSession.length){
+  NSString *bid=mangoSelectedSplitFocus[@"bid"];NSDictionary *live=MangoFreshSplitFocus(bid,0,YES);
+  if(live&&[live[@"id"] isEqual:mangoSelectedSplitFocus[@"id"]]&&[live[@"pid"] isEqual:mangoSelectedSplitFocus[@"pid"]]){
+   NSDictionary *key=MangoReturnRead(MangoReminderKeyboardKey(bid));
+   if([key[@"pid"] isEqual:live[@"pid"]]&&([key[@"state"] isEqual:@"visible"]||[key[@"state"] isEqual:@"hidden"])){
+    NSDictionary *frontKey=MangoReturnApp(front)?MangoReturnRead(MangoReminderKeyboardKey(front)):nil;
+    if(![frontKey[@"state"] isEqual:@"visible"]||[key[@"at"] doubleValue]>=[frontKey[@"at"] doubleValue])return bid;
+   }
+  }
+ }
+ return MangoReturnApp(front)?front:nil;
+}
 static const char *MangoGlobalCommandNotification="com.mango.scroll.global.command.v1";
 static const char *MangoBackCommandNotification="com.mango.scroll.return.command.v2";
 static NSString *MangoTargetCommandName(NSString *bid,BOOL back){return [(back?@"com.mango.scroll.return.target.v3.":@"com.mango.scroll.command.target.v3.") stringByAppendingString:bid?:@""];}
@@ -6947,6 +6967,7 @@ mangoBackExecutedStrategy=MangoBackStrategyNone;
  NSDictionary *ack=@{@"id":nonce,@"ok":@(ok),@"reason":reason};seen[@(back)]=ack;MangoGlobalWrite(MangoGlobalAckKey(bid,back),ack,back);if(back)notify_post(MangoReturnAckNotification);MangoDiagEvent(@"全局指令",[NSString stringWithFormat:@"%@ · %@",action?:@"未知",reason]);
 }
 static void MangoGlobalReceive(void){if(MangoDesktopProcess())return;NSString *bid=NSBundle.mainBundle.bundleIdentifier;if(!bid.length)return;
+ MangoReminderKeyboardBootstrap(MangoContentWindow());
  static CFTimeInterval lastPresence=0;static NSDictionary *lastGeometry;CFTimeInterval now=CACurrentMediaTime();
  NSDictionary *geometry=MangoUIAppGeometry(MangoContentWindow());
  BOOL changed=geometry?![geometry isEqualToDictionary:lastGeometry]:lastGeometry!=nil;
@@ -7604,6 +7625,7 @@ self.windowLevel = self.inputSavedWindowLevel;
 }
 @end
 static MangoVideoControlWindow *mangoVideoControlHost;
+static BOOL MangoReminderOwnKeyboard(void){return MangoGlobalReminderProcess()&&mangoVideoControlHost.editingKey&&mangoVideoControlHost.inputTarget.isFirstResponder;}
 static BOOL mangoVideoControlClosing=NO;
 static BOOL MangoControlSettingsBlocks(void){
  if(!MangoVideoControlVisible())return mangoMemoSettingsOpen;
@@ -8360,6 +8382,7 @@ static BOOL MangoRectValid(CGRect r){
 }
 - (void)keyboardChanged:(NSNotification *)note{
  NSString *name=note.name;
+ MangoReminderKeyboardEvent(note,MangoReminderOwnKeyboard()?mangoVideoControlHost:MangoContentWindow());
  BOOL hiding=[name isEqualToString:UIKeyboardWillHideNotification],hidden=[name isEqualToString:UIKeyboardDidHideNotification];
  NSValue *endValue=note.userInfo[UIKeyboardFrameEndUserInfoKey];
  if(endValue){mangoKeyboardEndFrame=endValue.CGRectValue;mangoKeyboardEndKnown=MangoRectValid(mangoKeyboardEndFrame);}
@@ -9133,7 +9156,7 @@ if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive||
    [[NSNotificationCenter defaultCenter] addObserverForName:@"MangoGlobalExplicitStart" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){UIWindow *w=[n.object isKindOfClass:UIWindow.class]?n.object:nil;if(w&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive){BOOL started=[driver startFromWindow:w direction:1];NSMutableDictionary *result=n.userInfo[@"result"];if([result isKindOfClass:NSMutableDictionary.class])result[@"ok"]=@(started);MangoDiagEvent(@"启动保护",started?@"全局面板显式启动成功":@"全局面板显式启动未找到有效容器");}}];
   }else{
    int returnAck=-1;notify_register_dispatch(MangoReturnAckNotification,&returnAck,dispatch_get_main_queue(),^(int changed){for(NSString *bid in mangoReturnPending.allKeys.copy){NSString *nonce=mangoReturnPending[bid];NSDictionary *ack=MangoReturnRead(MangoGlobalAckKey(bid,YES));if([ack[@"id"] isEqual:nonce])MangoGlobalCheckAck(bid,@"back",nonce,0);}});
-   int keyboard=-1;notify_register_dispatch("com.mango.scroll.global.keyboard.v1",&keyboard,dispatch_get_main_queue(),^(int changed){mangoStoreCacheGeneration++;[edge refresh];});
+   int keyboard=-1;notify_register_dispatch("com.mango.scroll.global.keyboard.v1",&keyboard,dispatch_get_main_queue(),^(int changed){mangoStoreCacheGeneration++;mangoReminderKeyboardReadAt=0;[edge refresh];});
   }
   int token=-1;
   if(notify_register_dispatch(MangoOwnerName,&token,dispatch_get_main_queue(),^(int changed){[edge refresh];})==NOTIFY_STATUS_OK)mangoOwnerToken=token;
@@ -9153,7 +9176,7 @@ if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive||
     BOOL sceneLeaving=[n.name isEqualToString:UISceneWillDeactivateNotification]&&
      (n.object==mangoRunningSession.scene||n.object==mangoInterruptedSession.scene||n.object==mangoForegroundSession.scene);
     if(appLeaving&&!MangoDesktopProcess()&&mangoMemoPreviewOpen)MangoMemoEndPreview();
- if(appLeaving&&!MangoDesktopProcess()){if([n.name isEqual:UIApplicationDidEnterBackgroundNotification])MangoReturnInvalidateFocus();if(!MangoMemoShared())MangoMemoDetachSession(YES);MangoCareClockSuspend();[[MangoCareStore shared] setObject:@{@"visible":@NO} forKey:[@"MangoGlobalKeyboard." stringByAppendingString:bid]];notify_post("com.mango.scroll.global.keyboard.v1");}
+ if(appLeaving&&!MangoDesktopProcess()){if([n.name isEqual:UIApplicationDidEnterBackgroundNotification]){MangoReminderKeyboardSet(@"inactive",CGRectNull,@"进程进入后台");mangoReminderKeyboardHidePending=NO;MangoReturnInvalidateFocus();}if(!MangoMemoShared())MangoMemoDetachSession(YES);MangoCareClockSuspend();[[MangoCareStore shared] setObject:@{@"visible":@NO} forKey:[@"MangoGlobalKeyboard." stringByAppendingString:bid]];notify_post("com.mango.scroll.global.keyboard.v1");}
     // Preserve the existing local panel instance while its scene is inactive.
     if(!MangoDesktopProcess()&&(appLeaving||sceneLeaving)){
      MangoSuspendForeground();

@@ -657,7 +657,7 @@ static CGFloat MangoDeckJitter(uint32_t seed,NSUInteger index,uint32_t salt){uin
  }
 }
 - (void)reflow{
- UIView *parent=self.superview;if(!parent)return;CGRect safe=MangoUIViewport(parent,YES);if(safe.size.width<100||safe.size.height<100){self.hidden=YES;return;}self.hidden=NO;self.lastSafe=safe;
+ UIView *parent=self.superview;if(!parent)return;CGRect safe=MangoUIReminderViewport(parent);if(safe.size.width<100||safe.size.height<100){self.hidden=YES;return;}self.hidden=NO;self.lastSafe=safe;
  NSInteger n=self.cards.count;for(UILabel *clock in self.clocks)clock.hidden=self.expanded&&n>1;CGFloat extra=n>1?40:0;CGFloat total=self.width+self.gap*MIN(3,MAX(0,n-1));
  if(self.expanded&&n>1){
   self.transform=CGAffineTransformIdentity;CGFloat width=MAX(1,safe.size.width-8),gap=6;
@@ -683,7 +683,14 @@ static CGFloat MangoDeckJitter(uint32_t seed,NSUInteger index,uint32_t salt){uin
 }
 - (void)tick:(NSTimer *)timer{
  BOOL wasHidden=self.hidden;
- if(!self.moving&&self.superview&&(self.hidden||!CGRectEqualToRect(self.lastSafe,MangoUIViewport(self.superview,YES))))[self reflow];
+ if(!self.moving&&self.superview){
+  CGRect safe=MangoUIReminderViewport(self.superview);
+  if(self.hidden||!CGRectEqualToRect(self.lastSafe,safe)){
+   CGRect previous=self.lastSafe;BOOL animate=!self.hidden&&!self.expanded&&!UIAccessibilityIsReduceMotionEnabled()&&safe.size.width>=100&&safe.size.height>=100&&MangoReminderVerticalReflow(previous,safe);
+   if(animate)[UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:^{[self reflow];} completion:nil];else [self reflow];
+   if(!CGRectEqualToRect(previous,self.lastSafe))MangoDiagEvent(@"提醒卡片定位",[NSString stringWithFormat:@"备忘录#%@ · %@ → %@",MangoDiagID(self),NSStringFromCGRect(previous),NSStringFromCGRect(self.lastSafe)]);
+  }
+ }
  if(!MangoMemoOn()){self.diagCloseReason=@"总开关关闭";[self close];return;}
  if(self.expanded&&!self.moving)[self updateExpandedCards];
  CFTimeInterval now=CACurrentMediaTime();double elapsed=MAX(0,now-self.last);double dt=MangoGlobalReminderProcess()?elapsed:MIN(.3,elapsed);self.last=now;if(wasHidden)dt=0;
@@ -833,7 +840,7 @@ static void MangoMemoPopulateCard(MangoMemoBanner *banner, NSUInteger i, UIWindo
 static BOOL MangoMemoShow(UIWindow *w,NSArray *items){
  if(MangoMemoShared()){if(!MangoGlobalReminderProcess())return NO;w=MangoGlobalReminderHost();}
  if(!w||w.hidden||!items.count||mangoReminderBanner.superview||mangoMemoPreviewOpen||mangoMemoFileShareOpen||MangoControlSettingsBlocks()||(!MangoGlobalReminderProcess()&&UIApplication.sharedApplication.applicationState!=UIApplicationStateActive))return NO;
- CGRect safe=MangoUIViewport(w,YES);CGFloat extra=items.count>1?40:0;NSInteger theme=mangoMemoResumeSession?MAX(0,MIN(9,[mangoMemoResumeSession[@"theme"] integerValue])):MangoMemoTheme();CGFloat width=MIN(theme==1?244:theme==2?232:218,safe.size.width-85),height=MIN(theme==1?190:theme==2?258:220,safe.size.height-35-extra);if(width<130||height<130)return NO;
+ CGRect safe=MangoUIReminderViewport(w);CGFloat extra=items.count>1?40:0;NSInteger theme=mangoMemoResumeSession?MAX(0,MIN(9,[mangoMemoResumeSession[@"theme"] integerValue])):MangoMemoTheme();CGFloat width=MIN(theme==1?244:theme==2?232:218,safe.size.width-85),height=MIN(theme==1?190:theme==2?258:220,safe.size.height-35-extra);if(width<130||height<130)return NO;
  NSMutableArray *resolved=[NSMutableArray arrayWithCapacity:items.count];NSMutableArray<NSNumber *> *pool=[NSMutableArray array];for(NSInteger p=1;p<=(NSInteger)MangoMemoPhotoCount;p++)[pool addObject:@(p)];for(NSDictionary *m in items){NSMutableDictionary *copy=[m mutableCopy];if(!mangoMemoResumeSession&&MangoMemoRandomMode(m)){NSInteger p=MangoMemoRandomPhoto(m,YES);if(pool.count&&![pool containsObject:@(p)])p=[pool[arc4random_uniform((uint32_t)pool.count)] integerValue];[pool removeObject:@(p)];copy[@"MangoResolvedPhoto"]=@(p);}[resolved addObject:copy];}items=resolved;
  CGFloat gap=items.count<=1?0:items.count==2?22:items.count==3?15:8,peek=gap*MIN(3,items.count-1),total=width+peek;
  MangoMemoBanner *banner=[MangoMemoBanner new];banner.sessionID=mangoMemoResumeSession[@"id"]?:NSUUID.UUID.UUIDString;banner.heldTouches=[NSHashTable weakObjectsHashTable];banner.items=items;banner.cards=[NSMutableArray array];banner.clocks=[NSMutableArray array];banner.times=[NSMutableArray array];banner.width=width;banner.height=height;banner.gap=gap;banner.theme=theme;banner.layoutSeed=[mangoMemoResumeSession[@"layoutSeed"] unsignedIntValue]?:MangoDeckNextSeed(0);
@@ -909,7 +916,7 @@ static void MangoMemoTick(UIWindow *w){
  BOOL pending=MangoMemoGlobalDue();NSTimeInterval nowDate=NSDate.date.timeIntervalSince1970;
  for(NSDictionary *item in items){NSTimeInterval t=[item[@"remindAt"] doubleValue];if(t>0&&t<=nowDate&&[[MangoCareStore shared] doubleForKey:[@"MangoMemoDelivered." stringByAppendingString:item[@"id"]]]!=t){pending=YES;break;}}
  if(!pending)return;
- CGRect safe=MangoUIViewport(w,YES);if(safe.size.width<215||safe.size.height<165)return;
+ CGRect safe=MangoUIReminderViewport(w);if(safe.size.width<215||safe.size.height<165)return;
  NSMutableDictionary *claimed=[NSMutableDictionary dictionary];NSString *root=MangoMemoStorageRoot();
  NSArray *due=MangoMemoClaimDue(claimed,root);if(due.count&&!MangoMemoShow(w,due))MangoMemoRollbackClaim(claimed,root);
 }
