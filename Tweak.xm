@@ -3909,6 +3909,11 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  self.ring.frame=self.clock.bounds;CGFloat radius=MAX(3,MIN(self.clock.bounds.size.width,self.clock.bounds.size.height)/2-2);self.ring.path=[UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMidX(self.clock.bounds),CGRectGetMidY(self.clock.bounds)) radius:radius startAngle:-M_PI_2 endAngle:1.5*M_PI clockwise:YES].CGPath;
 }
 @end
+static CGRect MangoCarePhotoTapRect(MangoCareTile *tile){
+ if(!tile.mediaView||tile.mediaView.hidden)return CGRectNull;
+ CGFloat d=MIN(72,MIN(tile.bounds.size.width,tile.bounds.size.height)*.46);
+ return CGRectMake(CGRectGetMidX(tile.bounds)-d/2,CGRectGetMidY(tile.bounds)-d/2,d,d);
+}
 @interface MangoCareBanner : UIVisualEffectView <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) UIButton *closeButton;
 @property(nonatomic,strong) UILabel *clock;
@@ -3947,7 +3952,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  for(UIView *v in self.contentView.subviews.reverseObjectEnumerator){if(v.hidden||v.alpha<.01||!v.userInteractionEnabled)continue;
  if(v!=self.expandButton&&v!=self.allButton&&v!=self.snooze20&&v!=self.snooze30&&![self.cards containsObject:v])continue;
  UIView *hit=[v hitTest:[self convertPoint:point toView:v] withEvent:event];if(hit){
-  if(!self.deckEnabled&&[self.cards containsObject:v]&&hit==v){MangoCareTile *tile=(MangoCareTile *)v;if(!CGRectContainsPoint(tile.body.bounds,[self convertPoint:point toView:tile.body]))continue;}
+  if(!self.deckEnabled&&[self.cards containsObject:v]&&hit==v){MangoCareTile *tile=(MangoCareTile *)v;if(!CGRectContainsPoint(tile.body.bounds,[self convertPoint:point toView:tile.body])&&!CGRectContainsPoint(MangoCarePhotoTapRect(tile),[self convertPoint:point toView:tile]))continue;}
   return hit;
  }}
  return nil;
@@ -3980,20 +3985,27 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(expanded){
  self.bounds=(CGRect){CGPointZero,safe.size};self.center=CGPointMake(CGRectGetMidX(safe),CGRectGetMidY(safe));CGFloat w=safe.size.width,h=safe.size.height;
  self.deckCanvas=CGRectMake(5,4,MAX(1,w-10),MAX(1,h-footer-8));
- BOOL wide=w>h*1.4;CGFloat tw=MIN(183,MAX(72,(w-(wide?30:18))/(wide?4:2))),th=MIN(165,MAX(70,(h-footer-28)/(wide?1:2)));
+ BOOL wide=w>h*1.4;
+ NSInteger cols=wide?MIN(n,4):2,rows=(n+cols-1)/cols;
+ CGFloat tw=MIN(183,MAX(44,(w-(wide?48:18))/MAX(1,cols))),th=MIN(165,MAX(44,(h-footer-28)/MAX(1,wide?rows:2)));
+ if(wide){CGFloat fit=MIN(1,MIN((w-32)/MAX(1,cols*tw*1.20),(h-footer-20)/MAX(1,rows*th*1.20)));tw*=fit;th*=fit;}
  // Keep the initial scatter near the center, but the entire safe area
  // remains available for manual dragging and focus.
  CGFloat spreadX=wide?MIN(w*.37,245):MIN(w*.23,98),spreadY=wide?MIN(h*.08,18):MIN((h-footer)*.23,th*.48);
  CGFloat cx=CGRectGetMidX(self.deckCanvas),cy=CGRectGetMidY(self.deckCanvas);
  for(NSInteger j=0;j<n;j++){MangoCareTile *t=(MangoCareTile *)self.cards[j];if(t.superview!=self.contentView)[self.contentView addSubview:t];t.hidden=focus&&j!=self.focusedIndex;t.userInteractionEnabled=!t.hidden;
- if(!t.deckPlaced){CGFloat dx=wide?((j%4)-1.5)*spreadX*.77:(j%2?1:-1)*spreadX,dy=wide?(j%2?spreadY:-spreadY):(j<2?-1:1)*spreadY;
- CGFloat jitterX=MangoDeckJitter(self.layoutSeed,j,1)*MIN(30,spreadX*.36),jitterY=MangoDeckJitter(self.layoutSeed,j,2)*MIN(38,spreadY*.35);
+ if(!t.deckPlaced){
+ NSInteger row=j/cols,slots=MIN(cols,n-row*cols),slot=(j%cols+(NSInteger)(self.layoutSeed%(uint32_t)MAX(1,slots)))%MAX(1,slots);
+ CGFloat dx=wide?(slot-(slots-1)*.5)*MIN(tw*1.13,(w-40)/MAX(1,cols)):(j%2?1:-1)*spreadX;
+ CGFloat dy=wide?(row-(rows-1)*.5)*MIN(th*1.18,(h-footer-20)/MAX(1,rows)):(j<2?-1:1)*spreadY;
+ CGFloat jitterX=MangoDeckJitter(self.layoutSeed,j,1)*(wide?MIN(15,tw*.12):MIN(30,spreadX*.36)),jitterY=MangoDeckJitter(self.layoutSeed,j,2)*(wide?MIN(12,th*.09):MIN(38,spreadY*.35));
  CGPoint prior=t.deckPosition;CGFloat oldAngle=t.deckAngle,oldScale=t.deckScale;CGPoint next=CGPointMake((cx+dx+jitterX-CGRectGetMinX(self.deckCanvas))/self.deckCanvas.size.width,(cy+dy+jitterY-CGRectGetMinY(self.deckCanvas))/self.deckCanvas.size.height);if(oldScale>0&&hypot((next.x-prior.x)*self.deckCanvas.size.width,(next.y-prior.y)*self.deckCanvas.size.height)<10){next.x+=((prior.x<.5)?1:-1)*16/MAX(1,self.deckCanvas.size.width);next.y+=((prior.y<.5)?1:-1)*10/MAX(1,self.deckCanvas.size.height);}t.deckPosition=next;
  t.deckScale=.89+arc4random_uniform(12)*.01;if(oldScale>0&&fabs(t.deckScale-oldScale)<.025)t.deckScale=oldScale>.945?.90:.99;t.deckAngle=((NSInteger)arc4random_uniform(25)-12)*M_PI/180.;if(oldScale>0&&fabs(t.deckAngle-oldAngle)<4*M_PI/180.)t.deckAngle=oldAngle>=0?-11*M_PI/180.:11*M_PI/180.;t.deckPlaced=YES;}
  if(focus&&j==self.focusedIndex){[t applyCompact:NO size:self.cardSize];t.expandedPhoto.hidden=YES;t.mediaView.hidden=NO;t.veil.hidden=(t.mediaView==nil);CGFloat factor=MIN(1,MIN((w-20)/MAX(1,cw),(h-footer-20)/MAX(1,ch)));t.transform=CGAffineTransformMakeScale(factor,factor);t.center=CGPointMake(cx,cy);[self.contentView bringSubviewToFront:t];}
  else{CGFloat ratio=MIN(tw/MAX(1,cw),th/MAX(1,ch))*t.deckScale;[t applyCompact:YES size:CGSizeMake(cw*ratio,ch*ratio)];t.transform=CGAffineTransformMakeRotation(UIAccessibilityIsReduceMotionEnabled()?0:t.deckAngle);CGPoint pos=CGPointMake(CGRectGetMinX(self.deckCanvas)+t.deckPosition.x*self.deckCanvas.size.width,CGRectGetMinY(self.deckCanvas)+t.deckPosition.y*self.deckCanvas.size.height);t.center=[self boundedDeckCenter:pos tile:t];}
  }
- CGFloat bottom=0;for(UIView *card in self.cards)if(!card.hidden)bottom=MAX(bottom,CGRectGetMaxY(card.frame));CGFloat footerY=MAX(4,MIN(h-34,bottom+12));[self layoutCareFooter:w y:footerY];
+ CGFloat bottom=0;for(UIView *card in self.cards)if(!card.hidden)bottom=MAX(bottom,CGRectGetMaxY(card.frame));
+ CGFloat footerY=wide?h-34:MAX(4,MIN(h-34,bottom+12));[self layoutCareFooter:w y:footerY];
  }else{
  CGFloat peek=8*MIN(2,n-1),width=cw+peek*2,height=ch+peek+footer;
  CGFloat factor=MAX(.1,MIN(1,MIN((safe.size.width-16)/MAX(1,width),(safe.size.height-16)/MAX(1,height))));self.bounds=CGRectMake(0,0,width,height);self.center=MangoCareCenter(safe,self.bounds.size,factor);self.transform=CGAffineTransformMakeScale(factor,factor);
@@ -4018,6 +4030,15 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(g.state!=UIGestureRecognizerStateRecognized||self.closing)return;
  NSUInteger idx=[self.cards indexOfObjectIdenticalTo:g.view];if(idx==NSNotFound)return;
  MangoCareTile *visibleCard=(MangoCareTile *)g.view;
+ // A direct central photo tap uses the existing independent preview. Text
+ // outside that target keeps its original copy/focus behavior.
+ if((self.expanded||idx==(NSUInteger)self.current)&&CGRectContainsPoint(MangoCarePhotoTapRect(visibleCard),[g locationInView:visibleCard])){
+  if(MangoMemoIsVideo(self.careMedia)){MangoMemoOpenVideo(self.window,self.careMedia);return;}
+  if(self.careMedia){MangoMemoOpenImage(self.window,self.careMedia);return;}
+  UIImageView *iv=[visibleCard.mediaView isKindOfClass:UIImageView.class]?(UIImageView *)visibleCard.mediaView:nil;
+  UIImage *photo=iv.image;if(!photo&&visibleCard.expandedPick>=0)photo=MangoMemoBuiltinPhoto((NSUInteger)visibleCard.expandedPick);
+  if(photo){MangoMemoOpenPicture(self.window,photo);return;}
+ }
  BOOL collapsedCopy=!self.expanded&&idx==(NSUInteger)self.current&&CGRectContainsPoint(visibleCard.body.bounds,[g locationInView:visibleCard.body]);
  if(!self.expanded&&!collapsedCopy)return;
  if(collapsedCopy||self.focusedIndex==(NSInteger)idx){
@@ -4167,7 +4188,7 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(g.view!=self){
   if(self.closing)return NO;if(self.expanded)return YES;
   if(![g isKindOfClass:UITapGestureRecognizer.class]||self.current<0||self.current>=(NSInteger)self.cards.count||g.view!=self.cards[self.current])return NO;
-  MangoCareTile *tile=(MangoCareTile *)g.view;return CGRectContainsPoint(tile.body.bounds,[g locationInView:tile.body]);
+  MangoCareTile *tile=(MangoCareTile *)g.view;return CGRectContainsPoint(tile.body.bounds,[g locationInView:tile.body])||CGRectContainsPoint(MangoCarePhotoTapRect(tile),[g locationInView:tile]);
  }
  if(!self.deckEnabled||self.expanded||self.cards.count<2||![g isKindOfClass:UIPanGestureRecognizer.class])return NO;CGPoint v=[(UIPanGestureRecognizer *)g velocityInView:self];return MAX(fabs(v.x),fabs(v.y))>5;
 }
@@ -4223,7 +4244,14 @@ static CGPoint MangoCareCenter(CGRect safe,CGSize size,CGFloat factor){
  if(self.geometryHold)return;
  if(self.expanded||self.moving||mangoMemoPreviewOpen||mangoMemoFileShareOpen)self.deadline=CACurrentMediaTime()+5;
  NSInteger remaining=(NSInteger)MAX(0,ceil(self.deadline-CACurrentMediaTime()));
- self.clock.text=[NSString stringWithFormat:@"%lds",(long)remaining];for(UILabel *clock in self.clocks)clock.text=self.clock.text;for(MangoCareTile *tile in self.cards){[CATransaction begin];[CATransaction setDisableActions:YES];tile.ring.strokeEnd=MAX(0,MIN(1,(self.deadline-CACurrentMediaTime())/5));[CATransaction commit];}
+ if(!self.expanded&&!self.hidden){
+  NSString *text=[NSString stringWithFormat:@"%lds",(long)remaining];
+  if(![self.clock.text isEqual:text])self.clock.text=text;
+  CGFloat progress=MAX(0,MIN(1,(self.deadline-CACurrentMediaTime())/5));
+  [CATransaction begin];[CATransaction setDisableActions:YES];
+  for(MangoCareTile *tile in self.cards)if(!tile.hidden){if(![tile.clock.text isEqual:text])tile.clock.text=text;if(fabs(tile.ring.strokeEnd-progress)>.005)tile.ring.strokeEnd=progress;}
+  [CATransaction commit];
+ }
  if(remaining<=0){MangoDiagEvent(@"关心提醒",@"关闭原因：倒计时结束");[self close];}
 }
 - (void)didMoveToSuperview{
@@ -8568,7 +8596,7 @@ static BOOL MangoRectValid(CGRect r){
   NSString *front=MangoCareFront();MangoReturnTrackFront(front);BOOL locked=[front isEqual:@"locked"];
   static NSString *priorFront;if(![priorFront isEqual:front]){priorFront=[front copy];MangoDiagEvent(@"全局窗口",[NSString stringWithFormat:@"界面=%@ · 面板#%@ · 悬浮#%@",switching?@"后台多任务":front,MangoDiagID(mangoVideoControlHost),MangoDiagID(self.button)]);}
   if(mangoVideoControlHost&&mangoVideoControlHost.hidden!=locked)mangoVideoControlHost.hidden=locked;
-  if(!locked){MangoUIWindowSync(mangoVideoControlHost);MangoUIWindowSync(mangoMemoPreviewWindow);}
+  if(!locked){if(mangoVideoControlHost&&!mangoVideoControlHost.hidden)MangoUIWindowSync(mangoVideoControlHost);if(mangoMemoPreviewWindow&&!mangoMemoPreviewWindow.hidden)MangoUIWindowSync(mangoMemoPreviewWindow);}
   if(locked){if(self.desktopWindow)self.desktopWindow.hidden=YES;if(mangoMemoPreviewWindow)mangoMemoPreviewWindow.hidden=YES;return;}
   if(mangoMemoPreviewWindow&&mangoMemoPreviewWindow.hidden)mangoMemoPreviewWindow.hidden=NO;
   if(!self.desktopWindow&&!content.windowScene)return;
