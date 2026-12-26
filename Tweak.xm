@@ -5307,6 +5307,34 @@ static NSString *mangoReturnFocusID;
 static __weak UIWindow *mangoDormantTouchWindow;
 static NSDictionary *mangoDormantTouchRecord;
 static NSString *MangoReturnLiveKey(NSString *bid){return [@"live." stringByAppendingString:bid?:@""];}
+static unsigned long long MangoReturnContextNumber(id object,NSString *key){
+ if(!object)return 0;@try{
+  SEL sel=NSSelectorFromString(key);if(![object respondsToSelector:sel])return 0;
+  NSMethodSignature *sig=[object methodSignatureForSelector:sel];if(!sig||sig.numberOfArguments!=2)return 0;
+  const char *type=sig.methodReturnType;if(!type||!type[0]||type[1])return 0;
+  if(type[0]=='I')return ((unsigned int(*)(id,SEL))objc_msgSend)(object,sel);
+  if(type[0]=='Q')return ((unsigned long long(*)(id,SEL))objc_msgSend)(object,sel);
+  if(type[0]=='i'){int n=((int(*)(id,SEL))objc_msgSend)(object,sel);return n>0?(unsigned long long)n:0;}
+ }@catch(NSException *e){}return 0;
+}
+// Publish only the actual interaction window's own context, not all process windows.
+static NSArray<NSNumber *> *MangoReturnWindowContexts(UIWindow *w){
+ if(!w||!MangoReturnWindow(w))return @[];
+ NSMutableSet<NSNumber *> *ids=[NSMutableSet new];
+ @try{
+  for(id object in @[w,w.layer]){
+   for(NSString *key in @[@"contextId",@"contextID",@"_contextId"]){unsigned long long n=MangoReturnContextNumber(object,key);if(n)[ids addObject:@(n)];}
+   for(NSString *key in @[@"context",@"_context"]){
+    SEL sel=NSSelectorFromString(key);if(![object respondsToSelector:sel])continue;
+    NSMethodSignature *sig=[object methodSignatureForSelector:sel];if(!sig||sig.numberOfArguments!=2||sig.methodReturnType[0]!='@')continue;
+    id ctx=((id(*)(id,SEL))objc_msgSend)(object,sel);
+    if(!ctx||![NSStringFromClass([ctx class]).lowercaseString containsString:@"cacontext"])continue;
+    for(NSString *name in @[@"contextId",@"contextID"]){unsigned long long n=MangoReturnContextNumber(ctx,name);if(n)[ids addObject:@(n)];}
+   }
+  }
+ }@catch(NSException *e){}
+ return [[ids allObjects] sortedArrayUsingSelector:@selector(compare:)];
+}
 static void MangoReturnInvalidateFocus(void){
  if(!mangoReturnFocusID.length)return;NSString *bid=NSBundle.mainBundle.bundleIdentifier;
  if(mangoLastRealTouchWindow&&[mangoLocalFocusRecord[@"window"] length]){mangoDormantTouchWindow=mangoLastRealTouchWindow;mangoDormantTouchRecord=[mangoLocalFocusRecord copy];}
@@ -5319,7 +5347,7 @@ static void MangoPublishSplitFocus(UIWindow *w,BOOL touched){
   if(!mangoReturnFocusID.length&&mangoDormantTouchRecord&&UIApplication.sharedApplication.applicationState!=UIApplicationStateBackground){
    UIWindow *prior=mangoDormantTouchWindow;CFTimeInterval stamp=CACurrentMediaTime();
    if(prior&&MangoReturnWindow(prior)&&prior.windowScene&&[MangoDiagID(prior) isEqual:mangoDormantTouchRecord[@"window"]]&&[mangoDormantTouchRecord[@"pid"] intValue]==getpid()&&stamp-[mangoDormantTouchRecord[@"at"] doubleValue]>=0&&stamp-[mangoDormantTouchRecord[@"at"] doubleValue]<1800&&(prior.windowScene.activationState==UISceneActivationStateForegroundActive||prior.windowScene.activationState==UISceneActivationStateForegroundInactive)){
-    NSMutableDictionary *restored=[mangoDormantTouchRecord mutableCopy];restored[@"heartbeat"]=@(stamp);restored[@"sceneState"]=@(prior.windowScene.activationState);restored[@"compact"]=@(MangoCompactActiveScene(prior));
+    NSMutableDictionary *restored=[mangoDormantTouchRecord mutableCopy];restored[@"heartbeat"]=@(stamp);restored[@"sceneState"]=@(prior.windowScene.activationState);restored[@"compact"]=@(MangoCompactActiveScene(prior));restored[@"contexts"]=MangoReturnWindowContexts(prior);
     if(MangoReturnWrite(MangoReturnLiveKey(bid),restored)){mangoLocalFocusRecord=[restored copy];mangoReturnFocusID=restored[@"id"];mangoLastRealTouchAt=[restored[@"at"] doubleValue];mangoLastRealTouchWindow=prior;mangoLastFocusHeartbeat=stamp;mangoDormantTouchRecord=nil;mangoDormantTouchWindow=nil;MangoDiagEvent(@"分屏会话",@"原交互窗口恢复存活 · 等待宿主复核");}
    }else if(!prior||stamp-[mangoDormantTouchRecord[@"at"] doubleValue]>=1800){mangoDormantTouchRecord=nil;mangoDormantTouchWindow=nil;}
   }
@@ -5330,7 +5358,7 @@ static void MangoPublishSplitFocus(UIWindow *w,BOOL touched){
    if(now-mangoLastFocusHeartbeat>=.85||[mangoLocalFocusRecord[@"sceneState"] integerValue]!=state){
     NSMutableDictionary *live=[mangoLocalFocusRecord mutableCopy];
     if([live[@"id"] isEqual:mangoReturnFocusID]&&[live[@"valid"] boolValue]){
-     live[@"heartbeat"]=@(now);live[@"sceneState"]=@(state);
+     live[@"heartbeat"]=@(now);live[@"sceneState"]=@(state);live[@"compact"]=@(MangoCompactActiveScene(liveWindow));live[@"contexts"]=MangoReturnWindowContexts(liveWindow);
      if(MangoReturnWrite(MangoReturnLiveKey(bid),live)){mangoLocalFocusRecord=[live copy];mangoLastFocusHeartbeat=now;}
     }
    }
@@ -5340,7 +5368,7 @@ static void MangoPublishSplitFocus(UIWindow *w,BOOL touched){
  if(!MangoReturnWindow(w))return;
  if([NSStringFromClass(w.class) isEqual:@"AWEInnerNotificationWindow"]){static CFTimeInterval lastNotice=0;CFTimeInterval stamp=CACurrentMediaTime();mangoLastNoticeWindow=w;mangoLastNoticeTouch=stamp;if(stamp-lastNotice>=2){lastNotice=stamp;MangoDiagEvent(@"小芒返回",@"应用内通知窗口 · 不替换内容交互焦点");}return;}
  CFTimeInterval now=CACurrentMediaTime();if(w==mangoLastRealTouchWindow&&now-mangoLastRealTouchAt<.025)return;
- NSString *nonce=NSUUID.UUID.UUIDString;NSDictionary *record=@{@"bid":bid,@"at":@(now),@"pid":@(getpid()),@"id":nonce,@"valid":@YES,@"compact":@(MangoCompactActiveScene(w)),@"window":MangoDiagID(w),@"heartbeat":@(now),@"sceneState":@(w.windowScene?w.windowScene.activationState:UISceneActivationStateUnattached)};
+ NSString *nonce=NSUUID.UUID.UUIDString;NSDictionary *record=@{@"bid":bid,@"at":@(now),@"pid":@(getpid()),@"id":nonce,@"valid":@YES,@"compact":@(MangoCompactActiveScene(w)),@"window":MangoDiagID(w),@"heartbeat":@(now),@"contexts":MangoReturnWindowContexts(w),@"sceneState":@(w.windowScene?w.windowScene.activationState:UISceneActivationStateUnattached)};
  if(!MangoReturnWrite(MangoReturnLiveKey(bid),record)||!MangoReturnWrite(@"focus",record)){MangoDiagEvent(@"小芒返回",@"实际触摸焦点未保存");return;}
  BOOL changed=w!=mangoLastRealTouchWindow||now-mangoLastRealTouchAt>3;
  mangoLastRealTouchWindow=w;mangoLastRealTouchAt=now;mangoReturnFocusID=nonce;mangoLocalFocusRecord=record;mangoLastFocusHeartbeat=now;mangoDormantTouchWindow=nil;mangoDormantTouchRecord=nil;
@@ -5513,6 +5541,11 @@ static BOOL MangoHostVisualView(UIView *view,UIWindow *w){
  return MangoHostLargeRect(local,w);
 }
 static BOOL MangoHostVisualLayer(CALayer *layer,UIWindow *w,CGRect *visibleOut){
+ CALayer *display=layer.presentationLayer,*root=w.layer.presentationLayer;
+ if(display&&root){
+  BOOL attached=NO;for(CALayer *p=display;p;p=p.superlayer)if(p==root){attached=YES;break;}
+  if(attached){CGRect shown=[display convertRect:display.bounds toLayer:root];for(CALayer *p=display;p;p=p.superlayer){if(p.hidden||p.opacity<.05)return NO;if(p.masksToBounds)shown=CGRectIntersection(shown,[p convertRect:p.bounds toLayer:root]);if(p==root){if(!MangoHostLargeRect(shown,w))return NO;break;}}}
+ }
  CGRect local=[layer convertRect:layer.bounds toLayer:w.layer];
  for(CALayer *p=layer;p;p=p.superlayer){if(p.hidden||p.opacity<.05)return NO;if(p.masksToBounds)local=CGRectIntersection(local,[p convertRect:p.bounds toLayer:w.layer]);if(p==w.layer){if(!MangoHostLargeRect(local,w))return NO;CGRect clipped=CGRectIntersection(local,w.bounds);if(CGRectIsNull(clipped)||CGRectIsEmpty(clipped))return NO;if(visibleOut)*visibleOut=clipped;return [w hitTest:CGPointMake(CGRectGetMidX(clipped),CGRectGetMidY(clipped)) withEvent:nil]!=nil;}}
  return NO;
@@ -5700,6 +5733,23 @@ static NSDictionary *MangoFreshSplitFocus(NSString *bid,CFTimeInterval since,BOO
     !live[@"sceneState"]||(state!=UISceneActivationStateForegroundActive&&!(allowInactive&&state==UISceneActivationStateForegroundInactive)))return nil;
  return live;
 }
+static BOOL MangoSplitContextMatches(NSDictionary *live,NSSet<NSNumber *> *remote){
+ NSArray *ids=live[@"contexts"];return [ids isKindOfClass:NSArray.class]&&ids.count&&remote.count&&[[NSSet setWithArray:ids] intersectsSet:remote];
+}
+static NSArray<NSDictionary *> *MangoSplitContextOwners(NSSet<NSNumber *> *remote,NSString *front){
+ if(!remote.count)return @[];
+ NSString *path=MangoReturnRecordPath(@"focus");MangoApplyStoreAccess();
+ NSArray *files=[NSFileManager.defaultManager contentsOfDirectoryAtPath:path.stringByDeletingLastPathComponent error:nil];
+ NSMutableArray *matches=[NSMutableArray new];NSUInteger scanned=0;
+ for(NSString *file in files){
+  if(![file hasPrefix:@"live."]||![file hasSuffix:@".plist"])continue;if(++scanned>256)return @[];
+  NSString *bid=[[file stringByDeletingPathExtension] substringFromIndex:5];if(!MangoReturnApp(bid)||[bid isEqual:front]||[mangoBridgeCollapsedBids containsObject:bid])continue;
+  NSDictionary *live=MangoFreshSplitFocus(bid,0,YES);if(!live||!MangoSplitContextMatches(live,remote))continue;
+  NSDictionary *presence=MangoReturnRead([@"process." stringByAppendingString:bid]);double age=CACurrentMediaTime()-[presence[@"at"] doubleValue];
+  if([presence[@"pid"] isEqual:live[@"pid"]]&&age>=0&&age<5&&[presence[@"state"] integerValue]!=UIApplicationStateBackground)[matches addObject:live];
+ }
+ return matches;
+}
 static NSString *MangoGlobalBackTarget(void){
  NSString *front=MangoCareFront();mangoLastTargetReject=nil;MangoReturnTrackFront(front);
  mangoSelectedSplit=NO;mangoSelectedSplitFocus=nil;mangoSelectedSplitSession=nil;
@@ -5718,32 +5768,41 @@ static NSString *MangoGlobalBackTarget(void){
  // Known live hosts are eligible independently of the full-screen foreground.
  for(NSString *hostBid in mangoExpandedHostBids){
   if([mangoAmbiguousHostBids containsObject:hostBid])continue;
-  NSDictionary *live=MangoFreshSplitFocus(hostBid,[mangoKnownHostSince[hostBid] doubleValue]-.5,YES);
+  NSDictionary *live=MangoFreshSplitFocus(hostBid,0,YES);
   if(live&&mangoKnownHostSessions[hostBid])[candidates addObject:@{@"bid":hostBid,@"focus":live,@"session":mangoKnownHostSessions[hostBid],@"at":live[@"at"]}];
  }
  // A single anonymous CALayerHost may bind only from a fresh touch in an app
  // different from the full-screen foreground, after this host session appeared.
  if(external&&!mangoUnresolvedRemoteHost&&mangoExpandedHostCount==1&&mangoAnonymousHostCount==1&&mangoAnonymousSessionKey){
   BOOL structural=![mangoAnonymousSessionKey hasPrefix:@"legacy:"];
+  NSArray *owners=structural?MangoSplitContextOwners(mangoAnonymousContexts,front):@[];
+  if(owners.count==1){
+   NSDictionary *owner=owners.firstObject;NSString *ownerBid=owner[@"bid"];
+   if(![mangoAnonymousSessionBid isEqual:ownerBid]||mangoAnonymousSessionPID!=[owner[@"pid"] intValue]){
+    mangoAnonymousSessionBid=[ownerBid copy];mangoAnonymousSessionPID=[owner[@"pid"] intValue];mangoAnonymousSessionSince=[owner[@"at"] doubleValue];mangoAnonymousLastValidAt=now;mangoAnonymousBoundContexts=[mangoAnonymousContexts copy];mangoAnonymousBoundWindow=[owner[@"window"] copy];mangoSuspendedStructural=nil;mangoSuspendedAt=0;
+    MangoDiagEvent(@"分屏会话",[NSString stringWithFormat:@"实际展开CAContext归属确认 · %@ · 继承原页面",ownerBid]);
+   }
+  }else if(owners.count>1){mangoLastTargetReject=@"多个应用声称同一展开CAContext · 禁止猜测";return nil;}
   if(structural&&!mangoAnonymousSessionBid&&mangoSuspendedStructural){
    NSString *savedBid=mangoSuspendedStructural[@"bid"];
    NSDictionary *savedLive=MangoFreshSplitFocus(savedBid,0,YES);
    NSDictionary *presence=MangoReturnRead([@"process." stringByAppendingString:savedBid?:@""]);
    double age=now-[presence[@"at"] doubleValue];
    BOOL sameHost=[mangoAnonymousContexts isEqualToSet:mangoSuspendedStructural[@"contexts"]]&&[mangoAnonymousWindowID isEqual:mangoSuspendedStructural[@"window"]];
-   if(sameHost&&now-mangoSuspendedAt<1800&&![savedBid isEqual:front]&&savedLive&&[savedLive[@"pid"] isEqual:mangoSuspendedStructural[@"pid"]]&&[savedLive[@"window"] isEqual:mangoSuspendedStructural[@"focusWindow"]]&&[presence[@"pid"] isEqual:savedLive[@"pid"]]&&age>=0&&age<5){
+   if(sameHost&&now-mangoSuspendedAt<1800&&![savedBid isEqual:front]&&savedLive&&(![savedLive[@"contexts"] count]||MangoSplitContextMatches(savedLive,mangoAnonymousContexts))&&[savedLive[@"pid"] isEqual:mangoSuspendedStructural[@"pid"]]&&[savedLive[@"window"] isEqual:mangoSuspendedStructural[@"focusWindow"]]&&[presence[@"pid"] isEqual:savedLive[@"pid"]]&&age>=0&&age<5){
     mangoAnonymousSessionBid=[savedBid copy];mangoAnonymousSessionPID=[savedLive[@"pid"] intValue];mangoAnonymousSessionSince=[savedLive[@"at"] doubleValue];mangoAnonymousLastValidAt=now;mangoAnonymousBoundContexts=[mangoAnonymousContexts copy];
     mangoSuspendedStructural=nil;mangoSuspendedAt=0;MangoDiagEvent(@"分屏会话",@"重新展开 · 远程上下文、窗口及进程复核通过，恢复分屏身份");
    }else if(!sameHost||now-mangoSuspendedAt>=1800||(presence[@"pid"]&&![presence[@"pid"] isEqual:mangoSuspendedStructural[@"pid"]])){mangoSuspendedStructural=nil;mangoSuspendedAt=0;}
   }
   NSDictionary *bound=MangoFreshSplitFocus(mangoAnonymousSessionBid,mangoAnonymousSessionSince-.5,structural);
-  if(bound&&[bound[@"pid"] intValue]==mangoAnonymousSessionPID){mangoAnonymousLastValidAt=now;mangoAnonymousBoundWindow=[bound[@"window"] copy];}
+  BOOL contextMismatch=structural&&[bound[@"contexts"] count]&&!MangoSplitContextMatches(bound,mangoAnonymousContexts);
+  if(bound&&[bound[@"pid"] intValue]==mangoAnonymousSessionPID&&!contextMismatch){mangoAnonymousLastValidAt=now;mangoAnonymousBoundWindow=[bound[@"window"] copy];}
   else{
    bound=nil;
-   if(!structural||now-mangoAnonymousLastValidAt>1.5){mangoAnonymousSessionBid=nil;mangoAnonymousSessionPID=0;mangoAnonymousBoundContexts=nil;}
+   if(!structural||contextMismatch||now-mangoAnonymousLastValidAt>1.5){mangoAnonymousSessionBid=nil;mangoAnonymousSessionPID=0;mangoAnonymousBoundContexts=nil;}
   }
   NSDictionary *fresh=MangoFreshSplitFocus(bid,MAX(mangoAnonymousSessionSince-.5,mangoReturnFrontChangedAt-.25),NO);
-  if(fresh&&[fresh[@"id"] isEqual:touch[@"id"]]&&[fresh[@"pid"] isEqual:touch[@"pid"]]&&
+  if(fresh&&(!structural||![fresh[@"contexts"] count]||MangoSplitContextMatches(fresh,mangoAnonymousContexts))&&[fresh[@"id"] isEqual:touch[@"id"]]&&[fresh[@"pid"] isEqual:touch[@"pid"]]&&
      ![bid isEqual:front]&&at>=mangoLastDesktopInteraction&&now-at>=0&&now-at<4){
    if(!mangoAnonymousSessionBid){
     mangoAnonymousSessionBid=[bid copy];mangoAnonymousSessionPID=[fresh[@"pid"] intValue];mangoAnonymousLastValidAt=now;mangoAnonymousBoundContexts=[mangoAnonymousContexts copy];mangoAnonymousBoundWindow=[fresh[@"window"] copy];bound=fresh;MangoDiagEvent(@"分屏会话",[NSString stringWithFormat:@"分屏优先绑定 · %@ · %@",bid,structural?@"CALayerHost":@"旧式宿主"]);
@@ -5755,10 +5814,10 @@ static NSString *MangoGlobalBackTarget(void){
  }else if(!mangoUnresolvedRemoteHost){mangoAnonymousSessionBid=nil;mangoAnonymousSessionPID=0;mangoAnonymousLastValidAt=0;mangoAnonymousBoundContexts=nil;}
  // Native compact scenes carry their own window and PID proof.
  for(NSDictionary *rec in compact){
-  NSString *cb=rec[@"bid"];if(!MangoReturnApp(cb)||[mangoAmbiguousHostBids containsObject:cb])continue;
+  NSString *cb=rec[@"bid"];if(!MangoReturnApp(cb)||[mangoAmbiguousHostBids containsObject:cb]||(external&&![mangoExpandedHostBids containsObject:cb]))continue;
   BOOL already=NO;for(NSDictionary *entry in candidates)if([entry[@"bid"] isEqual:cb]){already=YES;break;}if(already)continue;
-  NSDictionary *live=MangoFreshSplitFocus(cb,[rec[@"since"] doubleValue],NO);
-  if(live&&[live[@"pid"] isEqual:rec[@"pid"]])[candidates addObject:@{@"bid":cb,@"focus":live,@"session":[NSString stringWithFormat:@"compact:%@:%@",rec[@"pid"],rec[@"window"]],@"at":live[@"at"]}];
+  NSDictionary *live=MangoFreshSplitFocus(cb,0,NO);
+  if(live&&[live[@"pid"] isEqual:rec[@"pid"]]&&[live[@"window"] isEqual:rec[@"window"]])[candidates addObject:@{@"bid":cb,@"focus":live,@"session":[NSString stringWithFormat:@"compact:%@:%@",rec[@"pid"],rec[@"window"]],@"at":live[@"at"]}];
  }
  NSDictionary *best=nil;
  for(NSDictionary *entry in candidates)if(!best||[entry[@"at"] doubleValue]>[best[@"at"] doubleValue])best=entry;
@@ -7046,14 +7105,14 @@ static UIView *MangoCredits(void){
  self.card.translatesAutoresizingMaskIntoConstraints=NO;
  self.card.layer.cornerRadius=28;self.card.layer.cornerCurve=kCACornerCurveContinuous;self.card.clipsToBounds=YES;
  self.card.layer.borderWidth=.7;self.card.layer.borderColor=[UIColor colorWithWhite:1 alpha:.65].CGColor;
- [self.view addSubview:self.card];
+ UIView *canvas=MangoUIPanelCanvas(self.view);[canvas addSubview:self.card];
  // The same rectangle drives both fitting and position. Do not combine a
  // rotated window's computed landscape height with portrait safe-area rules.
  self.heightRule=[self.card.heightAnchor constraintEqualToConstant:440];
  self.widthRule=[self.card.widthAnchor constraintEqualToConstant:340];
- self.panelCenterXRule=[self.card.centerXAnchor constraintEqualToAnchor:self.view.leadingAnchor];
- self.panelCenterYRule=[self.card.centerYAnchor constraintEqualToAnchor:self.view.topAnchor];
- CGRect initial=self.view.bounds;
+ self.panelCenterXRule=[self.card.centerXAnchor constraintEqualToAnchor:canvas.leadingAnchor];
+ self.panelCenterYRule=[self.card.centerYAnchor constraintEqualToAnchor:canvas.topAnchor];
+ CGRect initial=canvas.bounds;
  self.panelCenterXRule.constant=CGRectGetMidX(initial)-CGRectGetMinX(initial);
  self.panelCenterYRule.constant=CGRectGetMidY(initial)-CGRectGetMinY(initial);
  [NSLayoutConstraint activateConstraints:@[self.heightRule,self.widthRule,self.panelCenterXRule,self.panelCenterYRule]];
@@ -7139,7 +7198,7 @@ static UIView *MangoCredits(void){
  if(fabs(self.widthRule.constant-width)>.5)self.widthRule.constant=width;
  CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
  CGFloat target=MAX(1,MIN(available,MIN(620,MAX(170,fit.height+38+self.fixedHeaderHeight))));
- CGFloat cx=CGRectGetMidX(safe)-CGRectGetMinX(self.view.bounds),cy=CGRectGetMidY(safe)-CGRectGetMinY(self.view.bounds);
+ UIView *canvas=MangoUIPanelCanvas(self.view);CGFloat cx=CGRectGetMidX(safe)-CGRectGetMinX(canvas.bounds),cy=CGRectGetMidY(safe)-CGRectGetMinY(canvas.bounds);
  if(fabs(self.panelCenterXRule.constant-cx)>.5)self.panelCenterXRule.constant=cx;
  if(fabs(self.panelCenterYRule.constant-cy)>.5)self.panelCenterYRule.constant=cy;
  if(fabs(self.heightRule.constant-target)>.5)self.heightRule.constant=target;
@@ -7977,7 +8036,7 @@ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.pa
  self.glassCard.layer.cornerRadius=30;self.glassCard.layer.cornerCurve=kCACornerCurveContinuous;
  self.glassCard.clipsToBounds=YES;self.glassCard.layer.borderWidth=1;
  self.glassCard.layer.borderColor=[UIColor colorWithWhite:1 alpha:.6].CGColor;
- [self.view addSubview:self.glassCard];
+ [MangoUIPanelCanvas(self.view) addSubview:self.glassCard];
  UIView *tint=[UIView new];tint.backgroundColor=[UIColor colorWithRed:1 green:.79 blue:.88 alpha:.32];tint.userInteractionEnabled=NO;
  tint.translatesAutoresizingMaskIntoConstraints=NO;[self.glassCard.contentView addSubview:tint];
  [NSLayoutConstraint activateConstraints:@[
@@ -8630,7 +8689,7 @@ if (!w.windowScene) return;
  self.ownedPanel=root;self.desktopExpanded=NO;
  objc_setAssociatedObject(host,&mangoUIPanelWindowKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
  host.rootViewController=root;MangoUIWindowSync(host);
- [root loadViewIfNeeded];if(MangoUIRectOK(host.bounds))root.view.frame=host.bounds;
+ [root loadViewIfNeeded];
  [root.view setNeedsLayout];host.hidden=NO;MangoUIWindowSync(host);
  [host layoutIfNeeded];[root.view layoutIfNeeded];
  MangoDiagEvent(@"控制面板",[NSString stringWithFormat:@"SpringBoard 全局打开 · 目标=%@ · %@ · 根控制器#%@",app?front:@"桌面",MangoDiagWindow(host),MangoDiagID(root)]);

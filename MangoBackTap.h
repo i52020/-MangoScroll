@@ -38,7 +38,7 @@ static BOOL MangoBackTapSafeName(NSString *name){
 static BOOL MangoBackTapExplicit(NSString *name){
  if(!MangoBackTapSafeName(name))return NO;
  NSString *n=[name.lowercaseString stringByReplacingOccurrencesOfString:@":" withString:@""];
- return [@[@"closecommentpanel",@"dismisscommentpanel",@"hidecommentpanel",@"closecomments",@"dismisscomments",@"closedrawer",@"dismissdrawer",@"hidedrawer",@"closesidebar",@"dismisssidebar",@"hidesidebar",@"closeoverlay",@"dismissoverlay",@"closepanel",@"dismisspanel",@"hidepanel",@"closepreview",@"dismisspreview",@"closepopup",@"dismisspopup",@"closemask",@"dismissmask",@"masktapped",@"didtapmask",@"onmasktap",@"dimmingviewtapped",@"didtapdimmingview",@"backgroundtapped",@"didtapbackground",@"didtapoutside"] containsObject:n];
+ return [@[@"closecommentpanel",@"dismisscommentpanel",@"hidecommentpanel",@"closecomments",@"dismisscomments",@"closedrawer",@"dismissdrawer",@"hidedrawer",@"closesidebar",@"dismisssidebar",@"hidesidebar",@"closeoverlay",@"dismissoverlay",@"closepanel",@"dismisspanel",@"hidepanel",@"closepreview",@"dismisspreview",@"closepopup",@"dismisspopup",@"closemask",@"dismissmask",@"masktapped",@"didtapmask",@"onmasktap",@"dimmingviewtapped",@"didtapdimmingview",@"backgroundtapped",@"didtapbackground",@"didtapoutside",@"dismissvcfromtap",@"dismissdrawerfromtap",@"dismisssidebarfromtap"] containsObject:n];
 }
 static BOOL MangoBackTapMask(NSString *name){
  NSString *n=name.lowercaseString;
@@ -61,20 +61,24 @@ static BOOL MangoBackTapSingle(UIGestureRecognizer *g){
  UITapGestureRecognizer *tap=(UITapGestureRecognizer *)g;
  return tap.numberOfTapsRequired==1&&tap.numberOfTouchesRequired==1;
 }
+static BOOL MangoBackTapAuxiliary(id target,SEL action){
+ NSString *cls=NSStringFromClass([target class]),*name=NSStringFromSelector(action);
+ return ([cls isEqual:@"BSTUIGestureRecognizerObserver"]&&[name isEqual:@"BSTHandleGesture:"])||([target isKindOfClass:UIView.class]&&[name isEqual:@"awe_UITracker_gestureRecognizer:"]);
+}
 static MangoShareTapBinding *MangoBackTapBindingInfo(UIGestureRecognizer *g,NSString **reason){
  if(reason)*reason=@"非有效单击手势";
  if(!MangoBackTapSingle(g))return nil;
  NSArray *records=[MangoShareTapBindings(g,NO) copy];
  NSMutableArray<NSString *> *entries=reason?[NSMutableArray new]:nil;
- MangoShareTapBinding *only=nil;NSUInteger live=0;
+ MangoShareTapBinding *only=nil;NSUInteger live=0,actionable=0;
  for(MangoShareTapBinding *binding in records){
   id target=binding.target;if(!target||!binding.action)continue;
-  live++;only=binding;
+  live++;if(!MangoBackTapAuxiliary(target,binding.action)){if(!only||only.target!=target||only.action!=binding.action){actionable++;only=binding;}}
   if(reason&&entries.count<6){NSMethodSignature *sig=[target methodSignatureForSelector:binding.action];[entries addObject:[NSString stringWithFormat:@"%@.%@(%lu,%s)",NSStringFromClass([target class]),NSStringFromSelector(binding.action),(unsigned long)sig.numberOfArguments,sig?sig.methodReturnType:"?"]];}
  }
  NSString *why=nil;
- if(!live)why=@"未捕获存活注册";
- else if(live!=1)why=@"存在多个原生目标";
+ if(!live||!actionable)why=@"未捕获有效关闭注册";
+ else if(actionable!=1)why=@"存在多个非观察原生目标";
  else if(!MangoBackTapSafeName(NSStringFromSelector(only.action)))why=@"非安全关闭语义";
  else if(!MangoShareTapSignature(only.target,only.action))why=@"方法签名不支持";
  if(reason)*reason=[NSString stringWithFormat:@"%@ · %@ · view=%@ · 注册=%lu/%lu · %@",why?:@"绑定有效",NSStringFromClass(g.class),NSStringFromClass(g.view.class),(unsigned long)live,(unsigned long)records.count,[entries componentsJoinedByString:@"; "]];
@@ -109,6 +113,8 @@ static BOOL MangoBackTapRelated(MangoShareTapBinding *b,UIView *overlay,UIViewCo
  for(UIView *p=v;p&&p!=w;p=p.superview)if(MangoBackTapMask(NSStringFromClass(p.class))){mask=YES;break;}
  NSString *name=NSStringFromSelector(b.action).lowercaseString;
  BOOL background=[name containsString:@"tap"]||[name containsString:@"background"]||[name containsString:@"mask"]||[name containsString:@"outside"];
+ BOOL direct=MangoBackTapExplicit(NSStringFromSelector(b.action))&&[target isKindOfClass:UIViewController.class]&&[target respondsToSelector:b.action]&&((UIViewController *)target).viewIfLoaded.window==w;
+ if(direct&&[@[@"dismissvcfromtap",@"dismissdrawerfromtap",@"dismisssidebarfromtap"] containsObject:name]&&[v isKindOfClass:UIView.class]&&![v isKindOfClass:UIScrollView.class])return owner;
  return owner&&(!background||mask);
 }
 // Some backdrop views are UIControls rather than gestures. Inspect only an
@@ -239,11 +245,12 @@ static void MangoBackTapNoteDispatch(SEL action,id target,id sender,BOOL accepte
  if(!sample||!accepted||!target||!action||![sender isKindOfClass:UITapGestureRecognizer.class]||[NSStringFromClass([target class]) isEqualToString:@"MangoBackTapObserver"])return;
  UIGestureRecognizer *g=(UIGestureRecognizer *)sender;
  NSUInteger i=[sample.gestures indexOfObjectIdenticalTo:g];if(i==NSNotFound||i>=sample.bindingDetails.count||i>=sample.gesturePaths.count)return;
+ if(MangoBackTapAuxiliary(target,action))return;
  if(!MangoBackTapSafeName(NSStringFromSelector(action))||!MangoShareTapSignature(target,action)){
   sample.bindingDetails[i]=[NSString stringWithFormat:@"真实分发 %@.%@ · 不支持安全调用",NSStringFromClass([target class]),NSStringFromSelector(action)];return;
  }
  NSArray *existing=[MangoShareTapBindings(g,NO) copy];
- for(MangoShareTapBinding *record in existing)if(record.target&&(record.target!=target||record.action!=action)){
+ for(MangoShareTapBinding *record in existing)if(record.target&&!MangoBackTapAuxiliary(record.target,record.action)&&(record.target!=target||record.action!=action)){
   sample.bindingDetails[i]=@"真实分发与已有注册冲突 · 不学习";MangoBackTapStoreSignature(sample,i,@"");return;
  }
  NSString *path=sample.gesturePaths[i];if(!path.length)return;
@@ -280,7 +287,7 @@ static BOOL MangoBackTapInvoke(UIWindow *w,UIViewController *leaf,UIView *overla
    NSString *reason=nil;MangoShareTapBinding *b=MangoBackTapBindingInfo(g,&reason);
    if(!b){if(details.count<10&&(v==overlay||[v isDescendantOfView:overlay]||MangoBackTapMask(NSStringFromClass(v.class))))[details addObject:reason?:@"绑定失败"];continue;}
    NSString *signature=MangoBackTapSignature(b);if(!signature.length)continue;
-   BOOL match=[learned isEqual:signature],explicitName=MangoBackTapExplicit(NSStringFromSelector(b.action))&&MangoBackTapRelated(b,overlay,leaf,w);
+   BOOL related=MangoBackTapRelated(b,overlay,leaf,w);BOOL match=[learned isEqual:signature]&&related,explicitName=MangoBackTapExplicit(NSStringFromSelector(b.action))&&related;
    if(details.count<10&&(match||explicitName||MangoBackTapMask(NSStringFromClass(v.class))||v==overlay||[v isDescendantOfView:overlay]))[details addObject:signature];
    if((!match&&!explicitName)||!MangoBackOverlayHit(v,w,[v convertRect:v.bounds toView:w]))continue;
    if(match)[verified addObject:b];else [named addObject:b];

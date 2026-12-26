@@ -8,7 +8,7 @@ static NSDictionary *MangoReturnRead(NSString *key);
 static BOOL MangoReturnWrite(NSString *key,NSDictionary *record);
 static NSString *MangoReminderKeyboardScope(void);
 static BOOL MangoReminderOwnKeyboard(void);
-static char mangoUIOrientationKey,mangoUIExtraInsetsKey,mangoUIPanelWindowKey,mangoUIPanelDiagnosticKey;
+static char mangoUIOrientationKey,mangoUIExtraInsetsKey,mangoUIPanelWindowKey,mangoUIPanelDiagnosticKey,mangoUIPanelCanvasKey;
 static BOOL MangoUIRectOK(CGRect r){
  return !CGRectIsNull(r)&&!CGRectIsInfinite(r)&&!CGRectIsEmpty(r)&&isfinite(r.origin.x)&&isfinite(r.origin.y)&&isfinite(r.size.width)&&isfinite(r.size.height);
 }
@@ -74,7 +74,7 @@ static CGRect MangoUIViewport(UIView *v,BOOL avoidKeyboard){
  UIWindow *w=[v isKindOfClass:UIWindow.class]?(UIWindow *)v:v.window;
  CGRect safe=UIEdgeInsetsInsetRect(v.bounds,v.safeAreaInsets);
  NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
- if(w&&[meta[@"manual"] boolValue]){
+ if(w&&[meta[@"manual"] boolValue]&&![objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]){
   CGRect physical=UIEdgeInsetsInsetRect(w.bounds,MangoUISafeRecord(meta,w.bounds.size));
   CGRect local=v==w?physical:[w convertRect:physical toView:v];
   CGRect overlap=CGRectIntersection(safe,local);if(MangoUIRectOK(overlap))safe=overlap;
@@ -227,28 +227,59 @@ static BOOL MangoReminderVerticalReflow(CGRect old,CGRect next){
 // Panels use one authoritative rectangle in their own view coordinates.
 // The rotated native safeAreaInsets can still describe SpringBoard portrait.
 // Do not intersect that stale portrait rectangle with verified landscape insets.
+@interface MangoUIPanelContentView : UIView
+@end
+@implementation MangoUIPanelContentView
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event{UIView *hit=[super hitTest:p withEvent:event];return hit==self?nil:hit;}
+@end
+static UIView *MangoUIPanelCanvas(UIView *root){
+ UIView *canvas=objc_getAssociatedObject(root,&mangoUIPanelCanvasKey);
+ if(!canvas){canvas=[[MangoUIPanelContentView alloc]initWithFrame:root.bounds];canvas.backgroundColor=UIColor.clearColor;[root addSubview:canvas];objc_setAssociatedObject(root,&mangoUIPanelCanvasKey,canvas,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+ return canvas;
+}
+static BOOL MangoUIPanelCanvasSync(UIView *root){
+ UIView *canvas=objc_getAssociatedObject(root,&mangoUIPanelCanvasKey);
+ if(!canvas||!MangoUIRectOK(root.bounds))return NO;
+ UIWindow *w=root.window;NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
+ BOOL owned=w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"manual"] boolValue];
+ CGSize size=root.bounds.size;CGAffineTransform transform=CGAffineTransformIdentity;
+ if(owned){
+  UIInterfaceOrientation native=(UIInterfaceOrientation)[meta[@"native"] integerValue],target=(UIInterfaceOrientation)[meta[@"orientation"] integerValue];
+  CGSize targetSize=CGSizeMake([meta[@"width"] doubleValue],[meta[@"height"] doubleValue]);
+  if(MangoUIOrientationOK(native,size)&&MangoUIOrientationOK(target,targetSize)){size=targetSize;transform=CGAffineTransformMakeRotation(MangoUIAngle(target)-MangoUIAngle(native));}
+ }
+ CGPoint center=CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds));CGRect bounds=(CGRect){CGPointZero,size};
+ if(CGRectEqualToRect(canvas.bounds,bounds)&&CGPointEqualToPoint(canvas.center,center)&&CGAffineTransformEqualToTransform(canvas.transform,transform))return NO;
+ [UIView performWithoutAnimation:^{canvas.transform=transform;canvas.bounds=bounds;canvas.center=center;[canvas setNeedsLayout];}];return YES;
+}
 static CGRect MangoUIPanelViewport(UIView *v,BOOL avoidKeyboard){
  if(!v)return CGRectZero;
- UIWindow *w=v.window;
- CGRect full=MangoUIViewport(v,NO);
- NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
- if(w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"manual"] boolValue]){
-  CGRect physical=UIEdgeInsetsInsetRect(w.bounds,MangoUISafeRecord(meta,w.bounds.size));
-  CGRect local=CGRectIntersection(v.bounds,[w convertRect:physical toView:v]);
-  if(MangoUIRectOK(local))full=local;
- }
+ UIView *canvas=objc_getAssociatedObject(v,&mangoUIPanelCanvasKey);
+ if(!canvas)return MangoUIViewport(v,avoidKeyboard);
+ MangoUIPanelCanvasSync(v);
+ UIWindow *w=v.window;NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
+ BOOL manual=w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"manual"] boolValue];
+ CGRect full=manual?UIEdgeInsetsInsetRect(canvas.bounds,MangoUISafeRecord(meta,canvas.bounds.size)):CGRectIntersection(canvas.bounds,[v convertRect:UIEdgeInsetsInsetRect(v.bounds,v.safeAreaInsets) toView:canvas]);
+ if(!MangoUIRectOK(full))full=canvas.bounds;
  if(!avoidKeyboard||!w||!MangoUIRectOK(full))return full;
- CGRect original=MangoUIViewport(v,NO),avoid=MangoUIReminderViewport(v);
- // Reuse the existing keyboard decision, not a second visibility heuristic.
- if(avoid.size.height<original.size.height-1){
-  CGFloat bottom=CGRectGetMaxY(avoid);
-  full.size.height=MAX(0,MIN(CGRectGetMaxY(full),bottom)-CGRectGetMinY(full));
+ NSDictionary *keyboard=MangoReminderKeyboardState();NSString *kind=keyboard[@"state"];
+ if([kind isEqual:@"hidden"])return full;
+ CGRect obstacle=CGRectNull;
+ if([kind isEqual:@"visible"]){
+  CGRect fixed=MangoReminderReadRect(keyboard[@"fixed"]);
+  if(MangoUIRectOK(fixed)){CGRect local=[w convertRect:fixed fromCoordinateSpace:w.screen.fixedCoordinateSpace];obstacle=[w convertRect:local toView:canvas];}
+ }else{
+  CGRect guide=CGRectIntersection(v.keyboardLayoutGuide.layoutFrame,v.bounds);
+  if(MangoUIRectOK(guide)&&guide.size.height>MAX(12,v.safeAreaInsets.bottom+8))obstacle=[v convertRect:guide toView:canvas];
+  if(mangoHUDKeyboard&&mangoKeyboardEndKnown){CGRect local=[w convertRect:mangoKeyboardEndFrame fromCoordinateSpace:w.screen.coordinateSpace];local=[w convertRect:local toView:canvas];if(MangoUIRectOK(local))obstacle=MangoUIRectOK(obstacle)?CGRectUnion(obstacle,local):local;}
  }
+ obstacle=CGRectIntersection(obstacle,full);
+ if(MangoUIRectOK(obstacle))full.size.height=MAX(0,CGRectGetMinY(obstacle)-CGRectGetMinY(full)-20);
  return full;
 }
 static void MangoUIPanelLayoutLog(UIViewController *vc,CGRect safe,UIView *card,UIScrollView *scroll){
  if(!vc.view.window||![objc_getAssociatedObject(vc.view.window,&mangoUIPanelWindowKey) boolValue]||!MangoUIRectOK(safe))return;
- NSString *state=[NSString stringWithFormat:@"orientation=%ld · root=%@ · safe=%@ · card=%@ · scroll=%@ · content=%@",(long)MangoUIWindowOrientation(vc.view.window),NSStringFromCGRect(vc.view.bounds),NSStringFromCGRect(safe),NSStringFromCGRect(card.frame),NSStringFromCGRect(scroll.bounds),NSStringFromCGSize(scroll.contentSize)];
+ UIView *canvas=objc_getAssociatedObject(vc.view,&mangoUIPanelCanvasKey);NSString *state=[NSString stringWithFormat:@"orientation=%ld · root=%@ · canvas=%@ · safe=%@ · card=%@ · scroll=%@ · content=%@",(long)MangoUIWindowOrientation(vc.view.window),NSStringFromCGRect(vc.view.bounds),NSStringFromCGRect(canvas.bounds),NSStringFromCGRect(safe),NSStringFromCGRect(card.frame),NSStringFromCGRect(scroll.bounds),NSStringFromCGSize(scroll.contentSize)];
  if(![objc_getAssociatedObject(vc,&mangoUIPanelDiagnosticKey) isEqual:state]){
   objc_setAssociatedObject(vc,&mangoUIPanelDiagnosticKey,state,OBJC_ASSOCIATION_COPY_NONATOMIC);
   MangoDiagEvent(@"面板实际布局",[NSString stringWithFormat:@"%@#%@ · %@",NSStringFromClass(vc.class),MangoDiagID(vc),state]);
@@ -282,17 +313,11 @@ static void MangoUIRootInsets(UIViewController *root,UIWindow *w,BOOL manual,UIE
 // Only reconcile already-owned full-screen panel views. UIKit owns the
 // presentation container itself and all native picker/share controllers.
 static void MangoUIPanelReconcile(UIWindow *w){
- if(!w||![objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]||!MangoUIRectOK(w.bounds))return;
+ if(!w||![objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue])return;
  for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController){
   if(![vc isKindOfClass:MangoUIHostController.class]||vc.isBeingDismissed)break;
-  UIView *v=vc.viewIfLoaded;if(!v||v.window!=w||!v.superview)continue;
-  BOOL root=vc==w.rootViewController&&v.superview==w;
-  BOOL sheet=vc!=w.rootViewController&&!vc.isBeingPresented&&vc.modalPresentationStyle==UIModalPresentationOverFullScreen&&v.superview==vc.presentationController.containerView;
-  if(!root&&!sheet)continue;
-  CGRect desired=root?w.bounds:[w convertRect:w.bounds toView:v.superview];
-  if(MangoUIRectOK(desired)&&!CGRectEqualToRect(v.frame,desired)){
-   [UIView performWithoutAnimation:^{v.frame=desired;[v setNeedsLayout];}];
-  }
+  UIView *v=vc.viewIfLoaded;if(!v||v.window!=w)continue;
+  if(MangoUIPanelCanvasSync(v))[v setNeedsLayout];
  }
 }
 static void MangoUIWindowSync(UIWindow *w){
@@ -305,6 +330,20 @@ static void MangoUIWindowSync(UIWindow *w){
  NSDictionary *front=MangoUIFrontGeometry(w);
  UIInterfaceOrientation target=front?(UIInterfaceOrientation)[front[@"orientation"] integerValue]:native;
  BOOL manual=front&&target!=native;
+ // Leave native UIKit window and presentation geometry alone for panels.
+ if([objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]){
+  NSString *bid=MangoUIFront();CFTimeInterval now=CACurrentMediaTime();
+  if(!front&&[prior[@"manual"] boolValue]&&[prior[@"front"] isEqual:bid]&&![bid isEqual:@"home"]&&![bid isEqual:@"locked"]&&now-[prior[@"confirmedAt"] doubleValue]<1.5){target=(UIInterfaceOrientation)[prior[@"orientation"] integerValue];manual=target!=native;}
+  CGSize size=frame.size;if(manual&&UIInterfaceOrientationIsLandscape(native)!=UIInterfaceOrientationIsLandscape(target))size=CGSizeMake(size.height,size.width);
+  UIEdgeInsets a=manual?MangoUISafeRecord(front?:prior,size):UIEdgeInsetsZero;
+  NSDictionary *meta=@{@"orientation":@(target),@"native":@(native),@"manual":@(manual),@"width":@(size.width),@"height":@(size.height),@"safe":@[@(a.top),@(a.left),@(a.bottom),@(a.right)],@"front":bid?:@"",@"confirmedAt":front?@(now):(prior[@"confirmedAt"]?:@0)};
+  BOOL changed=![prior[@"orientation"] isEqual:meta[@"orientation"]]||![prior[@"native"] isEqual:meta[@"native"]]||![prior[@"safe"] isEqual:meta[@"safe"]]||![prior[@"width"] isEqual:meta[@"width"]]||![prior[@"height"] isEqual:meta[@"height"]];
+  objc_setAssociatedObject(w,&mangoUIOrientationKey,meta,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if(!CGAffineTransformIsIdentity(w.transform)||!CGRectEqualToRect(w.frame,frame)){[UIView performWithoutAnimation:^{w.transform=CGAffineTransformIdentity;w.frame=frame;}];changed=YES;}
+  MangoUIPanelReconcile(w);
+  if(changed){for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController){if(![vc isKindOfClass:MangoUIHostController.class])break;[vc.viewIfLoaded setNeedsLayout];}MangoDiagEvent(@"面板方向",[NSString stringWithFormat:@"native=%ld · target=%ld · window=%@ · canvas=%@ · 来源=%@",(long)native,(long)target,NSStringFromCGRect(w.bounds),NSStringFromCGSize(size),bid?:@""]);}
+  return;
+ }
  // Do not rotate a system picker, share sheet, or other unowned controller.
  for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController)if(![vc isKindOfClass:MangoUIHostController.class]){manual=NO;target=native;break;}
  CGSize size=frame.size;
