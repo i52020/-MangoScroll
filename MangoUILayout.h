@@ -8,7 +8,7 @@ static NSDictionary *MangoReturnRead(NSString *key);
 static BOOL MangoReturnWrite(NSString *key,NSDictionary *record);
 static NSString *MangoReminderKeyboardScope(void);
 static BOOL MangoReminderOwnKeyboard(void);
-static char mangoUIOrientationKey,mangoUIExtraInsetsKey;
+static char mangoUIOrientationKey,mangoUIExtraInsetsKey,mangoUIPanelWindowKey,mangoUIPanelDiagnosticKey;
 static BOOL MangoUIRectOK(CGRect r){
  return !CGRectIsNull(r)&&!CGRectIsInfinite(r)&&!CGRectIsEmpty(r)&&isfinite(r.origin.x)&&isfinite(r.origin.y)&&isfinite(r.size.width)&&isfinite(r.size.height);
 }
@@ -224,6 +224,36 @@ static CGRect MangoUIReminderViewport(UIView *v){
 static BOOL MangoReminderVerticalReflow(CGRect old,CGRect next){
  return MangoUIRectOK(old)&&MangoUIRectOK(next)&&fabs(old.size.width-next.size.width)<1&&fabs(old.origin.x-next.origin.x)<1&&fabs(old.origin.y-next.origin.y)<1&&fabs(old.size.height-next.size.height)>1;
 }
+// Panels use one authoritative rectangle in their own view coordinates.
+// The rotated native safeAreaInsets can still describe SpringBoard portrait.
+// Do not intersect that stale portrait rectangle with verified landscape insets.
+static CGRect MangoUIPanelViewport(UIView *v,BOOL avoidKeyboard){
+ if(!v)return CGRectZero;
+ UIWindow *w=v.window;
+ CGRect full=MangoUIViewport(v,NO);
+ NSDictionary *meta=w?objc_getAssociatedObject(w,&mangoUIOrientationKey):nil;
+ if(w&&[objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]&&[meta[@"manual"] boolValue]){
+  CGRect physical=UIEdgeInsetsInsetRect(w.bounds,MangoUISafeRecord(meta,w.bounds.size));
+  CGRect local=CGRectIntersection(v.bounds,[w convertRect:physical toView:v]);
+  if(MangoUIRectOK(local))full=local;
+ }
+ if(!avoidKeyboard||!w||!MangoUIRectOK(full))return full;
+ CGRect original=MangoUIViewport(v,NO),avoid=MangoUIReminderViewport(v);
+ // Reuse the existing keyboard decision, not a second visibility heuristic.
+ if(avoid.size.height<original.size.height-1){
+  CGFloat bottom=CGRectGetMaxY(avoid);
+  full.size.height=MAX(0,MIN(CGRectGetMaxY(full),bottom)-CGRectGetMinY(full));
+ }
+ return full;
+}
+static void MangoUIPanelLayoutLog(UIViewController *vc,CGRect safe,UIView *card,UIScrollView *scroll){
+ if(!vc.view.window||![objc_getAssociatedObject(vc.view.window,&mangoUIPanelWindowKey) boolValue]||!MangoUIRectOK(safe))return;
+ NSString *state=[NSString stringWithFormat:@"orientation=%ld · root=%@ · safe=%@ · card=%@ · scroll=%@ · content=%@",(long)MangoUIWindowOrientation(vc.view.window),NSStringFromCGRect(vc.view.bounds),NSStringFromCGRect(safe),NSStringFromCGRect(card.frame),NSStringFromCGRect(scroll.bounds),NSStringFromCGSize(scroll.contentSize)];
+ if(![objc_getAssociatedObject(vc,&mangoUIPanelDiagnosticKey) isEqual:state]){
+  objc_setAssociatedObject(vc,&mangoUIPanelDiagnosticKey,state,OBJC_ASSOCIATION_COPY_NONATOMIC);
+  MangoDiagEvent(@"面板实际布局",[NSString stringWithFormat:@"%@#%@ · %@",NSStringFromClass(vc.class),MangoDiagID(vc),state]);
+ }
+}
 static CGFloat MangoUIPanelWidth(CGRect safe,CGFloat wideLimit){
  return MAX(1,MIN(safe.size.width>safe.size.height*1.2?wideLimit:350,safe.size.width-24));
 }
@@ -246,6 +276,22 @@ static void MangoUIRootInsets(UIViewController *root,UIWindow *w,BOOL manual,UIE
   if(!UIEdgeInsetsEqualToEdgeInsets(next,added)){
    vc.additionalSafeAreaInsets=UIEdgeInsetsMake(base.top+next.top,base.left+next.left,base.bottom+next.bottom,base.right+next.right);
    objc_setAssociatedObject(vc,&mangoUIExtraInsetsKey,[NSValue valueWithUIEdgeInsets:next],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+ }
+}
+// Only reconcile already-owned full-screen panel views. UIKit owns the
+// presentation container itself and all native picker/share controllers.
+static void MangoUIPanelReconcile(UIWindow *w){
+ if(!w||![objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]||!MangoUIRectOK(w.bounds))return;
+ for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController){
+  if(![vc isKindOfClass:MangoUIHostController.class]||vc.isBeingDismissed)break;
+  UIView *v=vc.viewIfLoaded;if(!v||v.window!=w||!v.superview)continue;
+  BOOL root=vc==w.rootViewController&&v.superview==w;
+  BOOL sheet=vc!=w.rootViewController&&!vc.isBeingPresented&&vc.modalPresentationStyle==UIModalPresentationOverFullScreen&&v.superview==vc.presentationController.containerView;
+  if(!root&&!sheet)continue;
+  CGRect desired=root?w.bounds:[w convertRect:w.bounds toView:v.superview];
+  if(MangoUIRectOK(desired)&&!CGRectEqualToRect(v.frame,desired)){
+   [UIView performWithoutAnimation:^{v.frame=desired;[v setNeedsLayout];}];
   }
  }
 }
@@ -278,6 +324,7 @@ static void MangoUIWindowSync(UIWindow *w){
   [w setNeedsLayout];[view setNeedsLayout];[w layoutIfNeeded];
  }];
  MangoUIRootInsets(w.rootViewController,w,manual,a);
+ MangoUIPanelReconcile(w);
  if(changed){
   for(UIViewController *vc=w.rootViewController;vc;vc=vc.presentedViewController)[vc.viewIfLoaded setNeedsLayout];
   UIView *badge=[w viewWithTag:924021];if(badge&&badge.superview==w){CGRect safe=MangoUIViewport(w,YES);if(MangoUIRectOK(safe)){CGFloat width=MIN(190,MAX(1,safe.size.width-20));badge.bounds=CGRectMake(0,0,width,34);badge.center=CGPointMake(CGRectGetMidX(safe),CGRectGetMidY(safe));}}

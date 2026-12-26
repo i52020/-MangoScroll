@@ -468,9 +468,9 @@ static char MangoMemoMediaPreviewKey;
 }
 - (void)layoutMemoListViewport{
  if(self.page!=5||!self.memoManager||!self.memoFixedStack)return;
- CGRect safe=MangoUIViewport(self.view,YES);
+ CGRect safe=MangoUIPanelViewport(self.view,YES);
  if(safe.size.width<=1||safe.size.height<=1)return;
- CGFloat width=MangoUIPanelWidth(MangoUIViewport(self.view,NO),580);
+ CGFloat width=MangoUIPanelWidth(MangoUIPanelViewport(self.view,NO),580);
  CGFloat available=MAX(1,MIN(620,safe.size.height-16));
  CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
  CGFloat fixed=MAX(0,fit.height-(self.memoListHeight?self.memoListHeight.constant:0))+38+self.fixedHeaderHeight;
@@ -502,11 +502,12 @@ static char MangoMemoMediaPreviewKey;
  [NSLayoutConstraint activateConstraints:self.reminderPinnedRules];[self layoutReminderPinned];
 }
 - (void)layoutReminderPinned{
- if(!self.reminderPinned)return;CGRect safe=MangoUIViewport(self.view,NO);
+ if(!self.reminderPinned)return;CGRect safe=MangoUIPanelViewport(self.view,NO);if(!MangoUIRectOK(safe))return;
  CGFloat width=MAX(1,MangoUIPanelWidth(safe,580)-36-MangoReturnRailWidth);
  CGFloat h=[self.reminderPinned systemLayoutSizeFittingSize:CGSizeMake(width,UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
- CGRect available=MangoUIViewport(self.view,YES);
- BOOL useScroll=available.size.height<58+h+100;
+ CGRect available=MangoUIPanelViewport(self.view,YES);
+ if(!MangoUIRectOK(available))return;
+ BOOL useScroll=available.size.height-16<58+h+100;
  UIView *host=self.card.contentView;UIStackView *p=self.reminderPinned;
  if(useScroll&&p.superview!=self.stack){
   [NSLayoutConstraint deactivateConstraints:self.reminderPinnedRules?:@[]];self.reminderPinnedRules=nil;[p removeFromSuperview];[self.stack insertArrangedSubview:p atIndex:0];
@@ -526,8 +527,8 @@ static char MangoMemoMediaPreviewKey;
 }
 - (void)viewDidLayoutSubviews{
  [self layoutReminderPinned];[self layoutMemoListViewport];
- if(self.page==1)[self resizeCareEditor];
  [super viewDidLayoutSubviews];
+ if(self.page==1)[self resizeCareEditor];
  if(self.page==5&&self.contentScroll.hidden){
   if(self.memoListScroll)MangoUpdateSideReturnForViewport(self.sideReturnButton,self.contentScroll,self.memoListScroll);
   else MangoUpdateSideReturn(self.sideReturnButton,self.contentScroll);

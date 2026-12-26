@@ -7007,6 +7007,7 @@ static void MangoPulseEvent(UIEvent *event){
 @property(nonatomic,strong) UIStackView *stack;
 @property(nonatomic,strong) NSLayoutConstraint *heightRule;
 @property(nonatomic,strong) NSLayoutConstraint *widthRule;
+@property(nonatomic,strong) NSLayoutConstraint *panelCenterXRule,*panelCenterYRule;
 @property(nonatomic) CGFloat fixedHeaderHeight;
 @property(nonatomic) CGFloat returnRailWidth;
 @property(nonatomic,strong) UIButton *sideReturnButton;
@@ -7046,16 +7047,16 @@ static UIView *MangoCredits(void){
  self.card.layer.cornerRadius=28;self.card.layer.cornerCurve=kCACornerCurveContinuous;self.card.clipsToBounds=YES;
  self.card.layer.borderWidth=.7;self.card.layer.borderColor=[UIColor colorWithWhite:1 alpha:.65].CGColor;
  [self.view addSubview:self.card];
- UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
- self.heightRule=[self.card.heightAnchor constraintEqualToConstant:440];self.heightRule.priority=UILayoutPriorityDefaultHigh;
+ // The same rectangle drives both fitting and position. Do not combine a
+ // rotated window's computed landscape height with portrait safe-area rules.
+ self.heightRule=[self.card.heightAnchor constraintEqualToConstant:440];
  self.widthRule=[self.card.widthAnchor constraintEqualToConstant:340];
- NSLayoutConstraint *center=[self.card.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];center.priority=UILayoutPriorityDefaultHigh;
- NSMutableArray *rules=[NSMutableArray arrayWithArray:@[self.heightRule,self.widthRule,center,
-  [self.card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-  [self.card.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
-  [self.card.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8]]];
- if(@available(iOS 15.0,*))[rules addObject:[self.card.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-20]];
- [NSLayoutConstraint activateConstraints:rules];
+ self.panelCenterXRule=[self.card.centerXAnchor constraintEqualToAnchor:self.view.leadingAnchor];
+ self.panelCenterYRule=[self.card.centerYAnchor constraintEqualToAnchor:self.view.topAnchor];
+ CGRect initial=self.view.bounds;
+ self.panelCenterXRule.constant=CGRectGetMidX(initial)-CGRectGetMinX(initial);
+ self.panelCenterYRule.constant=CGRectGetMidY(initial)-CGRectGetMinY(initial);
+ [NSLayoutConstraint activateConstraints:@[self.heightRule,self.widthRule,self.panelCenterXRule,self.panelCenterYRule]];
  UIView *wash=[UIView new];wash.translatesAutoresizingMaskIntoConstraints=NO;wash.userInteractionEnabled=NO;
  wash.backgroundColor=[UIColor colorWithRed:.96 green:.74 blue:.88 alpha:.13];[self.card.contentView addSubview:wash];
  MangoReturnScrollView *scroll=[MangoReturnScrollView new];self.returnScroll=scroll;scroll.translatesAutoresizingMaskIntoConstraints=NO;scroll.showsVerticalScrollIndicator=NO;
@@ -7132,13 +7133,18 @@ static UIView *MangoCredits(void){
 }
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
- CGRect full=MangoUIViewport(self.view,NO),safe=MangoUIViewport(self.view,YES);
+ CGRect full=MangoUIPanelViewport(self.view,NO),safe=MangoUIPanelViewport(self.view,YES);
+ if(!MangoUIRectOK(full)||!MangoUIRectOK(safe))return;
  CGFloat width=MangoUIPanelWidth(full,580),available=MAX(1,safe.size.height-16);
  if(fabs(self.widthRule.constant-width)>.5)self.widthRule.constant=width;
  CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
- CGFloat target=MAX(1,MIN(MAX(1,available),MIN(620,MAX(170,fit.height+38+self.fixedHeaderHeight))));
+ CGFloat target=MAX(1,MIN(available,MIN(620,MAX(170,fit.height+38+self.fixedHeaderHeight))));
+ CGFloat cx=CGRectGetMidX(safe)-CGRectGetMinX(self.view.bounds),cy=CGRectGetMidY(safe)-CGRectGetMinY(self.view.bounds);
+ if(fabs(self.panelCenterXRule.constant-cx)>.5)self.panelCenterXRule.constant=cx;
+ if(fabs(self.panelCenterYRule.constant-cy)>.5)self.panelCenterYRule.constant=cy;
  if(fabs(self.heightRule.constant-target)>.5)self.heightRule.constant=target;
  MangoUpdateSideReturn(self.sideReturnButton,self.returnScroll);
+ MangoUIPanelLayoutLog(self,safe,self.card,self.returnScroll);
 }
 - (void)choose:(UIButton *)sender{
  if(self.closing||sender.tag<0||(NSUInteger)sender.tag>=self.actions.count)return;
@@ -7941,7 +7947,7 @@ static void MangoCloseVideoControl(void){
  if(self.presentedViewController||self.isBeingDismissed){MangoDiagEvent(@"页面跳转",@"拒绝：已有子页面或正在关闭");return;}
  MangoDiagEvent(@"页面跳转",[NSString stringWithFormat:@"请求 %@ · 面板#%@",page==5?@"小芒备忘录":@"小芒关心",MangoDiagID(self)]);
  __weak typeof(self) ws=self;__weak MangoCareMemoPanel *wp=p;
- [self presentViewController:p animated:NO completion:^{if(wp.viewIfLoaded.window){ws.glassCard.hidden=YES;MangoDiagEvent(@"页面跳转",@"子页面已显示");}}];
+ [self presentViewController:p animated:NO completion:^{UIWindow *window=wp.viewIfLoaded.window;if(window){MangoUIPanelReconcile(window);[wp.view setNeedsLayout];[wp.view layoutIfNeeded];ws.glassCard.hidden=YES;MangoDiagEvent(@"页面跳转",@"子页面已显示");}}];
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,700*NSEC_PER_MSEC),dispatch_get_main_queue(),^{if(ws&&!wp.viewIfLoaded.window){ws.glassCard.hidden=NO;MangoDiagEvent(@"页面跳转",@"子页面未挂载，恢复父面板");}});
 }
 - (void)showCare{[self openCareMemoPage:0];}
@@ -8057,10 +8063,15 @@ self.editingTimer=NO;self.timerPage.hidden=YES;self.fixedBack.hidden=YES;self.pa
 }
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];
- CGRect full=MangoUIViewport(self.view,NO),safe=MangoUIViewport(self.view,YES);
- CGFloat width=MangoUIPanelWidth(full,540);CGFloat measured=[self.contentStack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;CGFloat desired=self.editingTimer?(measured>20?measured+66:540):MAX(424,measured+66);CGFloat height=MAX(1,MIN(MAX(160,desired),safe.size.height-24));
+ CGRect full=MangoUIPanelViewport(self.view,NO),safe=MangoUIPanelViewport(self.view,YES);
+ if(!MangoUIRectOK(full)||!MangoUIRectOK(safe))return;
+ CGFloat width=MangoUIPanelWidth(full,540),rail=self.editingTimer?MangoReturnRailWidth:0;
+ CGFloat measured=[self.contentStack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-rail),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+ CGFloat desired=self.editingTimer?(measured>20?measured+66:540):MAX(424,measured+66);
+ CGFloat height=MAX(1,MIN(MAX(160,desired),safe.size.height-24));
  CGRect next=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMidY(safe)-height/2,width,height);if(!CGRectEqualToRect(next,self.glassCard.frame))self.glassCard.frame=next;
  MangoUpdateSideReturn(self.fixedBack,self.panelScroll);
+ MangoUIPanelLayoutLog(self,safe,self.glassCard,self.panelScroll);
 }
 - (void)updateHint{
  self.hint.textColor=[UIColor colorWithRed:.44 green:.23 blue:.36 alpha:1];
@@ -8616,7 +8627,12 @@ if (!w.windowScene) return;
  }else{
   MangoCareMemoPanel *p=[MangoCareMemoPanel alertControllerWithTitle:@"" message:nil preferredStyle:UIAlertControllerStyleAlert];p.page=9;p.targetWindow=host;p.independentClose=^{MangoCloseVideoControl();};root=p;
  }
- self.ownedPanel=root;self.desktopExpanded=NO;host.rootViewController=root;MangoUIWindowSync(host);host.hidden=NO;
+ self.ownedPanel=root;self.desktopExpanded=NO;
+ objc_setAssociatedObject(host,&mangoUIPanelWindowKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ host.rootViewController=root;MangoUIWindowSync(host);
+ [root loadViewIfNeeded];if(MangoUIRectOK(host.bounds))root.view.frame=host.bounds;
+ [root.view setNeedsLayout];host.hidden=NO;MangoUIWindowSync(host);
+ [host layoutIfNeeded];[root.view layoutIfNeeded];
  MangoDiagEvent(@"控制面板",[NSString stringWithFormat:@"SpringBoard 全局打开 · 目标=%@ · %@ · 根控制器#%@",app?front:@"桌面",MangoDiagWindow(host),MangoDiagID(root)]);
 }
 
