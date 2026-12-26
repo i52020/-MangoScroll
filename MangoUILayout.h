@@ -56,20 +56,60 @@ static NSString *MangoUIFront(void){
  static NSString *cached;static CFTimeInterval readAt;CFTimeInterval now=CACurrentMediaTime();
  if(!cached||now-readAt>=.15){cached=[MangoCareFront() copy];readAt=now;}return cached;
 }
+// Presentation geometry is owned by the full-display foreground app, not
+// by the last-touched remote surface or the return command target.
+static BOOL MangoUIGeometryValid(NSDictionary *g,UIScreen *screen){
+ if(![g isKindOfClass:NSDictionary.class]||!screen)return NO;
+ CGSize size=CGSizeMake([g[@"width"] doubleValue],[g[@"height"] doubleValue]);
+ UIInterfaceOrientation o=(UIInterfaceOrientation)[g[@"orientation"] integerValue];
+ return MangoUIOrientationOK(o,size)&&MangoUIFullDisplay(size,screen);
+}
 static NSDictionary *MangoUIFrontGeometry(UIWindow *w){
- if(!MangoGlobalReminderProcess()||!w.windowScene||MangoSwitcherVisible()||MangoUIExternalSplitPresent())return nil;
- NSString *front=MangoUIFront();
- if(!front.length||[@[@"home",@"locked",@"unknown"] containsObject:front])return nil;
- static NSString *lastBid;static NSDictionary *record;static CFTimeInterval lastRead;
- CFTimeInterval now=CACurrentMediaTime();
+ if(!MangoGlobalReminderProcess()||!w.windowScene)return nil;
+ static NSString *lastBid,*confirmedBid,*lastDecision;
+ static NSDictionary *record,*confirmed,*compact;
+ static NSNumber *confirmedPID;static CFTimeInterval lastRead,confirmedAt;
+ static __weak UIScreen *confirmedScreen;
+ NSString *front=MangoUIFront();CFTimeInterval now=CACurrentMediaTime();
+ UIScreen *screen=w.windowScene.screen;
+ BOOL app=front.length&&![@[@"home",@"locked",@"unknown",@"com.apple.springboard"] containsObject:front];
+ if(!app||MangoSwitcherVisible()){
+  confirmed=nil;confirmedBid=nil;confirmedPID=nil;confirmedScreen=nil;confirmedAt=0;lastDecision=nil;
+  return nil;
+ }
+ BOOL split=MangoUIExternalSplitPresent();
  if(![lastBid isEqualToString:front]||now-lastRead>=.25){
   lastBid=[front copy];lastRead=now;record=MangoReturnRead([@"process." stringByAppendingString:front]);
+  compact=split?MangoReturnRead([@"compact." stringByAppendingString:front]):nil;
  }
- double age=now-[record[@"at"] doubleValue];NSDictionary *g=record[@"uiGeometry"];
- if(age<0||age>4.5||[record[@"pid"] intValue]<=0||[record[@"state"] integerValue]!=UIApplicationStateActive||![g isKindOfClass:NSDictionary.class])return nil;
- CGSize size=CGSizeMake([g[@"width"] doubleValue],[g[@"height"] doubleValue]);UIInterfaceOrientation o=(UIInterfaceOrientation)[g[@"orientation"] integerValue];
- if(!MangoUIOrientationOK(o,size)||!MangoUIFullDisplay(size,w.windowScene.screen))return nil;
- return g;
+ // Compact windows may advertise a portrait scene; never use their local
+ // orientation to rotate the display-wide overlay.
+ NSNumber *pid=record[@"pid"];double age=now-[record[@"at"] doubleValue];
+ double compactAge=now-[compact[@"at"] doubleValue];
+ BOOL compactNow=split&&pid.intValue>0&&[compact[@"valid"] boolValue]&&[compact[@"pid"] isEqual:pid]&&compactAge>=0&&compactAge<1.5;
+ BOOL same=[confirmedBid isEqual:front]&&confirmedScreen==screen;
+ if(!same||(pid.intValue>0&&![pid isEqual:confirmedPID])||(record[@"state"]&&[record[@"state"] integerValue]==UIApplicationStateBackground)){
+  confirmed=nil;confirmedBid=nil;confirmedPID=nil;confirmedScreen=nil;confirmedAt=0;same=NO;
+ }
+ BOOL fresh=pid.intValue>0&&record[@"state"]&&age>=0&&age<=4.5;
+ NSInteger state=[record[@"state"] integerValue];
+ NSDictionary *g=record[@"uiGeometry"];NSString *decision=@"系统方向";NSDictionary *result=nil;
+ if(fresh&&state==UIApplicationStateActive&&!compactNow&&MangoUIGeometryValid(g,screen)){
+  confirmed=[g copy];confirmedBid=[front copy];confirmedPID=pid;confirmedScreen=screen;confirmedAt=[record[@"at"] doubleValue];
+  result=g;decision=@"主屏实时";
+ }else if(same&&confirmed&&MangoUIGeometryValid(confirmed,screen)){
+  // A visible split can briefly suspend the base app's geometry producer.
+  // Keep the same verified display owner while its PID is still alive.
+  // Without that evidence, use only a bounded transient hold.
+  BOOL liveOwner=split&&fresh&&[pid isEqual:confirmedPID]&&(state==UIApplicationStateActive||state==UIApplicationStateInactive);
+  if(liveOwner||(now-confirmedAt>=0&&now-confirmedAt<6.0)){
+   NSMutableDictionary *held=[confirmed mutableCopy];[held removeObjectForKey:@"keyboard"];
+   result=held;decision=liveOwner?@"分屏方向连续":@"方向短暂保持";
+  }
+ }
+ NSString *signature=[NSString stringWithFormat:@"%@|%@|%ld|%d",front,decision,(long)[result[@"orientation"] integerValue],split];
+ if(![lastDecision isEqual:signature]){lastDecision=signature;MangoDiagEvent(@"主屏方向来源",[NSString stringWithFormat:@"%@ · %@ · orientation=%@ · split=%d",front,decision,result[@"orientation"]?:@"native",split]);}
+ return result;
 }
 static CGFloat MangoUIAngle(UIInterfaceOrientation o){
  switch(o){case UIInterfaceOrientationLandscapeLeft:return -M_PI_2;case UIInterfaceOrientationLandscapeRight:return M_PI_2;case UIInterfaceOrientationPortraitUpsideDown:return M_PI;default:return 0;}
@@ -103,7 +143,10 @@ static CGRect MangoUIViewport(UIView *v,BOOL avoidKeyboard){
    if(MangoUIRectOK(k)&&k.size.height>MAX(12,v.safeAreaInsets.bottom+8))obstacle=CGRectIsNull(obstacle)?k:CGRectUnion(obstacle,k);
   }
   NSDictionary *front=MangoUIFrontGeometry(w);
-  NSArray *keyboard=front[@"keyboard"];
+  // Split keyboard ownership is separately verified in the fixed coordinate
+  // space. Do not reuse the base app's keyboard if another scope owns it.
+  NSString *scope=MangoGlobalReminderProcess()?MangoReminderKeyboardScope():nil;
+  NSArray *keyboard=(!scope.length||[scope isEqual:MangoUIFront()])?front[@"keyboard"]:nil;
   if([keyboard isKindOfClass:NSArray.class]&&keyboard.count==4&&[front[@"orientation"] integerValue]==MangoUIWindowOrientation(w)&&fabs([front[@"width"] doubleValue]-w.bounds.size.width)<2&&fabs([front[@"height"] doubleValue]-w.bounds.size.height)<2){
    CGRect oriented=CGRectMake([keyboard[0] doubleValue],[keyboard[1] doubleValue],[keyboard[2] doubleValue],[keyboard[3] doubleValue]);
    if(MangoUIRectOK(oriented)){
@@ -368,12 +411,10 @@ static void MangoUIWindowSync(UIWindow *w){
  // Leave native UIKit window and presentation geometry alone for panels.
  if([objc_getAssociatedObject(w,&mangoUIPanelWindowKey) boolValue]){
   NSString *bid=MangoUIFront();CFTimeInterval now=CACurrentMediaTime();
-  if(!front&&[prior[@"manual"] boolValue]&&[prior[@"front"] isEqual:bid]&&![bid isEqual:@"home"]&&![bid isEqual:@"locked"]&&now-[prior[@"confirmedAt"] doubleValue]<1.5){target=(UIInterfaceOrientation)[prior[@"orientation"] integerValue];manual=target!=native;}
   CGSize size=frame.size;if(manual&&UIInterfaceOrientationIsLandscape(native)!=UIInterfaceOrientationIsLandscape(target))size=CGSizeMake(size.height,size.width);
-  BOOL frontSafe=front!=nil||(manual&&[prior[@"front"] isEqual:bid]&&[prior[@"frontSafe"] boolValue]);
-  UIEdgeInsets a=frontSafe?MangoUISafeRecord(front?:prior,size):UIEdgeInsetsZero;
+  BOOL frontSafe=front!=nil;
+  UIEdgeInsets a=frontSafe?MangoUISafeRecord(front,size):UIEdgeInsetsZero;
   NSArray *axes=front[@"axes"];
-  if(!axes&&manual&&[prior[@"front"] isEqual:bid]&&[prior[@"orientation"] integerValue]==target)axes=prior[@"axes"];
   if(!axes){
    CGAffineTransform basis=manual?CGAffineTransformMakeRotation(MangoUIAngle(target)):MangoUIBasis(scene.coordinateSpace,scene.screen.fixedCoordinateSpace);
    if(MangoUIBasisOK(basis))axes=@[@(basis.a),@(basis.b),@(basis.c),@(basis.d)];
