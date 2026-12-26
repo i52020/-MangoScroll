@@ -915,12 +915,10 @@ static NSInteger MangoAWEMediaKind(id model){
  if(!MangoAWEIsModel(model))return 0;
  @try{
   BOOL live=NO,livePhoto=NO,text=NO;
-  id room=nil,images=nil,animated=nil,video=nil;
+  id room=nil,images=nil,animated=nil;
   MangoAWECheckedBool(model,@"isLive",&live);
   MangoAWECheckedObject(model,@"cellRoom",&room);
-  MangoAWECheckedObject(model,@"video",&video);
-  NSInteger rawType=MangoAWEInteger(model,@"awemeType");
-  if(rawType>0&&rawType!=68&&live&&room&&!video)return 2;
+  if(live&&room&&room!=NSNull.null)return 2;
   MangoAWECheckedBool(model,@"isLivePhoto",&livePhoto);
   MangoAWECheckedBool(model,@"isNewTextMode",&text);
   MangoAWECheckedObject(model,@"albumImages",&images);
@@ -1042,7 +1040,7 @@ static BOOL MangoAWELiveSurface(UIView *root){
  UIWindow *w=root.window;NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:root];NSUInteger count=0;
  while(q.count&&count++<350){UIView *v=q.lastObject;[q removeLastObject];if(!MangoVisibleOnPage(v))continue;
  NSString *n=NSStringFromClass(v.class).lowercaseString;CGRect a=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);
- if(!CGRectIsNull(a)&&a.size.width>=w.bounds.size.width*.65&&a.size.height>=w.bounds.size.height*.40&&([n containsString:@"livefeedcell"]||[n containsString:@"livestreamcell"]||[n containsString:@"liverecommendcell"]||[n containsString:@"liveroomview"]||[n containsString:@"livepreviewview"]||[n containsString:@"livepreviewcell"]))return YES;
+ if(!CGRectIsNull(a)&&a.size.width>=w.bounds.size.width*.65&&a.size.height>=w.bounds.size.height*.40&&([n containsString:@"livefeedcell"]||[n containsString:@"livestreamcell"]||[n containsString:@"liverecommendcell"]||[n containsString:@"liveroomview"]||[n containsString:@"livepreviewview"]||[n containsString:@"livepreviewcell"]||[n containsString:@"livepreviewcontainer"]||[n containsString:@"livestreamview"]||[n containsString:@"livestreamcontainer"]||[n containsString:@"livefeedview"]||[n containsString:@"livefeedcontainer"]))return YES;
  [q addObjectsFromArray:v.subviews];}return NO;
 }
 static BOOL MangoInteractiveCard(UIView *root){
@@ -1117,13 +1115,13 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   BOOL promo=[markers containsObject:@"promoComponent"]||([markers containsObject:@"promoAction"]&&adFlag);
   BOOL payload=[markers containsObject:@"modelAdPayload"],overlayLabel=[markers containsObject:@"adOverlayLabel"],overlayCTA=[markers containsObject:@"adOverlayCTA"];
   BOOL corroborated=currentModel&&((adFlag&&(overlayLabel||overlayCTA||payload))||(payload&&(overlayLabel||overlayCTA))||(overlayLabel&&overlayCTA));
-  // Ordinary type-0 video ads may expose isAds on the actual center-cell model
-  // while the CTA/badge is rendered by inaccessible custom surfaces. Require
-  // a direct foreground cell model with a concrete identity, not a fallback
-  // controller model, type-68 photo, or preloaded cell.
-  BOOL directVideoAd=center&&currentModel&&directCellModel&&adFlag&&type==0&&kind==0&&cardKind==0&&MangoDouyinFeedSurface(scroll)&&!MangoDouyinMessageSurface(scroll)&&MangoAWEItemID(model).length>0;
-  if(directVideoAd)[markers addObject:@"adConfirmedCurrentVideoModel"];
-  BOOL paid=center&&(adSurface||promo||corroborated||directVideoAd||cardKind==5||MangoInteractiveCard(cell));
+  // Explicit advertisement flag is valid for every current-cell media type.
+   NSString *directID=MangoAWEItemID(model);
+   BOOL directIdentity=directID.length>0||(controllerModel&&controllerModel==model);
+   BOOL feed=center&&MangoDouyinFeedSurface(scroll)&&!MangoDouyinMessageSurface(scroll);
+   BOOL directAd=feed&&currentModel&&directCellModel&&adFlag&&directIdentity;
+   if(directAd)[markers addObject:@"adConfirmedCurrentModel"];
+   BOOL paid=feed&&(adSurface||promo||corroborated||directAd||cardKind==5||MangoInteractiveCard(cell));
   if(paid){kind=4;[markers addObject:@"commercialConfirmed"];[markers addObject:MangoAdInstant()?@"instantSkip":@"adDelay3s"];}
   else if(adFlag){[markers addObject:center?@"adRejectedNoSurface":@"adRejectedNotCenter"];if(kind)[markers addObject:@"mediaFallbackAfterAd"];}
   if(kind==1){id images=nil;BOOL text=NO;MangoAWECheckedObject(model,@"albumImages",&images);MangoAWECheckedBool(model,@"isNewTextMode",&text);
@@ -1142,18 +1140,32 @@ static BOOL MangoAWEStaticPhoto(UIScrollView *scroll,CFTimeInterval now,BOOL *re
   // A large album-specific rendering view inside the center cell also
   // provides positive photo evidence; never infer a photo merely from no player.
   BOOL exactLive=[NSStringFromClass(cell.class) isEqualToString:@"AWEFeedLiveStreamTableViewCell"];
-  if(exactLive&&kind!=4)kind=2;
-  else if(kind==2&&!MangoAWELiveSurface(cell)&&!currentModel)kind=0;
-  if(!kind&&MangoAWELiveSurface(cell)){kind=2;[markers addObject:@"liveSurface"];}
+  BOOL liveSurface=feed&&MangoAWELiveSurface(cell);
+   BOOL liveFlag=NO,liveFlagRead=NO;id liveRoom=nil;
+   if(currentModel){@try{liveFlagRead=MangoAWECheckedBool(model,@"isLive",&liveFlag);MangoAWECheckedObject(model,@"cellRoom",&liveRoom);}@catch(NSException *e){}}
+   BOOL controllerOwnsCell=NO;@try{controllerOwnsCell=controller&&MangoAWEObject(controller,@"currentCell")==cell&&controllerModel==model;}@catch(NSException *e){}
+   BOOL liveModel=feed&&currentModel&&(directCellModel||controllerOwnsCell)&&directIdentity&&liveFlag&&liveRoom&&liveRoom!=NSNull.null;
+   if(liveFlagRead)[markers addObject:liveFlag?@"modelLiveFlag":@"modelLiveFalse"];
+   if(liveRoom&&liveRoom!=NSNull.null)[markers addObject:@"modelLiveRoom"];
+   if(feed&&exactLive)[markers addObject:@"exactLiveCell"];
+   if(liveSurface)[markers addObject:@"liveSurface"];
+   if(liveModel)[markers addObject:@"liveConfirmedCurrentModel"];
+   if(kind!=4){
+    if(feed&&(exactLive||liveSurface||liveModel))kind=2;
+    else if(kind==2)kind=0;
+   }
   if(!kind&&center&&[markers containsObject:@"albumView"]){kind=1;[markers addObject:@"foregroundAlbum"];}
   NSString *itemID=MangoAWEItemID(model);
   mangoCurrentFeedModel=model;mangoCurrentFeedCell=cell;mangoCurrentFeedController=controller;
   mangoCurrentFeedID=[itemID copy];mangoCurrentFeedOffset=offset;
   NSInteger rawType=-1;@try{rawType=MangoAWEInteger(model,@"awemeType");}@catch(NSException *e){}
   mangoModelProbe=[NSString stringWithFormat:@"中心项 %@ · 控制器 %@\n来源 %@ · 模型 %lu · 类型 %ld · 标记 %@ · 广告秒滑 %@",cell?NSStringFromClass(cell.class):@"未识别",controller?NSStringFromClass([controller class]):@"未识别",source,(unsigned long)models.count,(long)rawType,markers.count?[[markers allObjects] componentsJoinedByString:@","]:@"无",MangoAdInstant()?@"开":@"关"];
-  static NSString *lastAdDiagnostic=nil;
-  NSString *adDiagnostic=[NSString stringWithFormat:@"%@/%@/%d/%d/%@",MangoAWEItemID(model)?:@"",source,paid,adFlag,[[markers allObjects] sortedArrayUsingSelector:@selector(compare:)]];
-  if((paid||adFlag)&&![lastAdDiagnostic isEqual:adDiagnostic]){lastAdDiagnostic=[adDiagnostic copy];MangoDiagEvent(@"广告识别",mangoModelProbe);}
+  static NSString *lastWorkDiagnostic=nil;
+   NSString *workDiagnostic=[NSString stringWithFormat:@"%@/%@/%ld/%d/%d/%@",itemID?:@"",source,(long)kind,paid,adFlag,[[markers allObjects] sortedArrayUsingSelector:@selector(compare:)]];
+   if(![lastWorkDiagnostic isEqual:workDiagnostic]){
+    lastWorkDiagnostic=[workDiagnostic copy];
+    if(paid||adFlag||kind==2||liveFlag||liveSurface)MangoDiagEvent(paid||adFlag?@"广告识别":@"直播识别",[NSString stringWithFormat:@"分类=%ld · 中心=%d · 当前模型=%d · 直接模型=%d · 身份=%d · %@",(long)kind,center,currentModel,directCellModel,directIdentity,mangoModelProbe]);
+   }
   if(!kind){
    mangoStaticConfirmed=NO;mangoStaticSince=0;mangoTimedKind=0;
    mangoAWEContent=models.count>1?@"多个作品模型，等待":model?@"非已确认图文、动图、直播或广告":@"未匹配当前作品模型";
@@ -1516,11 +1528,9 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  MangoHUDClearSample();
  BOOL ksRecognized=NO;BOOL ksReady=MangoKSReady(v,now,&ksRecognized,NO);if(ksRecognized)return ksReady;
  if(MangoKSFeed(v)){mangoVideoStatus=mangoKSProbe?:@"快手：等待真实作品识别";return NO;}
- BOOL media=MangoDYMediaSurface(v);BOOL mediaRecognized=NO;BOOL mediaReady=MangoDYMediaReady(v,now,&mediaRecognized);if(mediaRecognized)return mediaReady;
- // Non-video feed types must be classified before player checks: retained
- // TT audio/video engines on photo or live posts must not block the timer.
- BOOL photoRecognized=NO;BOOL photoReady=!media&&MangoAWEStaticPhoto(v,now,&photoRecognized);
- if(photoRecognized)return photoReady;
+ BOOL media=MangoDYMediaSurface(v);
+ if(!media){BOOL recognized=NO;BOOL ready=MangoAWEStaticPhoto(v,now,&recognized);if(recognized)return ready;}
+ else{BOOL recognized=NO;BOOL ready=MangoDYMediaReady(v,now,&recognized);if(recognized)return ready;}
  if(!MangoSlideFeatureEnabled(@"watch")){MangoHUDHide();return NO;}
  BOOL aweRecognized=NO;BOOL aweReady=!media&&MangoAWEReady(v,now,&aweRecognized);
  if(aweRecognized)return aweReady;
@@ -2609,7 +2619,7 @@ static void MangoHUDRender(void){
   UIImageSymbolConfiguration *symbols=[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold];
   [mangoCountdownHUD.pauseButton setImage:[UIImage systemImageNamed:mangoHUDPaused?@"play.fill":@"pause.fill" withConfiguration:symbols] forState:UIControlStateNormal];
  }
- [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,mangoHUDKind==9?@"特殊推荐卡":mangoHUDKind==8?@"精选热点卡":mangoHUDKind==7?@"商品卡":mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
+ [w bringSubviewToFront:mangoCountdownHUD];mangoHUDStatus=[NSString stringWithFormat:@"已显示 %@ · %@",title,instantAd?@"广告":mangoHUDKind==9?@"特殊推荐卡":mangoHUDKind==8?@"精选热点卡":mangoHUDKind==7?@"商品卡":mangoHUDKind==6?@"小说":mangoHUDKind==5?@"广告":mangoHUDKind==4?@"动图":mangoHUDKind==3?@"直播":mangoHUDKind==2?@"图文":@"视频"];
 }
 static BOOL MangoKSAdvance(UIScrollView *v,CGFloat sign){
  if(!MangoKSFeed(v)||![v isKindOfClass:UITableView.class])return NO;
@@ -4386,7 +4396,8 @@ static NSIndexPath *MangoDYCenteredIndex(UIScrollView *v){
 }
 static __weak UIScrollView *mangoDYAdvanceView;
 static __weak UIView *mangoDYAdvanceCell;
-static NSString *mangoDYAdvanceID;
+static NSString *mangoDYAdvanceID,*mangoDYAdvanceObservedID;
+static NSUInteger mangoDYAdvanceObservedCount;
 static NSIndexPath *mangoDYAdvanceIndex;
 static CGFloat mangoDYAdvanceOffset;
 static CGSize mangoDYAdvanceSize;
@@ -4398,7 +4409,7 @@ static NSString *MangoDYAdvanceIdentity(UIScrollView *v){
  return MangoAWECenterCell(cell,v)?MangoAWEItemID(MangoAWECellModel(cell)):nil;
 }
 static void MangoDYClearAdvance(void){
- mangoDYAdvancePending=NO;mangoDYAdvanceView=nil;mangoDYAdvanceCell=nil;mangoDYAdvanceID=nil;mangoDYAdvanceIndex=nil;
+ mangoDYAdvancePending=NO;mangoDYAdvanceView=nil;mangoDYAdvanceCell=nil;mangoDYAdvanceID=nil;mangoDYAdvanceIndex=nil;mangoDYAdvanceObservedID=nil;mangoDYAdvanceObservedCount=0;
 }
 static void MangoDYResetWork(void){
  mangoStaticLastScan=0;mangoStaticConfirmed=NO;mangoStaticConsumed=NO;mangoStaticReady=NO;mangoStaticModel=nil;mangoStaticItemID=nil;mangoTimedAnchor=nil;mangoTimedOffset=NAN;mangoTimedKind=0;mangoStaticSince=0;MangoHUDClearSample();resetVideo();lastPageTarget=NAN;
@@ -4425,6 +4436,12 @@ static BOOL MangoDYVerifyAdvance(UIScrollView *v,CFTimeInterval now){
  BOOL moved=delta>MAX(24,v.bounds.size.height*.30);
  BOOL cellChanged=cell&&MangoAWECenterCell(cell,v)&&mangoDYAdvanceCell&&cell!=mangoDYAdvanceCell;
  BOOL changed=ids?!sameID&&(indexForward||moved):moved&&(indexForward||(!mangoDYAdvanceIndex&&!index&&cellChanged));
+ BOOL samePosition=(!mangoDYAdvanceIndex&&!index)||(mangoDYAdvanceIndex&&[mangoDYAdvanceIndex isEqual:index]);
+ if(!changed&&ids&&!sameID&&samePosition&&fabs(delta)<4&&MangoAWECenterCell(cell,v)){
+  if([identity isEqual:mangoDYAdvanceObservedID])mangoDYAdvanceObservedCount++;
+  else{mangoDYAdvanceObservedID=[identity copy];mangoDYAdvanceObservedCount=1;}
+  if(mangoDYAdvanceObservedCount>=2)changed=YES;
+ }else if(!changed){mangoDYAdvanceObservedID=nil;mangoDYAdvanceObservedCount=0;}
  if(changed){
   mangoAWELastAdvance=[NSString stringWithFormat:@"翻页已确认 · 作品=%@ · 索引=%@ · 位移=%.1f",ids?@"已变化":@"未读取",index?:@"无",delta];
   MangoDiagEvent(@"翻页验证",mangoAWELastAdvance);MangoDYClearAdvance();MangoDYResetWork();return YES;
@@ -4721,7 +4738,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
   if(mode==1&&MangoDouyin()){mangoVideoCooldown=s.timestamp+.8;if(mangoStaticReady){mangoStaticConsumed=YES;mangoStaticReady=NO;}}
   if(mode==4){mangoHUDReacquiring=NO;mangoConsumedItem=observedItem;mangoVideoCooldown=s.timestamp+.8;if(mangoAWEReadySample)mangoAWEReadySample.consumed=YES;mangoAWEReadySample=nil;if(mangoStaticReady){mangoStaticConsumed=YES;mangoStaticReady=NO;}}
   if(MangoKSAdvance(v,direction)){if(mangoKSKind==4)MangoDiagEvent(@"快手广告",@"已请求跳过当前广告，下一轮重新确认中心作品");mangoKSProbe=@"快手：原生表格翻至下一作品";lastPageTarget=NAN;nextPage=s.timestamp+(ksContinuous?MAX(.8,v.bounds.size.height/MAX(10,speed)):interval);mangoVideoCooldown=s.timestamp+.8;resetVideo();mangoKSCell=nil;return;}
-  if(dyWork)MangoDYCaptureAdvance(v,s.timestamp);
+  if(dyWork){MangoDYCaptureAdvance(v,s.timestamp);MangoDiagEvent(@"翻页请求",[NSString stringWithFormat:@"分类=%ld · 容器=%@ · 作品身份=%d · 索引=%@ · 偏移=%.1f",(long)mangoTimedKind,NSStringFromClass(v.class),mangoDYAdvanceID.length>0,mangoDYAdvanceIndex?:@"无",current]);}
    if(!horizontal&&MangoDetailAdvance(v,direction,s.timestamp)){lastPageTarget=NAN;nextPage=s.timestamp+interval;mangoVideoCooldown=s.timestamp+.8;resetVideo();return;}
   if(MangoAdvanceCollection(v,horizontal,direction)){if(MangoDouyin())mangoAWELastAdvance=@"已请求集合列表翻页";lastPageTarget=NAN;nextPage=s.timestamp+interval;resetVideo();return;}
   CGFloat step=horizontal?v.bounds.size.width-i.left-i.right:v.bounds.size.height-i.top-i.bottom;
@@ -5866,8 +5883,8 @@ static BOOL MangoBackOverlayName(NSString *name){
     return NO;
 }
 static BOOL MangoBackVisibleView(UIView *v,UIWindow *w){
- if(!v||v.window!=w||v.hidden||v.alpha<.05)return NO;
- CGRect r=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);if(CGRectIsNull(r)||r.size.width<8||r.size.height<8)return NO;
+ if(!v||!w||(v!=w&&v.window!=w)||v.hidden||v.alpha<.05)return NO;
+ CGRect r=v==w?w.bounds:CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);if(CGRectIsNull(r)||r.size.width<8||r.size.height<8)return NO;
  for(UIView *p=v.superview;p&&p!=w;p=p.superview)if(p.hidden||p.alpha<.05)return NO;return YES;
 }
 static BOOL MangoBackHit(UIView *v,UIWindow *w,CGRect r){
@@ -5923,21 +5940,35 @@ static BOOL MangoBackStructuralShell(UIView *v,UIWindow *w,UIViewController *lea
  }
  return NO;
 }
+static BOOL MangoBackOverlayContent(UIView *v){
+ if(!v||[v isKindOfClass:UIControl.class]||[v isKindOfClass:UIScrollView.class]||[v isKindOfClass:UITableViewCell.class]||[v isKindOfClass:UICollectionViewCell.class])return YES;
+ NSString *name=NSStringFromClass(v.class).lowercaseString;
+ return [name hasSuffix:@"cell"]||[name containsString:@"collectionviewcell"]||[name containsString:@"tableviewcell"];
+}
 static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewController *modal){
  UIView *root=modal.viewIfLoaded?:w;
+ if(!w||!root)return nil;
+ for(UIViewController *p=leaf;p;p=p.parentViewController){
+  UIView *v=p.viewIfLoaded;
+  if(v&&!MangoBackOverlayContent(v)&&!MangoBackStructuralShell(v,w,leaf,modal)&&MangoBackOverlayName(NSStringFromClass(p.class))&&MangoBackVisibleView(v,w)){
+   CGRect r=[v convertRect:v.bounds toView:w];
+   if(r.size.width>=100&&r.size.height>=100&&MangoBackOverlayHit(v,w,r))return v;
+  }
+  if(p==modal)break;
+ }
  // Known-shaped custom drawers are identified structurally, not by bundle ID.
  NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:root];UIView *best=nil;NSUInteger n=0;
  while(q.count&&n++<650){UIView *v=q.lastObject;[q removeLastObject];if(!MangoBackVisibleView(v,w))continue;
   CGRect r=[v convertRect:v.bounds toView:w];BOOL partial=r.size.width<w.bounds.size.width*.94||r.size.height<w.bounds.size.height*.88;
   BOOL shape=r.size.width>=100&&r.size.height>=100;
-  if(shape&&MangoBackOverlayName(NSStringFromClass(v.class))&&!MangoBackStructuralShell(v,w,leaf,modal)&&(partial?MangoBackHit(v,w,r):MangoBackOverlayHit(v,w,r))){if(!best||[best isDescendantOfView:v])best=v;}
+  if(shape&&!MangoBackOverlayContent(v)&&MangoBackOverlayName(NSStringFromClass(v.class))&&!MangoBackStructuralShell(v,w,leaf,modal)&&(partial?MangoBackHit(v,w,r):MangoBackOverlayHit(v,w,r))){if(!best||[best isDescendantOfView:v])best=v;}
   [q addObjectsFromArray:v.subviews.reverseObjectEnumerator.allObjects];
  }
   if(!best){
   for(UIViewController *p=leaf;p;p=p.parentViewController){
    UIView *v=p.viewIfLoaded;
    NSString *name=NSStringFromClass(p.class);
-   if(MangoBackOverlayName(name)&&!MangoBackStructuralShell(v,w,leaf,modal)&&
+   if(MangoBackOverlayName(name)&&!MangoBackOverlayContent(v)&&!MangoBackStructuralShell(v,w,leaf,modal)&&
       MangoBackVisibleView(v,w)&&
       ![p isKindOfClass:UINavigationController.class]&&
       ![p isKindOfClass:UITabBarController.class]&&
@@ -5961,7 +5992,7 @@ static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewControl
    UIViewController *p=controllers.lastObject;[controllers removeLastObject];UIView *v=p.viewIfLoaded;
    if(!MangoBackVisibleView(v,w))continue;
    CGRect r=[v convertRect:v.bounds toView:w];
-   if(MangoBackOverlayName(NSStringFromClass(p.class))&&!MangoBackStructuralShell(v,w,leaf,modal)&&r.size.width>=100&&r.size.height>=100&&MangoBackOverlayHit(v,w,r)){
+   if(MangoBackOverlayName(NSStringFromClass(p.class))&&!MangoBackOverlayContent(v)&&!MangoBackStructuralShell(v,w,leaf,modal)&&r.size.width>=100&&r.size.height>=100&&MangoBackOverlayHit(v,w,r)){
     if(!best||[v isDescendantOfView:best])best=v;
    }
    [controllers addObjectsFromArray:p.childViewControllers];
@@ -8901,7 +8932,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   NSString *entry=[NSString stringWithFormat:@"\n实际分发：%@.%@ · 来源 %@",NSStringFromClass([target class]),NSStringFromSelector(action),sender?NSStringFromClass([sender class]):@"无"];
   if(mangoShareManualTrace.length<4000&&![mangoShareManualTrace containsString:entry])mangoShareManualTrace=[mangoShareManualTrace stringByAppendingString:entry];
  }
- return %orig;
+ BOOL accepted=%orig;MangoBackTapNoteDispatch(action,target,sender,accepted);return accepted;
 }
 - (void)sendEvent:(UIEvent *)event{
  BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};BOOL nativeMenu=outer&&MangoNativeMenuTouch(event);
