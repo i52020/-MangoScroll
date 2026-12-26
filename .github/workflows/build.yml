@@ -1,4 +1,4 @@
-name: 芒果自动滑动 2.0.24 编译
+name: 芒果自动滑动编译
 
 on:
   push:
@@ -16,10 +16,19 @@ jobs:
   prepare:
     name: Validate 43 existing offline photographs
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v5
+      - name: Validate single version source
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(python3 tools/sync_version.py --prepare)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Validate existing offline assets (no new images)
         run: python3 tools/prepare_memo_photos.py
       - uses: actions/upload-artifact@v6
@@ -29,7 +38,7 @@ jobs:
           if-no-files-found: error
   build:
     needs: prepare
-    name: Build ${{ matrix.scheme }}
+    name: Build ${{ matrix.scheme }} · ${{ needs.prepare.outputs.version }}
     runs-on: macos-15
     timeout-minutes: 35
     strategy:
@@ -107,6 +116,7 @@ jobs:
           SCHEME: ${{ matrix.scheme }}
         run: |
           set -euo pipefail
+          python3 tools/sync_version.py --prepare
           chmod 755 layout/DEBIAN/postinst layout/DEBIAN/postrm
           if [ "$SCHEME" = rootless ]; then
             sed -i '' 's|<string>/var/mobile/Library/Preferences/com.mango.scroll.carememo</string>|<string>/var/jb/var/mobile/Library/Preferences/com.mango.scroll.carememo</string>|' layout/Library/libSandy/com.mango.scroll.carememo.plist
@@ -138,6 +148,7 @@ jobs:
           test "$(dpkg-deb -f "$deb" Architecture)" = "$EXPECTED_ARCH"
           version="$(dpkg-deb -f "$deb" Version)"
           test "$version" = "$expected_version"
+          test "$version" = "${{ needs.prepare.outputs.version }}"
           echo "MANGO_VERSION=$version" >> "$GITHUB_ENV"
           dpkg-deb -c "$deb"
           dpkg-deb -c "$deb" | grep -F "Library/libSandy/com.mango.scroll.carememo.plist"
@@ -146,6 +157,10 @@ jobs:
           test -n "$(find "$RUNNER_TEMP/package" -path '*/MangoScroll/Backgrounds/CREDITS.txt' -print -quit)"
           find "$RUNNER_TEMP/package" -name MangoScroll.dylib -print | grep .
           find "$RUNNER_TEMP/package" -name MangoScrollPrefs.bundle -print | grep .
+          pref_info=$(find "$RUNNER_TEMP/package" -path '*/MangoScrollPrefs.bundle/Info.plist' -print -quit)
+          test -n "$pref_info"
+          test "$(plutil -extract CFBundleVersion raw -o - "$pref_info")" = "$version"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$pref_info")" = "$version"
           for icon in com.mango.scroll.tweak-icon.png com.mango.scroll.tweak-icon@2x.png com.mango.scroll.tweak-icon@3x.png; do
             test -n "$(find "$RUNNER_TEMP/package" -path "*/MangoScrollPrefs.bundle/$icon" -print -quit)"
             test -n "$(find "$RUNNER_TEMP/package" -path "*/PreferenceLoader/Preferences/$icon" -print -quit)"

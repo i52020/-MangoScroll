@@ -14,11 +14,12 @@ if [ -d /rootfs/var/mobile/Library/Preferences ]; then
     dir=/rootfs/var/mobile/Library/Preferences
 fi
 [ -d "$dir" ] || exit 0
+MANGO_PACKAGE_VERSION='@MANGO_VERSION@'
 path="$dir/com.mango.scroll.install-receipt"
 tmp=$(mktemp "$path.tmp.XXXXXX") || exit 0
 if printf '%s
 %s
-' '2.0.24' "$(date +%s)-$$-${tmp##*/}" > "$tmp" &&
+' "$MANGO_PACKAGE_VERSION" "$(date +%s)-$$-${tmp##*/}" > "$tmp" &&
    chown 501:501 "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$path"; then
     :
 else
