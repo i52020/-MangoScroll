@@ -1,5 +1,7 @@
 # MangoScroll
 
+第三方分屏对接请查看 [MangoSplitBridge SDK](SDK/README_CN.md)。
+
 当前发布版本以 `control` 中的 `Version` 为准；构建自动同步源码、设置包和安装回执。
 
 ### 2.0.23
