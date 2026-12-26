@@ -2924,6 +2924,7 @@ static NSMutableArray<MangoShareTapBinding *> *MangoShareTapBindings(UIGestureRe
 }
 static void MangoShareRememberTap(UIGestureRecognizer *g,id target,SEL action){
  if(![g isKindOfClass:UITapGestureRecognizer.class]||!target||!action||!NSThread.isMainThread)return;
+ if([NSStringFromClass([target class]) isEqualToString:@"MangoBackTapObserver"])return;
  NSMutableArray *a=MangoShareTapBindings(g,YES);
  for(MangoShareTapBinding *b in a)if(b.target==target&&b.action==action)return;
  MangoShareTapBinding *b=[MangoShareTapBinding new];b.gesture=g;b.target=target;b.action=action;[a addObject:b];
@@ -5909,6 +5910,19 @@ static BOOL MangoBackOverlayHit(UIView *v,UIWindow *w,CGRect rect){
  }
  return hits>=2;
 }
+static BOOL MangoBackStructuralShell(UIView *v,UIWindow *w,UIViewController *leaf,UIViewController *modal){
+ if(!v||modal)return NO;
+ if(v==w||v==w.rootViewController.viewIfLoaded)return YES;
+ for(UIViewController *p=leaf;p;p=p.parentViewController){
+  UINavigationController *nav=[p isKindOfClass:UINavigationController.class]?(UINavigationController *)p:p.navigationController;
+  UIView *nv=nav.viewIfLoaded;
+  if(nv&&(nv==v||[nv isDescendantOfView:v]))return YES;
+  if([p isKindOfClass:UITabBarController.class]){
+   UIView *tv=p.viewIfLoaded;if(tv&&(tv==v||[tv isDescendantOfView:v]))return YES;
+  }
+ }
+ return NO;
+}
 static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewController *modal){
  UIView *root=modal.viewIfLoaded?:w;
  // Known-shaped custom drawers are identified structurally, not by bundle ID.
@@ -5916,14 +5930,14 @@ static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewControl
  while(q.count&&n++<650){UIView *v=q.lastObject;[q removeLastObject];if(!MangoBackVisibleView(v,w))continue;
   CGRect r=[v convertRect:v.bounds toView:w];BOOL partial=r.size.width<w.bounds.size.width*.94||r.size.height<w.bounds.size.height*.88;
   BOOL shape=r.size.width>=100&&r.size.height>=100;
-  if(shape&&MangoBackOverlayName(NSStringFromClass(v.class))&&(partial?MangoBackHit(v,w,r):MangoBackOverlayHit(v,w,r))){if(!best||[best isDescendantOfView:v])best=v;}
+  if(shape&&MangoBackOverlayName(NSStringFromClass(v.class))&&!MangoBackStructuralShell(v,w,leaf,modal)&&(partial?MangoBackHit(v,w,r):MangoBackOverlayHit(v,w,r))){if(!best||[best isDescendantOfView:v])best=v;}
   [q addObjectsFromArray:v.subviews.reverseObjectEnumerator.allObjects];
  }
   if(!best){
   for(UIViewController *p=leaf;p;p=p.parentViewController){
    UIView *v=p.viewIfLoaded;
    NSString *name=NSStringFromClass(p.class);
-   if(MangoBackOverlayName(name)&&
+   if(MangoBackOverlayName(name)&&!MangoBackStructuralShell(v,w,leaf,modal)&&
       MangoBackVisibleView(v,w)&&
       ![p isKindOfClass:UINavigationController.class]&&
       ![p isKindOfClass:UITabBarController.class]&&
@@ -5947,7 +5961,7 @@ static UIView *MangoBackOverlay(UIWindow *w,UIViewController *leaf,UIViewControl
    UIViewController *p=controllers.lastObject;[controllers removeLastObject];UIView *v=p.viewIfLoaded;
    if(!MangoBackVisibleView(v,w))continue;
    CGRect r=[v convertRect:v.bounds toView:w];
-   if(MangoBackOverlayName(NSStringFromClass(p.class))&&r.size.width>=100&&r.size.height>=100&&MangoBackOverlayHit(v,w,r)){
+   if(MangoBackOverlayName(NSStringFromClass(p.class))&&!MangoBackStructuralShell(v,w,leaf,modal)&&r.size.width>=100&&r.size.height>=100&&MangoBackOverlayHit(v,w,r)){
     if(!best||[v isDescendantOfView:best])best=v;
    }
    [controllers addObjectsFromArray:p.childViewControllers];
@@ -5967,8 +5981,8 @@ static BOOL MangoBackNamedAction(id target){
  if(!target||!MangoBackOverlayName(NSStringFromClass([target class])))return NO;
  for(NSString *name in @[@"closeDrawer",@"dismissDrawer",@"hideDrawer",@"closeSidebar",@"closeSideBar",@"hideSidebar",@"dismissPanel",@"closePanel",@"hidePanel",@"closeCommentPanel",@"dismissCommentPanel",@"hideCommentPanel",@"closePreview",@"dismissPreview",@"closeImageBrowser",@"dismissImageBrowser"]){
   SEL sel=NSSelectorFromString(name);NSMethodSignature *signature=[target methodSignatureForSelector:sel];
-  if(!signature||signature.numberOfArguments!=2||signature.methodReturnType[0]!='v')continue;
-  ((void(*)(id,SEL))objc_msgSend)(target,sel);return YES;
+  if(![target respondsToSelector:sel]||!signature||signature.numberOfArguments!=2||signature.methodReturnType[0]!='v')continue;
+  ((void(*)(id,SEL))objc_msgSend)(target,sel);MangoDiagEvent(@"遮罩返回",[NSString stringWithFormat:@"原生关闭接口 %@.%@",NSStringFromClass([target class]),name]);return YES;
  }return NO;
 }
 static NSString *MangoBackFingerprint(UIWindow *w){
@@ -6051,6 +6065,7 @@ static BOOL MangoBackKeyboardVisible(UIWindow *w){
 static BOOL MangoBackActualEditor(UIViewController *vc,UIViewController *modal,UIView *overlay){
  for(UIViewController *p=vc;p;p=p.parentViewController){if(MangoImageEditClass(p))return YES;NSString *n=NSStringFromClass(p.class).lowercaseString;for(NSString *part in @[@"mediaedit",@"imageedit",@"photoedit",@"cropcontroller",@"markup",@"graffiti",@"mosaic",@"doodle"])if([n containsString:part])return YES;}return MangoImageEditClass(modal)||MangoImageEditClass(overlay);
 }
+#import "MangoBackTap.h"
 typedef NS_ENUM(NSUInteger, MangoBackStrategy) {
     MangoBackStrategyNone = 0,
     MangoBackStrategyMenu,
@@ -6241,6 +6256,7 @@ static BOOL MangoBackMarkExecuted(
 static BOOL MangoNativeBack(UIWindow *w){
     mangoBackExecutedStrategy = MangoBackStrategyNone;
     mangoBackLearningKey = nil;
+ MangoBackTapReset();
  if(!MangoReturnWindow(w))return NO;
  if([NSStringFromClass(w.class) isEqual:@"AWEInnerNotificationWindow"]){MangoDiagEvent(@"小芒返回",@"通知浮层 · 无确认返回路径，保护底层页面");return NO;}
   for(UIWindow *menu in w.windowScene.windows){
@@ -6311,14 +6327,16 @@ if(!overlay&&nav.viewControllers.count<=1){
 UIView *scope=overlay?:modal.viewIfLoaded?:w;
 BOOL layered=overlay!=nil||modal!=nil;
 BOOL editing=MangoBackActualEditor(vc,modal,overlay);
+ if(!overlay&&MangoBackOverlayName(NSStringFromClass(w.rootViewController.class))&&nav.viewControllers.count>1)MangoDiagEvent(@"返回诊断",@"结构根容器不视为覆盖层 · 保留原生导航");
  if(overlay){
   MangoDiagEvent(@"返回诊断",[NSString stringWithFormat:@"当前覆盖层 %@ · leaf=%@ · frame=%@",NSStringFromClass(overlay.class),NSStringFromClass(vc.class),NSStringFromCGRect([overlay convertRect:overlay.bounds toView:w])]);
   if(!editing&&!modal){
+   if(MangoBackTapInvoke(w,vc,overlay,nav))return YES;
    for(UIResponder *responder=overlay;responder&&responder!=w;responder=responder.nextResponder){
     if([responder isKindOfClass:UIViewController.class]){
      UIViewController *owner=(UIViewController *)responder;UIView *ownerView=owner.viewIfLoaded;
      if(!MangoBackVisibleView(ownerView,w)||owner.transitionCoordinator)break;
-     if((ownerView==overlay||[overlay isDescendantOfView:ownerView])&&MangoBackOverlayName(NSStringFromClass(owner.class))&&MangoBackNamedAction(owner)){
+     if(!MangoBackStructuralShell(ownerView,w,vc,modal)&&(ownerView==overlay||[overlay isDescendantOfView:ownerView])&&MangoBackOverlayName(NSStringFromClass(owner.class))&&MangoBackNamedAction(owner)){
       MangoSlideCancelPending();stop();MangoDiagEvent(@"小芒返回",@"已请求当前可见覆盖层原生关闭");return YES;
      }
      break;
@@ -6509,13 +6527,17 @@ if(chosen){
             MangoBackStrategyControlPrimary);
     }
 
-    if(![chosen accessibilityActivate]){MangoDiagEvent(@"小芒返回",@"Accessibility未接受操作 · 本次停止");return NO;}
-
-    MangoDiagEvent(@"小芒返回",
-        @"控件策略C · Accessibility激活请求");
-
-    return MangoBackMarkExecuted(
-        MangoBackStrategyControlAccessibility);
+    NSString *beforeControl=overlay&&!editing?MangoBackFingerprint(w):nil;
+    if([chosen accessibilityActivate]){
+     MangoDiagEvent(@"小芒返回",@"控件策略C · Accessibility激活请求");
+     return MangoBackMarkExecuted(MangoBackStrategyControlAccessibility);
+    }
+    if(!beforeControl.length){MangoDiagEvent(@"小芒返回",@"Accessibility未接受操作 · 本次停止");return NO;}
+    if(![beforeControl isEqual:MangoBackFingerprint(w)]||nav.transitionCoordinator||modal.transitionCoordinator||MangoBackKeyboardVisible(w)){
+     MangoDiagEvent(@"小芒返回",@"语义返回后状态变化 · 等待结果，不执行第二次");
+     return MangoBackMarkExecuted(MangoBackStrategyControlAccessibility);
+    }
+    MangoDiagEvent(@"小芒返回",@"Accessibility明确拒绝 · 检查当前覆盖层原生语义接口");
 }
 
  if(!editing&&!backs.count&&!closes.count){
@@ -6542,7 +6564,7 @@ if(chosen){
  if(layered){
   // UIKit's native accessibility escape is the standard semantic dismissal.
   if((overlay&&[overlay accessibilityPerformEscape])||(vc&&[vc accessibilityPerformEscape])){MangoSlideCancelPending();stop();MangoDiagEvent(@"小芒返回",@"原生语义关闭");return YES;}
-  if(overlay&&!editing){for(UIViewController *p=vc;p;p=p.parentViewController){if(MangoBackNamedAction(p)){MangoSlideCancelPending();stop();MangoDiagEvent(@"小芒返回",@"已调用当前覆盖层容器关闭接口");return YES;}if(p==modal)break;}for(UIView *p=overlay;p&&p!=w;p=p.superview)if(MangoBackNamedAction(p)){MangoSlideCancelPending();stop();MangoDiagEvent(@"小芒返回",@"已调用当前覆盖层视图关闭接口");return YES;}}
+  if(overlay&&!editing){for(UIViewController *p=vc;p;p=p.parentViewController){if(!MangoBackStructuralShell(p.viewIfLoaded,w,vc,modal)&&MangoBackNamedAction(p)){MangoSlideCancelPending();stop();MangoDiagEvent(@"小芒返回",@"已调用当前覆盖层容器关闭接口");return YES;}if(p==modal)break;}for(UIView *p=overlay;p&&p!=w;p=p.superview)if(!MangoBackStructuralShell(p,w,vc,modal)&&MangoBackNamedAction(p)){MangoSlideCancelPending();stop();MangoDiagEvent(@"小芒返回",@"已调用当前覆盖层视图关闭接口");return YES;}}
   if(!editing&&modal&&modal.presentingViewController&&!modal.isModalInPresentation&&!modal.presentedViewController&&!modal.isBeingDismissed&&MangoBackVisibleView(modal.viewIfLoaded,w)&&!backs.count&&closes.count<=1){
    MangoSlideCancelPending();stop();[modal dismissViewControllerAnimated:YES completion:nil];MangoDiagEvent(@"小芒返回",@"当前原生模态页面关闭");return YES;
   }
@@ -6727,10 +6749,11 @@ static void MangoReturnObserveResult(NSString *bid,NSString *nonce,UIWindow *win
     ![pending[@"pending"] boolValue]){
   return;
  }
-static const int delays[]={35,60,90,120,150,170};BOOL changed=window&&(keyboard?!MangoBackKeyboardVisible(window):![before isEqual:MangoBackFingerprint(window)]);if(changed&&!keyboard){UIViewController *modal=nil;UINavigationController *nav=nil;MangoBackLeaf(window,&modal,&nav);if(nav.transitionCoordinator||modal.transitionCoordinator)changed=NO;}
+static const int delays[]={35,60,90,120,150,170,160};BOOL changed=window&&(keyboard?!MangoBackKeyboardVisible(window):MangoBackTapHasPending()?MangoBackTapResult():![before isEqual:MangoBackFingerprint(window)]);if(changed&&!keyboard){UIViewController *modal=nil;UINavigationController *nav=nil;MangoBackLeaf(window,&modal,&nav);if(nav.transitionCoordinator||modal.transitionCoordinator)changed=NO;}
  if(changed||attempt>=sizeof(delays)/sizeof(delays[0])){
   NSString *reason=changed?(keyboard?@"键盘关闭已确认":@"页面变化已确认"):(keyboard?@"已请求收起键盘 · 显示变化未确认":@"原生操作已调用 · 页面变化未确认");
-  NSString *learningKey=pending[@"learningKey"];
+  MangoBackTapComplete(changed);
+   NSString *learningKey=pending[@"learningKey"];
 MangoBackStrategy strategy=(MangoBackStrategy)
     [pending[@"strategy"] unsignedIntegerValue];
 
@@ -6845,6 +6868,7 @@ NSString *action=r[@"action"];UIWindow *candidate=MangoContentWindow();BOOL fore
  if([action isEqual:@"diagnostic"]){
   NSString *summary=[NSString stringWithFormat:MANGO_VERSION @" · %@ · App %@ · iOS %@\n手势：%@\n视频：%@\n运行：%@\n容器：%@\n启动：%@\n翻页：%@\n作品：%@\n倒计时：%@",bid,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"未知",UIDevice.currentDevice.systemVersion,mangoGestureStatus?:@"—",mangoVideoStatus?:@"—",mangoDisplayLink?@"运行":@"停止",MangoDouyin()?mangoAWESurface:mangoTGProbe,mangoAWELastStart,mangoAWELastAdvance,mangoAWEContent,mangoHUDStatus];
    if(MangoDouyin()&&mangoModelProbe.length)summary=[summary stringByAppendingFormat:@"\n识别依据：%@",mangoModelProbe];
+   summary=[summary stringByAppendingFormat:@"\n遮罩返回：%@",mangoBackTapDiagnostic];
   NSDictionary *report=@{@"id":nonce,@"version":MANGO_VERSION,@"pid":@(getpid()),@"at":@(NSDate.date.timeIntervalSince1970),@"summary":summary};
   ok=MangoReturnWrite([@"diagnostic." stringByAppendingString:bid],report);
   if(!ok)MangoDiagEvent(@"运行诊断",@"实时诊断记录写入失败");
@@ -8882,22 +8906,22 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
 - (void)sendEvent:(UIEvent *)event{
  BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};BOOL nativeMenu=outer&&MangoNativeMenuTouch(event);
  if(outer&&!nativeMenu){
-  result=MangoObserve(event);
+  result=MangoObserve(event);MangoBackTapObserve(event);
   if(MangoShareFeatureEnabled&&MangoDouyin()&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&event.allTouches.anyObject.phase==UITouchPhaseEnded)mangoShareDispatchTouchEvent=event;
  }
  @try{%orig;}@finally{if(outer)mangoShareDispatchTouchEvent=nil;mangoDispatchDepth--;}
- if(outer){if(nativeMenu||MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}BOOL newTouch=MangoReturnObserveEvent(event);static CFTimeInterval lastReturnPoll=0;CFTimeInterval now=CACurrentMediaTime();if(newTouch&&now-lastReturnPoll>.65){lastReturnPoll=now;dispatch_async(dispatch_get_main_queue(),^{MangoGlobalReceive();});}MangoPulseEvent(event);MangoAfterEvent(event,result);}
+ if(outer){if(nativeMenu||MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}if(event.type==UIEventTypeTouches&&event.allTouches.anyObject.phase==UITouchPhaseBegan)MangoBackTapObserve(event);BOOL newTouch=MangoReturnObserveEvent(event);static CFTimeInterval lastReturnPoll=0;CFTimeInterval now=CACurrentMediaTime();if(newTouch&&now-lastReturnPoll>.65){lastReturnPoll=now;dispatch_async(dispatch_get_main_queue(),^{MangoGlobalReceive();});}MangoPulseEvent(event);MangoAfterEvent(event,result);}
 }
 %end
 %hook UIWindow
 - (void)sendEvent:(UIEvent *)event{
  BOOL outer=mangoDispatchDepth++==0;MangoTouchResult result={0};BOOL nativeMenu=outer&&MangoNativeMenuTouch(event);
  if(outer&&!nativeMenu){
-  result=MangoObserve(event);
+  result=MangoObserve(event);MangoBackTapObserve(event);
   if(MangoShareFeatureEnabled&&MangoDouyin()&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&event.allTouches.anyObject.phase==UITouchPhaseEnded)mangoShareDispatchTouchEvent=event;
  }
  @try{%orig;}@finally{if(outer)mangoShareDispatchTouchEvent=nil;mangoDispatchDepth--;}
- if(outer){if(nativeMenu||MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}BOOL newTouch=MangoReturnObserveEvent(event);static CFTimeInterval lastReturnPoll=0;CFTimeInterval now=CACurrentMediaTime();if(newTouch&&now-lastReturnPoll>.65){lastReturnPoll=now;dispatch_async(dispatch_get_main_queue(),^{MangoGlobalReceive();});}MangoPulseEvent(event);MangoAfterEvent(event,result);}
+ if(outer){if(nativeMenu||MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}if(event.type==UIEventTypeTouches&&event.allTouches.anyObject.phase==UITouchPhaseBegan)MangoBackTapObserve(event);BOOL newTouch=MangoReturnObserveEvent(event);static CFTimeInterval lastReturnPoll=0;CFTimeInterval now=CACurrentMediaTime();if(newTouch&&now-lastReturnPoll>.65){lastReturnPoll=now;dispatch_async(dispatch_get_main_queue(),^{MangoGlobalReceive();});}MangoPulseEvent(event);MangoAfterEvent(event,result);}
 }
 %end
 // Optional, Douyin-only SDK hook. If the class is not loaded, leave all other code unchanged.
@@ -8998,7 +9022,7 @@ static void MangoInstallTT(void){
  }
  if(MangoDesktopProcess()){MangoInstallNoticeStart();%init(MangoDesktopPulse);}
  if(!MangoDesktopProcess()){
-  driver=[MangoScrollDriver new]; %init; if(MangoShareFeatureEnabled&&MangoDouyin()){ %init(MangoShareGesture); } MangoInstallTT();MangoInstallAWE();
+  driver=[MangoScrollDriver new]; %init; %init(MangoShareGesture); MangoInstallTT();MangoInstallAWE();
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(videoEnd:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
   [[NSNotificationCenter defaultCenter] addObserver:driver selector:@selector(inactive:) name:UIApplicationWillResignActiveNotification object:nil];
  }
