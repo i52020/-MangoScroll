@@ -468,9 +468,9 @@ static char MangoMemoMediaPreviewKey;
 }
 - (void)layoutMemoListViewport{
  if(self.page!=5||!self.memoManager||!self.memoFixedStack)return;
- CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
+ CGRect safe=MangoUIViewport(self.view,YES);
  if(safe.size.width<=1||safe.size.height<=1)return;
- CGFloat width=MAX(1,MIN(350,safe.size.width-24));
+ CGFloat width=MangoUIPanelWidth(MangoUIViewport(self.view,NO),580);
  CGFloat available=MAX(1,MIN(620,safe.size.height-16));
  CGSize fit=[self.stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-36-self.returnRailWidth),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
  CGFloat fixed=MAX(0,fit.height-(self.memoListHeight?self.memoListHeight.constant:0))+38+self.fixedHeaderHeight;
@@ -489,7 +489,7 @@ static char MangoMemoMediaPreviewKey;
  if(![self.memoLayoutDiagnostic isEqualToString:layout]){self.memoLayoutDiagnostic=layout;MangoDiagEvent(@"列表布局",layout);}
 }
 - (void)clearReminderPinned{
- [NSLayoutConstraint deactivateConstraints:self.reminderPinnedRules?:@[]];self.reminderPinnedRules=nil;[self.reminderPinned removeFromSuperview];self.reminderPinned=nil;
+ [NSLayoutConstraint deactivateConstraints:self.reminderPinnedRules?:@[]];self.reminderPinnedRules=nil;if(self.reminderPinned.superview==self.stack)[self.stack removeArrangedSubview:self.reminderPinned];[self.reminderPinned removeFromSuperview];self.reminderPinned=nil;
  if(!self.reminderScrollTop)for(NSLayoutConstraint *c in self.card.contentView.constraints)if(c.firstItem==self.contentScroll&&c.firstAttribute==NSLayoutAttributeTop&&c.secondItem==self.card.contentView){self.reminderScrollTop=c;break;}
  self.reminderScrollTop.constant=50;self.fixedHeaderHeight=50;
 }
@@ -502,10 +502,20 @@ static char MangoMemoMediaPreviewKey;
  [NSLayoutConstraint activateConstraints:self.reminderPinnedRules];[self layoutReminderPinned];
 }
 - (void)layoutReminderPinned{
- if(!self.reminderPinned)return;CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
- CGFloat width=MAX(1,MIN(350,safe.size.width-24)-36-MangoReturnRailWidth);
+ if(!self.reminderPinned)return;CGRect safe=MangoUIViewport(self.view,NO);
+ CGFloat width=MAX(1,MangoUIPanelWidth(safe,580)-36-MangoReturnRailWidth);
  CGFloat h=[self.reminderPinned systemLayoutSizeFittingSize:CGSizeMake(width,UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
- CGFloat top=58+h+4;if(fabs(self.reminderScrollTop.constant-top)>.5)self.reminderScrollTop.constant=top;self.fixedHeaderHeight=top;
+ CGRect available=MangoUIViewport(self.view,YES);
+ BOOL useScroll=available.size.height<58+h+100;
+ UIView *host=self.card.contentView;UIStackView *p=self.reminderPinned;
+ if(useScroll&&p.superview!=self.stack){
+  [NSLayoutConstraint deactivateConstraints:self.reminderPinnedRules?:@[]];self.reminderPinnedRules=nil;[p removeFromSuperview];[self.stack insertArrangedSubview:p atIndex:0];
+ }else if(!useScroll&&p.superview!=host){
+  [self.stack removeArrangedSubview:p];[p removeFromSuperview];[host addSubview:p];
+  self.reminderPinnedRules=@[[p.topAnchor constraintEqualToAnchor:host.topAnchor constant:58],[p.leadingAnchor constraintEqualToAnchor:host.leadingAnchor constant:18],[p.trailingAnchor constraintEqualToAnchor:host.trailingAnchor constant:-18-MangoReturnRailWidth]];
+  [NSLayoutConstraint activateConstraints:self.reminderPinnedRules];
+ }
+ CGFloat top=useScroll?50:58+h+4;if(fabs(self.reminderScrollTop.constant-top)>.5)self.reminderScrollTop.constant=top;self.fixedHeaderHeight=top;
 }
 - (void)styleTestButton:(UIButton *)b{
  b.accessibilityIdentifier=@"MangoTestButton";
