@@ -813,7 +813,7 @@ static BOOL MangoMemoTouchEvent(UIEvent *event){
   if(touch.phase==UITouchPhaseBegan&&touch.window){
    BOOL sameScene=touch.window==b.window||(touch.window.windowScene&&touch.window.windowScene==b.window.windowScene);
    CGPoint point=[touch locationInView:b];
-   if(sameScene&&(inside||CGRectContainsPoint(CGRectInset(b.bounds,-24,-24),point))){[b.heldTouches addObject:touch];tracked=YES;[b resetCountdown];}
+   if(sameScene&&inside&&CGRectContainsPoint(b.bounds,point)){[b.heldTouches addObject:touch];tracked=YES;[b resetCountdown];}
   }
   if(tracked){[b resetCountdown];if(inside)handled=YES;if(touch.phase==UITouchPhaseEnded||touch.phase==UITouchPhaseCancelled)[b.heldTouches removeObject:touch];}
  }

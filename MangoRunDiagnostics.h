@@ -79,7 +79,7 @@ static void MangoDiagEvent(NSString *module,NSString *event){
  if(last.count>240)[last removeAllObjects];last[key]=@(now);
  static NSDateFormatter *fmt;if(!fmt){fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"yyyy-MM-dd HH:mm:ss.SSS";}
  NSString *safe=[[event componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];if(safe.length>1000)safe=[safe substringToIndex:1000];
- NSString *line=[NSString stringWithFormat:@"%@ %@[%d] #%lu [%@] %@",[fmt stringFromDate:NSDate.date],NSBundle.mainBundle.bundleIdentifier?:@"未知",getpid(),(unsigned long)++mangoDiagSequence,module?:@"运行",safe];
+ NSString *line=[NSString stringWithFormat:@"%@ %@[%d] #%lu [" MANGO_DIAGNOSTIC_VERSION @"] [%@] %@",[fmt stringFromDate:NSDate.date],NSBundle.mainBundle.bundleIdentifier?:@"未知",getpid(),(unsigned long)++mangoDiagSequence,module?:@"运行",safe];
  if(!mangoDiagEvents)mangoDiagEvents=[NSMutableArray arrayWithCapacity:60];[mangoDiagEvents addObject:line];if(mangoDiagEvents.count>60)[mangoDiagEvents removeObjectAtIndex:0];
  dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(line,NO);});
 }
@@ -98,7 +98,7 @@ static void MangoDiagWatchStart(void){
   dispatch_source_set_event_handler(timer,^{
    NSString *identity=nil;double elapsed=0;BOOL report=NO;
    @synchronized(MangoDiagWatchLock()){elapsed=CACurrentMediaTime()-mangoDiagPulseTime;if(mangoDiagPanelVisible&&mangoDiagPulseTime>0&&elapsed>2.5&&!mangoDiagStalled){mangoDiagStalled=YES;identity=mangoDiagPanelIdentity;report=YES;}}
-   if(report){NSDateFormatter *fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"yyyy-MM-dd HH:mm:ss.SSS";NSString *line=[NSString stringWithFormat:@"%@ com.apple.springboard[%d] [性能] 主线程心跳超时 %.1fs · 面板#%@",[fmt stringFromDate:NSDate.date],getpid(),elapsed,identity?:@"—"];dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(line,NO);});}
+   if(report){NSDateFormatter *fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.dateFormat=@"yyyy-MM-dd HH:mm:ss.SSS";NSString *line=[NSString stringWithFormat:@"%@ com.apple.springboard[%d] [" MANGO_DIAGNOSTIC_VERSION @"] [性能] 主线程心跳超时 %.1fs · 面板#%@",[fmt stringFromDate:NSDate.date],getpid(),elapsed,identity?:@"—"];dispatch_async(MangoDiagQueue(),^{MangoDiagWrite(line,NO);});}
   });dispatch_resume(timer);
  });
 }

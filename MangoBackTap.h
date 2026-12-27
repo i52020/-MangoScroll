@@ -190,7 +190,7 @@ static void MangoBackTapObserve(UIEvent *event){
   mangoBackTapTouch=t;MangoBackTapDetach(mangoBackTapSample);
   if(!MangoReturnWindow(w)||MangoBackKeyboardVisible(w)||MangoEditingSurface(hit)||!MangoBackTapViewOK(hit,w))return;
   UIViewController *modal=nil;UINavigationController *nav=nil;UIViewController *leaf=MangoBackLeaf(w,&modal,&nav);
-  if(!leaf||modal||nav.transitionCoordinator)return;
+  if(!leaf||modal||nav.transitionCoordinator||MangoBackTopPreview(w))return;
   BOOL hint=NO;
   for(UIViewController *p=leaf;p;p=p.parentViewController)if(MangoBackOverlayName(NSStringFromClass(p.class))&&!MangoBackStructuralShell(p.viewIfLoaded,w,leaf,nil)){hint=YES;break;}
   if(!hint)for(UIView *p=hit;p&&p!=w;p=p.superview)if(MangoBackOverlayName(NSStringFromClass(p.class))||MangoBackTapMask(NSStringFromClass(p.class))){hint=YES;break;}

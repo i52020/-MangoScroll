@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      diagnostic: ${{ steps.version.outputs.diagnostic }}
     permissions:
       contents: read
     steps:
@@ -29,6 +30,7 @@ jobs:
           version="$(python3 tools/sync_version.py --prepare)"
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "diagnostic=$(python3 tools/sync_version.py --diagnostic)" >> "$GITHUB_OUTPUT"
       - name: Validate existing offline assets (no new images)
         run: python3 tools/prepare_memo_photos.py
       - uses: actions/upload-artifact@v6
@@ -150,6 +152,9 @@ jobs:
           test "$version" = "$expected_version"
           test "$version" = "${{ needs.prepare.outputs.version }}"
           echo "MANGO_VERSION=$version" >> "$GITHUB_ENV"
+          diagnostic="$(python3 tools/sync_version.py --diagnostic)"
+          test "$diagnostic" = "${{ needs.prepare.outputs.diagnostic }}"
+          echo "MANGO_DIAGNOSTIC=$diagnostic" >> "$GITHUB_ENV"
           dpkg-deb -c "$deb"
           dpkg-deb -c "$deb" | grep -F "Library/libSandy/com.mango.scroll.carememo.plist"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/package"
@@ -171,7 +176,7 @@ jobs:
           shasum -a 256 "$deb"
       - uses: actions/upload-artifact@v6
         with:
-          name: MangoScroll-${{ env.MANGO_VERSION }}-${{ matrix.scheme }}
+          name: MangoScroll-${{ env.MANGO_VERSION }}-${{ env.MANGO_DIAGNOSTIC }}-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
           compression-level: 0
