@@ -160,25 +160,8 @@ static BOOL MangoBackTapDismissed(MangoBackTapRecord *sample){
  if(sample.hadNav&&(!sample.nav||sample.nav.viewControllers.count!=sample.depth||(sample.hadTop&&!sample.top)||sample.nav.topViewController!=sample.top))return NO;
  UIView *old=sample.overlay;return !old||!MangoBackVisibleView(old,w)||!MangoBackOverlayHit(old,w,[old convertRect:old.bounds toView:w]);
 }
-@interface MangoBackTapObserver : NSObject
-- (void)observedTap:(UITapGestureRecognizer *)gesture;
-@end
-@implementation MangoBackTapObserver
-- (void)observedTap:(UITapGestureRecognizer *)gesture{
- MangoBackTapRecord *sample=mangoBackTapSample;if(!sample||gesture.state!=UIGestureRecognizerStateRecognized)return;
- NSUInteger i=[sample.gestures indexOfObjectIdenticalTo:gesture];if(i==NSNotFound)return;
- [sample.fired addIndex:i];
- NSString *reason=nil;MangoShareTapBinding *binding=MangoBackTapBindingInfo(gesture,&reason);
- if(i<sample.bindingDetails.count&&reason.length&&![sample.bindingDetails[i] hasPrefix:@"真实分发"])sample.bindingDetails[i]=reason;
- if(binding&&i<sample.signatures.count&&!sample.signatures[i].length&&MangoBackTapViewOK(gesture.view,sample.window))MangoBackTapStoreSignature(sample,i,MangoBackTapSignature(binding));
-}
-@end
-static MangoBackTapObserver *MangoBackTapObserverInstance(void){
- static MangoBackTapObserver *observer;static dispatch_once_t once;dispatch_once(&once,^{observer=[MangoBackTapObserver new];});return observer;
-}
 static void MangoBackTapDetach(MangoBackTapRecord *sample){
  if(!sample)return;
- for(UIGestureRecognizer *g in sample.gestures)[g removeTarget:MangoBackTapObserverInstance() action:@selector(observedTap:)];
  if(mangoBackTapSample==sample)mangoBackTapSample=nil;
 }
 static void MangoBackTapFinish(MangoBackTapRecord *sample){
@@ -227,7 +210,8 @@ static void MangoBackTapObserve(UIEvent *event){
   }
   sample.gesturePaths=[paths copy];
   sample.gestures=set.array;sample.signatures=[signatures copy];sample.fired=[NSMutableIndexSet indexSet];sample.start=[t locationInView:w];mangoBackTapSample=sample;
-  for(UIGestureRecognizer *g in sample.gestures)[g addTarget:MangoBackTapObserverInstance() action:@selector(observedTap:)];
+  // Passive observation only: never attach a target to an app recognizer.
+  // Learn solely from a verified native sendAction dispatch and dismissal.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(mangoBackTapSample==sample&&!sample.ending)MangoBackTapDetach(sample);});
  }else if(t==mangoBackTapTouch&&mangoBackTapSample){
   MangoBackTapRecord *sample=mangoBackTapSample;
@@ -246,20 +230,23 @@ static void MangoBackTapNoteDispatch(SEL action,id target,id sender,BOOL accepte
  UIGestureRecognizer *g=(UIGestureRecognizer *)sender;
  NSUInteger i=[sample.gestures indexOfObjectIdenticalTo:g];if(i==NSNotFound||i>=sample.bindingDetails.count||i>=sample.gesturePaths.count)return;
  if(MangoBackTapAuxiliary(target,action))return;
+ [sample.fired addIndex:i];
  if(!MangoBackTapSafeName(NSStringFromSelector(action))||!MangoShareTapSignature(target,action)){
+  MangoBackTapStoreSignature(sample,i,@"");
   sample.bindingDetails[i]=[NSString stringWithFormat:@"真实分发 %@.%@ · 不支持安全调用",NSStringFromClass([target class]),NSStringFromSelector(action)];return;
  }
  NSArray *existing=[MangoShareTapBindings(g,NO) copy];
  for(MangoShareTapBinding *record in existing)if(record.target&&!MangoBackTapAuxiliary(record.target,record.action)&&(record.target!=target||record.action!=action)){
   sample.bindingDetails[i]=@"真实分发与已有注册冲突 · 不学习";MangoBackTapStoreSignature(sample,i,@"");return;
  }
- NSString *path=sample.gesturePaths[i];if(!path.length)return;
+ NSString *path=sample.gesturePaths[i];if(!path.length){MangoBackTapStoreSignature(sample,i,@"");return;}
  // Confirm the actual dispatch without fabricating a target or event.
  // Do not register it as an action; this association is only observed metadata.
  MangoShareRememberTap(g,target,action);
  NSString *reason=nil;MangoShareTapBinding *binding=MangoBackTapBindingInfo(g,&reason);
  sample.bindingDetails[i]=[NSString stringWithFormat:@"真实分发 · %@",reason?:@"未知"];
  if(binding){NSString *signature=[NSString stringWithFormat:@"%@|%@|%@|%@",NSStringFromClass(g.class),NSStringFromClass([target class]),NSStringFromSelector(action),path];MangoBackTapStoreSignature(sample,i,signature);}
+ else MangoBackTapStoreSignature(sample,i,@"");
 }
 static BOOL MangoBackTapInvoke(UIWindow *w,UIViewController *leaf,UIView *overlay,UINavigationController *nav){
  MangoBackTapRecord *snapshot=MangoBackTapSnapshot(w,leaf,overlay,nav);if(!snapshot)return NO;
