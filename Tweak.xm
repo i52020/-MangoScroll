@@ -1588,7 +1588,10 @@ static BOOL readyForVideoPage(UIScrollView *v,CFTimeInterval now){
  return reached||looped;
 }
 static void MangoCustomEnd(void);
+// Separate native comment-list authorization from video-feed autoplay.
+static __weak UIScrollView *mangoDYReadingComment;
 static void stop(void){
+ mangoDYReadingComment=nil;
  MangoCustomEnd();
  mangoCustomHost=nil;mangoCustomEngine=nil;mangoCustomAX=nil;mangoCustomSteps=0;mangoCustomNext=0;mangoCustomLast=0;mangoCustomPaged=NO;mangoCustomPageRemaining=0;mangoCustomUnverifiedTravel=0;mangoCustomUnverifiedSince=0;
  MangoClearShareResume();
@@ -2325,7 +2328,7 @@ static UIScrollView *MangoPhotosFindPager(UIWindow *w,UIView *hit){
 static BOOL MangoCommentSurface(UIScrollView *v){
  if(!v||!v.window)return NO;
  for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;
- if([n containsString:@"commentlist"]||[n containsString:@"commentpanel"]||[n containsString:@"commentview"]||[n containsString:@"commentcontroller"]||[n containsString:@"commenttable"]||[n containsString:@"commentcollection"])return YES;
+ if([n containsString:@"commentlist"]||[n containsString:@"commentpanel"]||[n containsString:@"commentview"]||[n containsString:@"commentcontroller"]||[n containsString:@"commenttable"]||[n containsString:@"commentcollection"]||(MangoDouyin()&&[n containsString:@"commentcontainer"]))return YES;
  if([r isKindOfClass:UIViewController.class]){UIViewController *vc=(UIViewController *)r;if([@[@"评论",@"全部评论",@"作品评论"] containsObject:vc.navigationItem.title?:vc.title?:@""])return YES;}if([r isKindOfClass:UIWindow.class])break;}return NO;
 }
 static BOOL MangoNavigationCarousel(UIScrollView *v){
@@ -2361,12 +2364,47 @@ static UIScrollView *MangoVisibleVideoOrList(UIWindow *w,BOOL feed){
  if(firstFeed&&feeds>=lists)return feed?firstFeed:nil;
  return feed?nil:firstList;
 }
+// Only native, visible vertical reading lists; never a video feed, media
+// carousel, or text editor that happens to have a comment ancestor.
+static BOOL MangoDYCommentList(UIScrollView *v){
+ if(!MangoDouyin()||!v.window||[v isKindOfClass:UITextView.class]||!MangoCommentSurface(v)||!usable(v,NO))return NO;
+ if(MangoDYMediaSurface(v)||MangoDYWorkFeed(v)||MangoNavigationCarousel(v))return NO;
+ return !v.pagingEnabled&&MangoVisibleOnPage(v);
+}
+static UIScrollView *MangoDYCommentAtHit(UIView *hit,UIWindow *w){
+ if(!w||hit.window!=w||MangoBlockedTouch(hit))return nil;
+ for(UIView *p=hit;p&&p!=w;p=p.superview)
+  if([p isKindOfClass:UIScrollView.class]&&MangoDYCommentList((UIScrollView *)p))return (UIScrollView *)p;
+ return nil;
+}
 static UIScrollView *MangoFrontComment(UIWindow *w){
  if(!w||(!MangoDouyin()&&!MangoKuaishou()))return nil;
  for(NSNumber *y in @[@.8,@.65,@.5,@.35])for(NSNumber *x in @[@.5,@.25,@.75]){
  CGPoint point=CGPointMake(CGRectGetMinX(w.bounds)+w.bounds.size.width*x.doubleValue,CGRectGetMinY(w.bounds)+w.bounds.size.height*y.doubleValue);
- for(UIView *p=[w hitTest:point withEvent:nil];p&&p!=w;p=p.superview)if([p isKindOfClass:UIScrollView.class]&&usable((UIScrollView *)p,NO)&&MangoCommentSurface((UIScrollView *)p))return (UIScrollView *)p;
+ UIView *hit=[w hitTest:point withEvent:nil];
+ for(UIView *p=hit;p&&p!=w;p=p.superview)if([p isKindOfClass:UIScrollView.class]){
+  UIScrollView *v=(UIScrollView *)p;
+  if(MangoDouyin()?MangoDYCommentList(v):(usable(v,NO)&&MangoCommentSurface(v)))return v;
+ }
  }return nil;
+}
+// A short/non-scrollable comment overlay must still block background video.
+static BOOL MangoDYCommentOverlay(UIWindow *w){
+ if(!MangoDouyin()||!w)return NO;
+ if(MangoFrontComment(w))return YES;
+ const CGFloat ys[]={.8,.65,.5,.35};
+ for(NSUInteger i=0;i<4;i++){
+  UIView *hit=[w hitTest:CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMinY(w.bounds)+w.bounds.size.height*ys[i]) withEvent:nil];
+  BOOL media=NO;
+  for(UIResponder *r=hit;r;r=r.nextResponder){NSString *name=NSStringFromClass(r.class).lowercaseString;if([name containsString:@"commentmediafeed"]){media=YES;break;}if([r isKindOfClass:UIWindow.class])break;}
+  if(media)continue;
+  for(UIResponder *r=hit;r;r=r.nextResponder){
+   NSString *name=NSStringFromClass(r.class).lowercaseString;
+   if([name containsString:@"awecommentcontainer"]||[name containsString:@"awecommentpanel"])return YES;
+   if([r isKindOfClass:UIWindow.class])break;
+  }
+ }
+ return NO;
 }
 static UIScrollView *MangoKSForegroundFeed(UIWindow *w){
  if(!MangoKuaishou()||!w||MangoQuickPanelView(MangoPageView(w))||MangoFrontComment(w))return nil;
@@ -2449,8 +2487,9 @@ static BOOL MangoDYPlainList(UIScrollView *v){
  if([n containsString:@"likelist"]||[n containsString:@"favoritelist"]||[n containsString:@"collectlist"]||[n containsString:@"digglist"])return YES;
  if([r isKindOfClass:UIViewController.class]){UIViewController *vc=(UIViewController *)r;if([@[@"获赞",@"点赞",@"收藏",@"我的收藏"] containsObject:vc.navigationItem.title?:vc.title?:@""])return YES;}if([r isKindOfClass:UIWindow.class])break;}return NO;
 }
-static BOOL MangoBlockedComment(UIScrollView *v){if(MangoDYMediaSurface(v))return NO;NSInteger c=MangoDYCommentContext(v);return c==1||c==3;}
+static BOOL MangoBlockedComment(UIScrollView *v){if(MangoDYMediaSurface(v)||MangoDYCommentList(v))return NO;NSInteger c=MangoDYCommentContext(v);return c==1||c==3;}
 static NSInteger MangoDouyinMode(UIScrollView *v){
+ if(MangoDYCommentList(v))return 0;
  if(MangoDYMediaSurface(v)||MangoDYWorkFeed(v)||MangoDetailSurface(v))return 4;
  if(MangoCommentSurface(v))return MangoDYCommentContext(v)==2&&MangoSlideFeatureEnabled(@"timed")?1:0;
  if(MangoGridSurface(v)||MangoDYPlainList(v))return 0;
@@ -2482,7 +2521,7 @@ static BOOL MangoFrontMediaOwns(UIScrollView *v){
  if(MangoDYMediaSurface(v))return YES;
  if(MangoKuaishou())return MangoKSFeed(v)&&MangoVisibleVideoOrList(w,YES)==v;
  if(!MangoDouyin())return MangoHostFrontPoint(MangoScrollHost(v),NULL);
- if(MangoPrivatePlayback(v)||MangoDouyinMessageSurface(v)||MangoFrontComment(w))return NO;
+ if(MangoPrivatePlayback(v)||MangoDouyinMessageSurface(v)||MangoDYCommentOverlay(w))return NO;
  if(!MangoDouyinFeedSurface(v)||!MangoAWECenterCell(MangoAWECurrentCell(v),v))return NO;
  UIView *page=MangoPageView(w);if(!page||MangoQuickPanelView(page)||MangoEditingSurface(page)||MangoProtectedMediaWindow(w))return NO;
  CGRect visible=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);
@@ -4410,7 +4449,7 @@ static UIScrollView *MangoWatchFeedAtCenter(UIWindow *w){
 }
 // Capture a real feed even while its private current-cell API is not ready.
 static UIScrollView *MangoDYGestureFeed(UIView *hit,UIWindow *w){
- if(!w||MangoFrontComment(w))return nil;
+ if(!w||MangoDYCommentOverlay(w))return nil;
  UIScrollView *best=nil;
  for(UIView *p=hit;p&&p!=w;p=p.superview)if([p isKindOfClass:UIScrollView.class]&&MangoDYWorkFeed((UIScrollView *)p))best=(UIScrollView *)p;
  if(best)return best;
@@ -4490,7 +4529,7 @@ static BOOL MangoDYVerifyAdvance(UIScrollView *v,CFTimeInterval now){
  MangoDiagEvent(@"翻页验证",mangoAWELastAdvance);MangoDYClearAdvance();MangoBoundaryStop(@"作品翻页未确认，停止以避免误跳");return YES;
 }
 static void MangoDYCaptureGesture(UIScrollView *v,NSUInteger generation){
- if(!v||!MangoDYWorkFeed(v)||generation!=gestureGeneration||mangoInitialDYCaptured)return;
+ if(!v||!MangoDYWorkFeed(v)||generation!=gestureGeneration||mangoInitialDYCaptured||MangoDYCommentOverlay(v.window))return;
  mangoInitialWorkScroll=v;mangoInitialWorkGeneration=generation;mangoInitialWorkOffset=v.contentOffset.y;
  mangoInitialDYIndex=MangoDYCenteredIndex(v);mangoInitialDYID=MangoAWEItemID(MangoAWECellModel(MangoAWECurrentCell(v)));
  if(!mangoInitialDYID.length)mangoInitialDYID=MangoAWEItemID(MangoAWEObject(MangoAWEFeedController(v),@"currentAweme"));
@@ -4530,10 +4569,13 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  if(axisX&&(MangoKuaishou()||(MangoDouyin()&&!MangoDYMediaSurface(v))||[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.openai.chat"]||MangoNavigationCarousel(v))){if(mangoDisplayLink)stop();mangoGestureStatus=@"横向栏目切换 · 保留原生手势";return NO;}
  if(MangoNativeMenuActive()||MangoEditingSurface(v)||MangoEditingWindow(v.window)||mangoMemoSettingsOpen||mangoMemoPreviewOpen||mangoMemoFileShareOpen)return NO;
  NSDictionary *c=config();NSInteger m=[c[@"mode"] integerValue];
- if(!axisX&&v.window&&(MangoDouyin()||MangoKuaishou())&&!MangoDYMediaSurface(v)){UIScrollView *list=MangoForegroundList(v.window);UIScrollView *feed=MangoKuaishou()?MangoKSForegroundFeed(v.window):nil;if(feed&&!MangoCommentSurface(list))v=feed;else if(list)v=list;}
+ BOOL readingComment=MangoDYCommentList(v);
+ if(MangoDouyin()&&(readingComment||MangoDYCommentOverlay(v.window))){
+  if(axisX||sign<=0||!readingComment||!MangoHostFrontPoint(v,NULL)){stop();mangoGestureStatus=@"评论区仅允许已确认的前台列表向上滑动";return NO;}
+ }else if(!axisX&&v.window&&(MangoDouyin()||MangoKuaishou())&&!MangoDYMediaSurface(v)){UIScrollView *list=MangoForegroundList(v.window);UIScrollView *feed=MangoKuaishou()?MangoKSForegroundFeed(v.window):nil;if(feed&&!MangoCommentSurface(list))v=feed;else if(list)v=list;}
  if(MangoKuaishou()&&MangoNavigationCarousel(v)){mangoGestureStatus=@"快手导航容器 · 不启动";return NO;}
  if(MangoBlockedComment(v)){stop();mangoGestureStatus=@"评论区保护 · 暂停自动滑动";return NO;}
- if(MangoDouyin()&&!MangoDYMediaSurface(v)&&!axisX&&sign>0&&v.window&&!MangoGridSurface(v)&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(!owner&&MangoDouyinFeedSurface(v))owner=MangoWatchFeedAtCenter(v.window);if(owner)v=owner;if([NSStringFromClass(v.class) isEqualToString:@"UIScrollView"]&&MangoDouyinMode(v)==4&&!MangoAWECenterCell(MangoAWECurrentCell(v),v)){mangoAWELastStart=@"已排除内部滚动容器，未确认视频信息流";return NO;}}
+ if(MangoDouyin()&&!readingComment&&!MangoDYMediaSurface(v)&&!axisX&&sign>0&&v.window&&!MangoGridSurface(v)&&!MangoDouyinMessageSurface(v)){UIScrollView *owner=MangoWatchFeedOwner(v,v.window);if(!owner&&MangoDouyinFeedSurface(v))owner=MangoWatchFeedAtCenter(v.window);if(owner)v=owner;if([NSStringFromClass(v.class) isEqualToString:@"UIScrollView"]&&MangoDouyinMode(v)==4&&!MangoAWECenterCell(MangoAWECurrentCell(v),v)){mangoAWELastStart=@"已排除内部滚动容器，未确认视频信息流";return NO;}}
  if(![c[@"enabled"] boolValue]||m<0||m==3||m>5||(m==5&&(!MangoNovelApp()||axisX||sign<=0||!MangoNovelReaderSurface(v)))||!usable(v,axisX)){
   if(m==5)mangoNovelStatus=@"未识别纵向连续阅读区";
   return NO;
@@ -4543,7 +4585,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
   if(!feed){mangoShareStatus=@"消息骨架容器不可作为分享来源，未启动";return NO;}
   v=feed;
  }
- if(MangoPrivatePlayback(v)){mangoDMVisitedDetail=YES;stop();mangoAWELastStart=@"私信分享视频独立播放页，暂停自动滑动";mangoGestureStatus=mangoAWELastStart;return NO;}
+ if(!readingComment&&MangoPrivatePlayback(v)){mangoDMVisitedDetail=YES;stop();mangoAWELastStart=@"私信分享视频独立播放页，暂停自动滑动";mangoGestureStatus=mangoAWELastStart;return NO;}
  if(MangoDouyin()&&MangoDouyinMode(v)==4&&!MangoFrontMediaOwns(v)){stop();mangoAWELastStart=@"未确认前台媒体容器，禁止启动自动滑动";mangoGestureStatus=mangoAWELastStart;return NO;}stop();mangoSlideAdOnly=NO;active=v;mangoActivePage=MangoTouchedPage(MangoScrollHost(v),v.window);horizontal=axisX;direction=sign;
  if(MangoOwnPanel(v)||MangoTelegramScroller(v)||MangoWechatMoments(v)|| (m==4&&MangoChatSurface(v)))m=0;
  if(MangoWechatProcess()&&!axisX){for(UIResponder *r=v;r;r=r.nextResponder){NSString *n=NSStringFromClass(r.class).lowercaseString;if([n containsString:@"webview"]||[n containsString:@"webscroll"]||[n containsString:@"timeline"]||[n containsString:@"moments"]||[n containsString:@"sns"]){m=0;break;}if([r isKindOfClass:UIWindow.class])break;}}
@@ -4561,7 +4603,8 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  if(MangoKSFeed(v)&&!axisX){mode=m==0?0:((m==4||MangoWatchEnabled())?4:1);mangoKSLastContainer=NSStringFromClass(v.class);mangoKSCell=nil;mangoKSClockObject=nil;mangoKSProbe=@"已绑定前台作品 · 等待识别";mangoVideoStatus=mode==4?@"快手：等待实际播放时钟":mode==1?@"快手：定时翻页":@"快手：连续切换";}
  else if(MangoKSListSurface(v)||(MangoKuaishou()&&!axisX&&MangoGridSurface(v))){mode=0;mangoKSLastContainer=NSStringFromClass(v.class);mangoKSCell=nil;mangoKSProbe=@"列表页面 · 不读取视频";mangoVideoStatus=mangoKSProbe;}
  else if(MangoKuaishou()&&!MangoKSFeed(v)){mode=0;mangoKSLastContainer=NSStringFromClass(v.class);mangoKSCell=nil;mangoKSClockObject=nil;mangoKSProbe=@"前台普通列表 · 不读取视频";mangoVideoStatus=mangoKSProbe;}
- if(m==1&&!MangoPhotosProcess()&&!MangoDYMediaSurface(v))mode=1;
+ if(m==1&&!readingComment&&!MangoPhotosProcess()&&!MangoDYMediaSurface(v))mode=1;
+ if(readingComment){mode=0;mangoVideoStatus=@"抖音：前台评论列表，连续滑动";mangoAWELastStart=@"已绑定真实评论列表 · 禁止底层作品翻页";mangoGestureStatus=mangoAWELastStart;mangoDYReadingComment=v;MangoHUDHide();}
  if(!MangoSlideModeAllowed(mode)){stop();return NO;}
  if(MangoTelegramProcess())mangoGestureStatus=[NSString stringWithFormat:@"Telegram 启动 %@ · host %@ · offset %.1f · content %.1f · bounds %.1f",NSStringFromClass(v.class),NSStringFromClass(MangoScrollHost(v).class),v.contentOffset.y,v.contentSize.height,v.bounds.size.height];
  speed=MAX(10,MIN(400,[c[@"speed"] doubleValue]));
@@ -4570,11 +4613,14 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  startedAt=CACurrentMediaTime();nextPage=startedAt+(MangoKSFeed(v)&&mode==0?MAX(.8,v.bounds.size.height/MAX(10,speed)):interval);
  mangoDisplayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
  [mangoDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ if(readingComment)MangoDiagEvent(@"评论区滑动",[NSString stringWithFormat:@"独立连续滑动启动 · %@",NSStringFromClass(v.class)]);
  MangoCaptureRunningSession();return YES;
 }
 - (BOOL)startFromWindow:(UIWindow *)window direction:(CGFloat)sign{
  if(!MangoOrdinaryAllowed())return NO;
- UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page)||MangoProtectedMediaWindow(window))return NO;UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
+ UIView *page=MangoPageView(window);if(!page||MangoQuickPanelView(page)||MangoProtectedMediaWindow(window))return NO;
+ if(MangoDYCommentOverlay(window)){UIScrollView *comment=MangoFrontComment(window);return comment&&sign>0?[self startIn:comment axisX:NO direction:1 velocity:150]:NO;}
+ UIScrollView *candidate=lastTouchedScroll;BOOL axisX=NO;
  if(MangoPhotosProcess()){UIScrollView *pager=MangoPhotosFindPager(window,nil);if(!pager){MangoDiagEvent(@"相册翻页",@"显式启动未识别单张浏览容器");return NO;}return [self startIn:pager axisX:YES direction:1 velocity:150];}
  if(candidate.window!=window||(!usable(candidate,NO)&&!usable(candidate,YES))||(MangoPanelVisible(page,0)&&!MangoOwnPanel(candidate)))candidate=nil;
  UIScrollView *list=MangoForegroundList(window);if(list&&!MangoDYMediaSurface(candidate))candidate=list;else if(!candidate)candidate=MangoKSForegroundFeed(window);
@@ -4657,7 +4703,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
   if(active.window&&
     (MangoEditingWindow(active.window)||
      MangoKeyboardVisibleIn(active.window)||
-     (MangoDouyin()&&MangoFrontComment(active.window)))){
+     (MangoDouyin()&&active!=mangoDYReadingComment&&MangoDYCommentOverlay(active.window)))){
     MangoSlideFreeze();
     MangoSlideCancelPending();
     mangoManualContinuation=nil;
@@ -4671,6 +4717,35 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  }
  if(MangoMemoInteractionActive()||MangoControlSettingsBlocks()||mangoMemoPreviewOpen||mangoMemoFileShareOpen){last=0;nextPage=s.timestamp+interval;MangoHUDHide();return;}
  if(mode==5&&MangoNovelTransitionTick(s.timestamp))return;
+ // The comment session never rebinds to the underlying work feed. Stop
+ // immediately on detach, and periodically confirm the exact visible owner.
+ if(mangoDYReadingComment){
+  UIScrollView *comment=mangoDYReadingComment;
+  if(active!=comment||mode!=0||horizontal||direction<=0||!comment.window||!MangoVisibleOnPage(comment)){
+   MangoBoundaryStop(@"评论列表离开 · 等待新的主动滑动");return;
+  }
+  static CFTimeInterval lastCommentCheck=0;
+  if(s.timestamp-lastCommentCheck>=.12){
+   lastCommentCheck=s.timestamp;
+   if(!MangoDYCommentList(comment)||!MangoHostFrontPoint(comment,NULL)){MangoBoundaryStop(@"评论列表已关闭或失去前台归属");return;}
+  }
+  // Keep the native continuous offset/boundary engine, never run any
+  // video identity, timed work advance, or foreground rebinding here.
+  if(comment.tracking||comment.dragging||comment.decelerating){last=0;return;}
+  UIEdgeInsets inset=comment.adjustedContentInset;
+  CGFloat lo=-inset.top,hi=MAX(lo,comment.contentSize.height-comment.bounds.size.height+inset.bottom);
+  CGPoint offset=comment.contentOffset;CGFloat current=offset.y;
+  if(!isfinite(lo)||!isfinite(hi)||!isfinite(current)||hi-current<=2){MangoBoundaryStop(@"评论列表已到安全边界");return;}
+  CGFloat dt=last?MIN(s.timestamp-last,.05):s.duration;last=s.timestamp;
+  offset.y=MAX(lo,MIN(hi,current+speed*dt));
+  if(offset.y-current<=.001){MangoBoundaryStop(@"评论列表无可用位移");return;}
+  [comment setContentOffset:offset animated:NO];
+  CGFloat actual=comment.contentOffset.y;
+  if(!isfinite(actual)||actual<lo-2||actual>hi+2){offset.y=MAX(lo,MIN(hi,isfinite(actual)?actual:current));[comment setContentOffset:offset animated:NO];MangoBoundaryStop(@"评论列表位移越界");return;}
+  if(actual-current<=.001){if(!stalledSince)stalledSince=s.timestamp;if(s.timestamp-stalledSince>.8)MangoBoundaryStop(@"评论列表无有效同向进展");}
+  else stalledSince=0;
+  return;
+ }
  UIScrollView *v=active;
  if(!v||!usable(v,horizontal)||(!MangoIsSettings()&&(!mangoActivePage||!MangoVisibleOnPage(mangoActivePage)))){
   if(v.window&&MangoWechatProcess()&&!horizontal){UIView *host=MangoCustomFind(v.window,v);if(host&&MangoFlutterOwner(host)&&[self startCustom:host direction:direction])return;}
@@ -4820,6 +4895,19 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  if(ultra){
   if(fabs(distance)<(sensitivity>=4.5?1.5:2.0)||fabs(distance)<fabs(other))return;
  }else if(!MangoPhotosProcess()&&(fabs(distance)<MAX(4.0,8.0/sensitivity)||fabs(distance)>260*sensitivity||fabs(distance)<1.15*fabs(other)||fabs(velocity)>1300*sensitivity)){if(inspect)MangoDiagEvent(@"通用滚动",[NSString stringWithFormat:@"手势阈值未通过 d=%.1f v=%.1f other=%.1f axis=%@ sensitivity=%.1f",distance,velocity,other,axisX?@"横":@"纵",sensitivity]);return;}
+ // A comment gesture must begin in that very list. Never promote a tap
+ // or a swipe on the mask, editor, or underlying video to a comment start.
+ UIScrollView *touchedComment=MangoDYCommentAtHit(mangoTouchView,window);
+ if(MangoDouyin()&&(touchedComment||MangoDYCommentOverlay(window))){
+  if(axisX||distance>=0||!touchedComment||!MangoHostFrontPoint(touchedComment,NULL)){stop();mangoGestureAllowed=NO;mangoGestureStatus=@"评论区反向/非列表手势 · 保持停止";return;}
+  __weak UIScrollView *weakComment=touchedComment;
+  dispatch_async(dispatch_get_main_queue(),^{
+   UIScrollView *comment=weakComment;
+   if(!comment||generation!=gestureGeneration||generation==mangoStartedGeneration||!mangoGestureAllowed||mangoStopTouch||comment.window!=window||MangoEditingWindow(window)||MangoEditingSurface(mangoTouchView)||!MangoDYCommentList(comment)||!MangoHostFrontPoint(comment,NULL))return;
+   if([self startIn:comment axisX:NO direction:1 velocity:velocity]){mangoStartedGeneration=generation;lastTouchedScroll=comment;}
+  });
+  return;
+ }
  UIScrollView *candidate=MangoResolveTouch(mangoTouchView,window,page,mangoTouchOrigin,axisX);
  if(!candidate&&v.window==window&&usable(v,axisX))candidate=v;
  if(axisX&&!MangoPhotosProcess()&&MangoNavigationCarousel(candidate)){mangoGestureAllowed=NO;stop();mangoGestureStatus=@"横向导航 · 不触发自动滑动";return;}
@@ -8832,7 +8920,7 @@ static void MangoManualCheck(MangoManualContinuation *record){
  UIWindow *w=record.window;
  if(w&&(MangoKeyboardVisibleIn(w)||
         MangoEditingWindow(w)||
-        (MangoDouyin()&&MangoFrontComment(w)))){
+        (MangoDouyin()&&MangoDYCommentOverlay(w)))){
     mangoManualContinuation=nil;
     gestureGeneration++;
     mangoGestureAllowed=NO;
@@ -8971,7 +9059,7 @@ if(!MangoOrdinaryAllowed()){
    CGRect visible=v.window==w?[v convertRect:v.bounds toView:w]:CGRectNull;
    BOOL eligible=(MangoDouyin()||MangoKSFeed(v))&&(mode==4||MangoKSFeed(v))&&!horizontal&&v&&page&&w&&v.window==w&&
     MangoVisibleOnPage(v)&&CGRectContainsPoint(visible,point)&&!MangoKeyboardVisibleIn(w)&&
-    !MangoDouyinMessageSurface(v)&&!MangoQuickPanelView(MangoPageView(w));
+    !MangoDouyinMessageSurface(v)&&!MangoQuickPanelView(MangoPageView(w))&&(!MangoDouyin()||!MangoDYCommentOverlay(w));
    CGFloat sign=direction;BOOL paused=mangoHUDPaused;
    if(MangoDouyin()&&v&&mode==0&&!MangoDetailSurface(v)&&MangoDouyinMessageSurface(v)&&v.window==w&&CGRectContainsPoint(visible,point)){
     mangoDMReturnScroll=v;mangoDMReturnPage=page;mangoDMReturnDirection=sign;mangoDMEntryAt=CACurrentMediaTime();mangoDMVisitedDetail=NO;
