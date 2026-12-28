@@ -3892,7 +3892,7 @@ static void MangoSlideSync(void){
  if(!allowed){
   if(mangoDisplayLink&&MangoAdOnlyPossible()){
    if(!mangoSlideAdOnly){MangoSlideCancelPending();resetVideo();MangoHUDHide();mangoSlideAdOnly=YES;mangoGestureStatus=@"滑动关闭 · 仅保留已运行广告路径";}
-  }else if(mangoDisplayLink||mangoForegroundSession||mangoManualContinuation||mangoRunningSession||mangoInterruptedSession){MangoSlideCancelPending();stop();mangoSlideAdOnly=NO;mangoGestureStatus=@"滑动已关闭";}
+  }else if(mangoDisplayLink||mangoForegroundSession||mangoManualContinuation||mangoRunningSession||mangoInterruptedSession||mangoGestureAllowed||mangoTrackedTouch){MangoSlideCancelPending();stop();mangoSlideAdOnly=NO;mangoGestureStatus=@"滑动已关闭";}
   else mangoSlideAdOnly=NO;
  }else if(mangoSlideAdOnly){MangoSlideCancelPending();stop();mangoSlideAdOnly=NO;}
  else if(mangoDisplayLink&&!MangoSlideModeAllowed(mode)){MangoSlideCancelPending();stop();mangoGestureStatus=@"当前滑动功能已关闭";}
@@ -4933,7 +4933,7 @@ static BOOL MangoPhotosReady(UIScrollView *v,CFTimeInterval now){
  CGFloat sensitivity=MAX(0.5,MIN(5,[c[@"sensitivity"] doubleValue]));
  BOOL ultra=sensitivity>=3.0;
  BOOL axisX=fabs(d.x)>fabs(d.y)*(ultra?1.0:1.15);
- if((MangoKuaishou()||MangoDouyin()||[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.openai.chat"])&&fabs(d.x)>MAX(2,fabs(d.y)*.85)){mangoGestureAllowed=NO;stop();mangoGestureStatus=@"横向浏览/文字操作 · 保留原生手势";MangoDiagEvent(@"方向保护",@"拒绝横向自动滑动");return;}
+ if((MangoKuaishou()||[NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.openai.chat"])&&fabs(d.x)>MAX(2,fabs(d.y)*.85)){mangoGestureAllowed=NO;stop();mangoGestureStatus=@"横向浏览/文字操作 · 保留原生手势";MangoDiagEvent(@"方向保护",@"拒绝横向自动滑动");return;}
  CGFloat distance=axisX?d.x:d.y,other=axisX?d.y:d.x,velocity=axisX?vel.x:vel.y;
  // Ultra mode: any intentional directional swipe of 2 pt or more; no speed or maximum-distance ceiling.
  if(!isfinite(distance)||!isfinite(other)||!isfinite(velocity))return;
@@ -7829,7 +7829,8 @@ self.windowLevel = self.inputSavedWindowLevel;
 
     if (event.type == UIEventTypeTouches) {
         for (UITouch *touch in event.allTouches) {
-            if (touch.phase != UITouchPhaseBegan) continue;
+            if (touch.phase != UITouchPhaseBegan || touch.window != self) continue;
+            if (touch.view && touch.view.window != self) continue;
 
             UIView *hit = touch.view ?:
                 [self hitTest:[touch locationInView:self]
@@ -9112,17 +9113,45 @@ static void MangoManualSchedule(void){
 // Explicit native controls and navigation chrome are not scroll origins.
 static BOOL MangoNativeEntry(UIView *hit){
  if(!hit)return NO;
+ BOOL crossedScroll=NO;
  for(UIView *v=hit;v&&![v isKindOfClass:UIWindow.class];v=v.superview){
-  if([v isKindOfClass:UIScrollView.class])break;
+  if([v isKindOfClass:UIScrollView.class]){if(!MangoDouyin())break;crossedScroll=YES;continue;}
   if([v isKindOfClass:UIControl.class]||[v isKindOfClass:UINavigationBar.class]||[v isKindOfClass:UITabBar.class])return YES;
+  // Above a scroll ancestor only concrete UIKit controls/bars are evidence.
+  if(crossedScroll)continue;
   NSString *n=NSStringFromClass(v.class).lowercaseString;
   if([n containsString:@"button"]||[n containsString:@"searchbar"]||[n containsString:@"searchbox"]||[n containsString:@"navigationbar"]||[n containsString:@"tabbar"])return YES;
+  if(MangoDouyin()&&([n containsString:@"topbar"]||[n containsString:@"bottomtab"]||[n containsString:@"tabitem"]||[n containsString:@"searchentrance"]||[n containsString:@"mallentrance"]))return YES;
   if(![v isKindOfClass:UICollectionViewCell.class]&&![v isKindOfClass:UITableViewCell.class]&&v.isAccessibilityElement&&(v.accessibilityTraits&UIAccessibilityTraitButton))return YES;
  }
  return NO;
 }
+static BOOL MangoDYHasScrollOrigin(UITouch *t){
+ if(!t.window||!t.view||t.view.window!=t.window||!MangoReturnWindow(t.window))return NO;
+ for(UIView *v=t.view;v&&v!=t.window;v=v.superview)if([v isKindOfClass:UIScrollView.class])return YES;
+ return NO;
+}
+static BOOL MangoDYOwnTouchView(UIView *v){
+ if(!v)return NO;
+ if(MangoOwnPanel(v)||MangoQuickPanelView(v))return YES;
+ if(mangoCountdownHUD&&(v==mangoCountdownHUD||[v isDescendantOfView:mangoCountdownHUD]))return YES;
+ if(mangoReminderBanner&&(v==mangoReminderBanner||[v isDescendantOfView:mangoReminderBanner]))return YES;
+ for(UIView *p=v;p&&p!=v.window;p=p.superview)if([p isKindOfClass:MangoGlassButton.class])return YES;
+ return NO;
+}
+static void MangoDYReleaseNativeEntry(void){
+ // Release only our automation lease, not UIKit's touch or scroll state.
+ BOOL pending=mangoDisplayLink||mangoGestureAllowed||mangoTrackedTouch||mangoManualContinuation||mangoForegroundSession||mangoRunningSession||mangoInterruptedSession;
+ MangoSlideCancelPending();MangoDYClearAdvance();
+ if(mangoDisplayLink)stop();
+ mangoStopTouch=YES;mangoTouchView=nil;mangoTouchWindow=nil;mangoTouchPage=nil;
+ mangoDYIntentScroll=nil;mangoDYIntentOffset=0;mangoDYIntentPan=NO;
+ mangoInitialWorkScroll=nil;mangoInitialWorkOffset=0;mangoInitialWorkGeneration=0;
+ mangoInitialDYCaptured=NO;mangoInitialDYID=nil;mangoInitialDYIndex=nil;
+ if(pending){mangoAWELastStart=@"原生入口 · 已释放滑动授权";mangoGestureStatus=@"原生入口优先 · 保持停止";}
+}
 static UIScrollView *MangoDYNativeIntentOwner(UITouch *t){
- if(!MangoDouyin()||!t.window||!t.view||t.view.window!=t.window)return nil;
+ if(!MangoDouyin()||!MangoDYHasScrollOrigin(t))return nil;
  if(MangoNativeEntry(t.view)||MangoBlockedTouch(t.view))return nil;
  UIScrollView *comment=MangoDYCommentAtHit(t.view,t.window);if(comment)return comment;
  UIScrollView *feed=MangoDYGestureFeed(t.view,t.window);if(feed)return feed;
@@ -9150,6 +9179,9 @@ if(!MangoOrdinaryAllowed()){
     return;
 }
  if(MangoVideoControlOwns(t.window)||MangoVideoControlOwns(t.view.window))return;
+ if(MangoDouyin()&&!MangoDYOwnTouchView(t.view)&&(MangoNativeEntry(t.view)||!MangoDYHasScrollOrigin(t))){
+  MangoDYReleaseNativeEntry();mangoLastBeganTouch=t;mangoLastBeganTimestamp=t.timestamp;return;
+ }
  if(!MangoHUDHit(t)&&MangoNativeEntry(t.view)){
   // Yield without writing contentOffset or cancelling UIKit's touch.
   if(mangoDisplayLink)stop();
@@ -9215,7 +9247,7 @@ if(!MangoOrdinaryAllowed()){
    CGRect visible=v.window==w?[v convertRect:v.bounds toView:w]:CGRectNull;
    BOOL eligible=(MangoDouyin()||MangoKSFeed(v))&&(mode==4||MangoKSFeed(v))&&!horizontal&&v&&page&&w&&v.window==w&&
     MangoVisibleOnPage(v)&&CGRectContainsPoint(visible,point)&&!MangoKeyboardVisibleIn(w)&&
-    !MangoDouyinMessageSurface(v)&&!MangoQuickPanelView(MangoPageView(w))&&(!MangoDouyin()||!MangoDYCommentOverlay(w));
+    !MangoDouyinMessageSurface(v)&&!MangoQuickPanelView(MangoPageView(w))&&(!MangoDouyin()||(!MangoDYCommentOverlay(w)&&MangoDYNativeIntentOwner(t)==v));
    CGFloat sign=direction;BOOL paused=mangoHUDPaused;
    if(MangoDouyin()&&v&&mode==0&&!MangoDetailSurface(v)&&MangoDouyinMessageSurface(v)&&v.window==w&&CGRectContainsPoint(visible,point)){
     mangoDMReturnScroll=v;mangoDMReturnPage=page;mangoDMReturnDirection=sign;mangoDMEntryAt=CACurrentMediaTime();mangoDMVisitedDetail=NO;
@@ -9250,7 +9282,7 @@ if(!MangoOrdinaryAllowed()){
  if(!page||MangoQuickPanelView(page))return;
  if(MangoDouyin()){
   UIScrollView *intent=MangoDYNativeIntentOwner(t);
-  if(!intent)return;
+  if(!intent){MangoDYReleaseNativeEntry();return;}
   mangoDYIntentScroll=intent;mangoDYIntentOffset=intent.contentOffset.y;mangoDYIntentPan=NO;
  }
  mangoTouchWindow=w;mangoTouchPage=page;mangoTouchView=hit;
@@ -9308,6 +9340,13 @@ static MangoTouchResult MangoObserve(UIEvent *event){
     result.velocity=CGPointMake(result.delta.x/dt,result.delta.y/dt);
     result.ended=mangoGestureAllowed&&elapsed>=0&&elapsed<5.0;
     if(hypot(result.delta.x,result.delta.y)<(MangoDouyin()?MangoDYIntentMinimum:8)){result.ended=NO;mangoGestureAllowed=NO;}
+     if(MangoDouyin()){
+      UIScrollView *owner=mangoDYIntentScroll;
+      BOOL moved=owner&&isfinite(owner.contentOffset.y)&&fabs(owner.contentOffset.y-mangoDYIntentOffset)>=3.0;
+      if(!result.ended||result.delta.y>-MangoDYIntentMinimum||fabs(result.delta.y)<1.15*fabs(result.delta.x)||!owner||owner.window!=t.window||(!mangoDYIntentPan&&!moved)){
+       result.ended=NO;MangoDYReleaseNativeEntry();
+      }
+     }
      if(elapsed>.45&&hypot(result.delta.x,result.delta.y)<30){result.ended=NO;mangoGestureAllowed=NO;MangoDiagEvent(@"通用滚动",@"全局长按或文字选择保护");}result.generation=gestureGeneration;mangoTrackedTouch=nil;
    }
   }
@@ -9327,6 +9366,31 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
  // Began events have already been observed once, after native dispatch.
  if(result.ended&&event.allTouches.anyObject.view&&!MangoNativeEntry(event.allTouches.anyObject.view)&&!MangoProtectedMediaView(event.allTouches.anyObject.view)&&!MangoProtectedMediaWindow(event.allTouches.anyObject.window)&&!MangoEditingSurface(event.allTouches.anyObject.view)&&!MangoEditingWindow(event.allTouches.anyObject.window)&&!mangoMemoSettingsOpen&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen)[driver requestStart:nil translation:result.delta velocity:result.velocity generation:result.generation];
 }
+// Bounded read-only actual touch evidence; no extra hit tests or native actions.
+static uintptr_t mangoDYTraceToken=0;
+static CGPoint mangoDYTraceOrigin;
+static NSTimeInterval mangoDYTraceTime;
+static NSString *mangoDYTraceWindow,*mangoDYTracePath;
+static NSUInteger mangoDYTraceActions;
+static void MangoDYTraceTouch(UIEvent *event){
+ if(!MangoDouyin()||event.type!=UIEventTypeTouches)return;
+ if(event.allTouches.count!=1){mangoDYTraceToken=0;return;}
+ UITouch *t=event.allTouches.anyObject;uintptr_t token=(uintptr_t)(__bridge void *)t;
+ if(t.phase==UITouchPhaseBegan&&t.window){
+  mangoDYTraceToken=token;mangoDYTraceOrigin=[t locationInView:t.window];mangoDYTraceTime=t.timestamp;mangoDYTraceActions=0;
+  mangoDYTraceWindow=NSStringFromClass(t.window.class);
+  NSMutableArray<NSString *> *path=[NSMutableArray new];
+  for(UIView *v=t.view;v&&v!=t.window&&path.count<5;v=v.superview)[path addObject:NSStringFromClass(v.class)];
+  mangoDYTracePath=[path componentsJoinedByString:@"/"];return;
+ }
+ if(token!=mangoDYTraceToken)return;
+ if(t.phase==UITouchPhaseCancelled||t.phase==UITouchPhaseEnded){
+  mangoDYTraceToken=0;if(!t.window||t.timestamp-mangoDYTraceTime>1.2)return;
+  CGPoint end=[t locationInView:t.window];if(hypot(end.x-mangoDYTraceOrigin.x,end.y-mangoDYTraceOrigin.y)>12)return;
+  static CFTimeInterval last=0;CFTimeInterval now=CACurrentMediaTime();if(now-last<.2)return;last=now;
+  MangoDiagEvent(@"原生点击",[NSString stringWithFormat:@"%@ · 命中=%@ · 终态=%@ · action=%lu · 滑动=%d",mangoDYTraceWindow?:@"无",mangoDYTracePath.length?mangoDYTracePath:@"无",t.phase==UITouchPhaseEnded?@"结束":@"取消",(unsigned long)mangoDYTraceActions,mangoDisplayLink!=nil]);
+ }
+}
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)vc animated:(BOOL)animated{
  if(MangoDouyin()&&vc&&(MangoMessageController(self.topViewController)||[objc_getAssociatedObject(self.topViewController,&mangoDMOriginKey) boolValue])){
@@ -9342,12 +9406,23 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
   NSString *entry=[NSString stringWithFormat:@"\n实际分发：%@.%@ · 来源 %@",NSStringFromClass([target class]),NSStringFromSelector(action),sender?NSStringFromClass([sender class]):@"无"];
   if(mangoShareManualTrace.length<4000&&![mangoShareManualTrace containsString:entry])mangoShareManualTrace=[mangoShareManualTrace stringByAppendingString:entry];
  }
- BOOL accepted=%orig;MangoBackTapNoteDispatch(action,target,sender,accepted);return accepted;
+ BOOL nativeTouchAction=MangoDouyin()&&NSThread.isMainThread&&event&&event.type==UIEventTypeTouches&&event.allTouches.count==1&&[sender isKindOfClass:UIControl.class];
+ UIView *nativeSender=nativeTouchAction?(UIView *)sender:nil;
+ BOOL nativeEntry=nativeSender&&MangoReturnWindow(nativeSender.window)&&!MangoDYOwnTouchView(nativeSender);
+ NSString *entryName=nativeEntry?NSStringFromClass(nativeSender.class):nil;
+ BOOL accepted=%orig;
+ if(nativeEntry){
+  MangoDYReleaseNativeEntry();
+  if(mangoDYTraceToken&&mangoDYTraceToken==(uintptr_t)(__bridge void *)event.allTouches.anyObject)mangoDYTraceActions++;
+  MangoDiagEvent(@"原生动作",[NSString stringWithFormat:@"%@ · %@ · accepted=%d",entryName,action?NSStringFromSelector(action):@"无",accepted]);
+ }
+ MangoBackTapNoteDispatch(action,target,sender,accepted);return accepted;
 }
 - (void)sendEvent:(UIEvent *)event{
  BOOL outer=mangoDispatchDepth++==0;
  @try{%orig;}@finally{mangoDispatchDepth--;}
  if(outer&&event.type==UIEventTypeTouches&&NSThread.isMainThread){
+  MangoDYTraceTouch(event);
   if(MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}
   MangoBackTapObserve(event);
   BOOL newTouch=MangoReturnObserveEvent(event);
@@ -9363,6 +9438,7 @@ static void MangoAfterEvent(UIEvent *event,MangoTouchResult result){
  BOOL outer=mangoDispatchDepth++==0;
  @try{%orig;}@finally{mangoDispatchDepth--;}
  if(outer&&event.type==UIEventTypeTouches&&NSThread.isMainThread){
+  MangoDYTraceTouch(event);
   if(MangoNativeMenuTouch(event)){MangoYieldNativeMenu();return;}
   MangoBackTapObserve(event);
   BOOL newTouch=MangoReturnObserveEvent(event);
@@ -9444,6 +9520,12 @@ static void MangoInstallTT(void){
  if(event.type==UIEventTypeTouches)for(UITouch *touch in event.allTouches)if(touch.phase==UITouchPhaseBegan&&touch.window==self){MangoObserveLiveHostWindow(self);break;}
  if([NSStringFromClass(self.class) isEqual:@"SBHomeScreenWindow"]&&event.type==UIEventTypeTouches){for(UITouch *touch in event.allTouches)if(touch.phase==UITouchPhaseBegan&&touch.window==self){mangoLastDesktopInteraction=CACurrentMediaTime();break;}}
  %orig;
+ if(event.type==UIEventTypeTouches&&event.allTouches.count==1&&self.windowLevel>UIWindowLevelAlert){
+  UITouch *touch=event.allTouches.anyObject;
+  if(touch.window==self&&touch.phase==UITouchPhaseEnded){
+   static CFTimeInterval last=0;CFTimeInterval now=CACurrentMediaTime();if(now-last>=.3){last=now;MangoDiagEvent(@"高层触摸",[NSString stringWithFormat:@"实际分发窗口=%@ · level=%.0f · 命中=%@",NSStringFromClass(self.class),self.windowLevel,touch.view?NSStringFromClass(touch.view.class):@"无"]);}
+  }
+ }
  MangoMemoTouchEvent(event);MangoPulseEvent(event);
  if(mangoVideoControlHost.editingKey)[mangoVideoControlHost syncInputMenu];
 }
