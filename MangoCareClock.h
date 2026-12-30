@@ -108,6 +108,10 @@ static void MangoCareClockDeliver(void){
   if(!s||!cfg||([MangoCareValue(cfg,@"MangoCareOff") boolValue]&&![s[@"activeCard"][@"manual"] boolValue])||![s[@"front"] isEqual:snapshot[@"front"]]||[s[@"minutes"] integerValue]!=MangoCareClockMinutes(cfg)||![s[@"revision"] isEqual:(MangoCareValue(cfg,@"MangoCareClockRevision")?:@"")])return;
   if(w.hidden||[MangoCareFront() isEqual:@"locked"])return;
   NSDictionary *a=s[@"activeCard"];MangoCareBanner *local=MangoCareLocal();NSString *owner=MangoCareOwner();
+  if(a&&MangoGameQuiet(NO)&&(![a[@"gameUrgent"] boolValue]||[MangoCareValue(cfg,@"MangoCareGameUrgentOff") boolValue])){
+   if(local)MangoCareDetachLocal();
+   [s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;
+  }
   if(a){NSString *sid=a[@"id"];BOOL owns=[a[@"owner"] isEqual:owner];BOOL same=[local.sessionID isEqual:sid];
    if(owns&&[mangoCareClosedID isEqual:sid]){[s removeObjectForKey:@"activeCard"];MangoCareClockSave(s);return;}
    if(same&&owns&&!local.closing){NSMutableDictionary *p=[[local carePayload] mutableCopy];p[@"owner"]=owner;if([a[@"manual"] boolValue])p[@"manual"]=@YES;s[@"activeCard"]=p;MangoCareClockSave(s);return;}
@@ -139,7 +143,7 @@ static void MangoCareClockPulse(void){
  UIWindow *w=MangoGlobalReminderHost();if(!w)return;
  BOOL locked=[MangoCareFront() isEqual:@"locked"];if(w.hidden!=locked){w.hidden=locked;MangoDiagEvent(@"全局卡片",[NSString stringWithFormat:@"提醒窗口 %@ · %@",locked?@"锁屏隐藏":@"解锁恢复",MangoDiagWindow(w)]);}if(locked)return;
  MangoMemoResumeGlobal(w,YES);
- if(mangoGlobalCareTestPending&&!mangoReminderBanner.superview&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen&&!MangoControlSettingsBlocks()){
+ if(mangoGlobalCareTestPending&&!MangoGameQuiet(NO)&&!mangoReminderBanner.superview&&!mangoMemoPreviewOpen&&!mangoMemoFileShareOpen&&!MangoControlSettingsBlocks()){
   mangoCareScheduledShow=YES;@try{MangoCareShow(w);}@finally{mangoCareScheduledShow=NO;}
   if(MangoCareLocal())mangoGlobalCareTestPending=NO;
  }

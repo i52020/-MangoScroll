@@ -313,6 +313,14 @@ static BOOL MangoUIPanelCanvasSync(UIView *root){
    desired=CGAffineTransformMake([axes[0] doubleValue],[axes[1] doubleValue],[axes[2] doubleValue],[axes[3] doubleValue],0,0);
   else desired=CGAffineTransformMakeRotation(MangoUIAngle(target));
   if(!MangoUIBasisOK(parent)||!MangoUIBasisOK(desired))return NO;
+  // When the app has no verified geometry, follow a physically full-screen
+  // root. UIKit can rotate it before the host scene reports its new axes.
+  CGRect physical=[root convertRect:root.bounds toCoordinateSpace:fixed];
+  if(![meta[@"frontSafe"] boolValue]&&fabs(physical.size.width-fixed.bounds.size.width)<2&&
+     fabs(physical.size.height-fixed.bounds.size.height)<2&&fabs(physical.origin.x-fixed.bounds.origin.x)<2&&
+     fabs(physical.origin.y-fixed.bounds.origin.y)<2){
+   desired=parent;targetSize=root.bounds.size;
+  }
   // Absolute target axes divided by the parent's actual axes, not by a
   // nominal orientation enum or by the parent's transient aspect ratio.
   transform=CGAffineTransformConcat(desired,CGAffineTransformInvert(parent));
@@ -404,7 +412,13 @@ static void MangoUIWindowSync(UIWindow *w){
  if(!MangoUIRectOK(frame))return;
  UIInterfaceOrientation native=scene.interfaceOrientation;
  NSDictionary *prior=objc_getAssociatedObject(w,&mangoUIOrientationKey);
- if(!MangoUIOrientationOK(native,frame.size))return;
+ if(!MangoUIOrientationOK(native,frame.size)){
+  CGAffineTransform axes=MangoUIBasis(scene.coordinateSpace,scene.screen.fixedCoordinateSpace);
+  if(!MangoUIBasisOK(axes))return;
+  if(fabs(axes.b)>.99)native=axes.b>0?UIInterfaceOrientationLandscapeRight:UIInterfaceOrientationLandscapeLeft;
+  else if(fabs(axes.a)>.99)native=axes.a>0?UIInterfaceOrientationPortrait:UIInterfaceOrientationPortraitUpsideDown;
+  if(!MangoUIOrientationOK(native,frame.size))return;
+ }
  NSDictionary *front=MangoUIFrontGeometry(w);
  UIInterfaceOrientation target=front?(UIInterfaceOrientation)[front[@"orientation"] integerValue]:native;
  BOOL manual=front&&target!=native;
