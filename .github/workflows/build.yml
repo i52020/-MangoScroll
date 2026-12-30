@@ -2,7 +2,7 @@ name: 芒果自动滑动编译
 
 on:
   push:
-    branches: [main]
+    branches: [ci/d006-macos-prepare]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   prepare:
     name: Validate 43 existing offline photographs
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     outputs:
       version: ${{ steps.version.outputs.version }}
       diagnostic: ${{ steps.version.outputs.diagnostic }}
